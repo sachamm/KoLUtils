@@ -2210,9 +2210,14 @@ void moodExecute() {
 	// auto-fill songs and facial expression with something
 	if (!inRonin() && count(my_effects()) > 0) { // don't auto-fill in ronin
 		// EXPRESSION
-		if (activeFacialExpression() == $skill[none])
-			if (!use_skill(1, defaultFacialExpression()))
-				abort("moodExecute: could not fill facial expression with " + defaultFacialExpression());
+		// A cast that fails here (usually for want of MP) is reported and the day
+		// goes on: the next moodExecute tries again.
+		if (activeFacialExpression() == $skill[none]) {
+			if (my_mp() < mp_cost(defaultFacialExpression()))
+				print("moodExecute: not enough mp to fill facial expression with " + defaultFacialExpression(), "red");
+			else if (!use_skill(1, defaultFacialExpression()))
+				print("moodExecute: could not fill facial expression with " + defaultFacialExpression(), "red");
+		}
 
 		// SONGS
 		int songSpace = maxAccordionSongs() - count(activeSongs());
@@ -2233,7 +2238,7 @@ void moodExecute() {
 		// SOUL SAUCE
 		if (my_soulsauce() >= 95) {
 			sexy = use_skill(1, defaultSoulsauce());
-			assert(sexy, "moodExecute: could not spend soul sauce on " + defaultSoulsauce());
+			if (!sexy) print("moodExecute: could not spend soul sauce on " + defaultSoulsauce(), "red");
 		}
 	}
 }
@@ -2439,7 +2444,7 @@ void hpMood() {
 
 
 // Similar to the CLI command "burn" with these exceptions:
-// 1) does a "mood execute" first, which ensures all in-mood effects are active, regardless of burnAmount.
+// 1) does a "mood execute" first, which ensures all in-mood effects are active, unless a reserve was asked for and mp is already at or under it.
 // 2) then resets the mood to the default mood -- this causes spare mp to be spent on the main buffs first
 // and then, once those are max'ed out, the rest of the mp amount will be spent on the rest of the actual current mood.
 // 3) once all buffs in the mood have been max'ed (more than ~1000 turns), will pick the buff in the default mood with
@@ -2447,6 +2452,20 @@ void hpMood() {
 // 4) a negative burnAmount acts like burn in that it saves abs(burnAmount) mp with the above restrictions. A zero burnAmount represents "burn *" i.e. burn all mp
 //
 // This is most appropriate in aftercore.
+// The MP burnMP leaves: a negative amount is a reserve to keep, zero burns
+// everything, a positive amount is spent from what is held now.
+int burnMPTarget(int burnAmount, int mp) {
+	if (burnAmount < 0) return -burnAmount;
+	if (burnAmount == 0) return 0;
+	return max(0, mp - burnAmount);
+}
+
+// True when a reserve was asked for and MP is already at or under it, so
+// nothing may be spent: not on the mood either.
+boolean burnMPHoldsReserve(int burnAmount, int mp) {
+	return burnAmount < 0 && mp <= burnMPTarget(burnAmount, mp);
+}
+
 void burnMP(int burnAmount) {
 	print("burnMP burning " + burnAmount + " mp with current mood: " + getMood() + " (raw: " + getMoodRaw() + ")", "blue");
 
@@ -2454,13 +2473,26 @@ void burnMP(int burnAmount) {
 	if (currentMood == "" || currentMood == kNoMood)
 		return;
 
-	int targetMP = my_mp() - burnAmount;
-	if (burnAmount < 0) targetMP = -burnAmount;
-	else if (burnAmount == 0) targetMP = 0;
+	int targetMP = burnMPTarget(burnAmount, my_mp());
 
-	// first, spend any mp we have (regardless of burnAmount) to ensure all in-mood effects are active
+	// The reserve comes first. Under it, the mood is not run here: KoLmafia runs
+	// it before each adventure anyway, and spending the reserve on buffs is what
+	// left fights without MP.
+	if (burnMPHoldsReserve(burnAmount, my_mp())) {
+		print("burnMP: " + my_mp() + " mp is at or under the " + targetMP + " to keep; nothing spent", "blue");
+		return;
+	}
+
+	// then spend mp to ensure all in-mood effects are active
 	int mpBefore = my_mp();
 	moodExecute();
+
+	// the mood may have taken us to the reserve: stop before switching moods,
+	// since switching back runs the mood again
+	if (burnMPHoldsReserve(burnAmount, my_mp())) {
+		print("burnMP done, mp: " + my_mp(), "blue");
+		return;
+	}
 
 	// if we already spent all the mp we wanted to, exit now
 	if (burnAmount > 0) {
@@ -2519,7 +2551,7 @@ void burnMP() {
 void burnExtraMP() {
 	float manaBurningThreshold = "manaBurningThreshold".get_property().to_float();
 	if (manaBurningThreshold < 0) // a negative value means don't burn mana
-		burnMP(-my_maxmp()); // don't burn anything, but go through the function in case there are expiring buffs
+		moodExecute(); // don't burn anything, but keep expiring buffs up
 	else
 		burnMP(min(-100, -get_property("manaBurningThreshold").to_float() * my_maxmp())); // save at least 100 mana, or use the threshold, whichever is saving more mana
 }
