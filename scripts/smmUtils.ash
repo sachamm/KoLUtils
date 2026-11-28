@@ -2551,7 +2551,10 @@ void burnMP() {
 void burnExtraMP() {
 	float manaBurningThreshold = "manaBurningThreshold".get_property().to_float();
 	if (manaBurningThreshold < 0) // a negative value means don't burn mana
-		moodExecute(); // don't burn anything, but keep expiring buffs up
+	{
+		// don't burn anything, but keep expiring buffs up, as burnMP did: not without a mood
+		if (getMoodRaw() != "" && getMoodRaw() != kNoMood) moodExecute();
+	}
 	else
 		burnMP(min(-100, -get_property("manaBurningThreshold").to_float() * my_maxmp())); // save at least 100 mana, or use the threshold, whichever is saving more mana
 }
