@@ -1724,14 +1724,15 @@ string executeScript(string script) {
 
 
 // returns the frequency of non-combats for given location #NC #non combats
-// a location with no noncombat entry in appearance_rates has no noncombats
 float nonCombatChance(location aLoc) {
-	if (aLoc == $location[none])
-		abort("nonCombatChance: called with location none");
 	foreach mob, freq in appearance_rates(aLoc)
-		if (mob == $monster[none])
-			return freq;
-	return 0.0;
+		switch {
+			case mob == $monster[none]:
+				return freq;
+			default:
+		}
+	abort("should never get here");
+	return 0;
 }
 
 
