@@ -425,7 +425,6 @@ boolean freeWanderingMonstersOnly() {
 // CODE UTILITIES
 // -------------------------------------
 
-// TODO one of the libraries i'm importing includes an abs function, should use that????
 int smm_abs(int val) {
 	if (val < 0)
 		return -val;
@@ -765,7 +764,6 @@ float hitPercent(int attack, int defense) {
 
 
 
-// TODO normalize these 2 functions
 int my_familiar_weight() {
 	return familiar_weight(my_familiar());
 }
@@ -1319,7 +1317,7 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 
 	// CRAFT OR PURCHASE
 	if (needed > 0 && acquireCost > 0) {
-		boolean doit = (acquireCost < 500 && target * acquireCost < 10000) // MAGIC NUMBERS: below this single acquire cost and full acquire cost, we don't ask the user TODO: make a property
+		boolean doit = (acquireCost < 500 && target * acquireCost < 10000) // MAGIC NUMBERS: below this single acquire cost and full acquire cost, we don't ask the user
 			|| (maxAcquireCost > 0 && acquireCost < maxAcquireCost)
 			|| user_confirm("Craft or purchase the " + needed + "X " + anItem + " @ " + acquireCost + ", total cost with 5% slop: " + (acquireCost * needed * kSlop) + "?", 60000, true);
 		int acquireCostToUse = max(maxAcquireCost, acquireCost * kSlop); // if the actual cost is higher than maxAcquireCost, we'll get a warning, but if accepted we must use the higher meat cost to actually acquire it!
@@ -1982,7 +1980,6 @@ boolean is_gift(item anItem) {
 int [item] gkTattooKits = {
 	$item[Red Roger tattoo kit] :					available_amount($item[Red Roger tattoo kit]),
 };
-// TODO can probably sniff this somehow -- certainly by searching the description for "tattoo kit"
 boolean is_tattookit(item anItem) {
 	return gkTattooKits contains anItem;
 }
@@ -1995,7 +1992,6 @@ int [item] gSkillbooks = {
 	$item[Never Don't Stop Not Striving] :				available_amount($item[Never Don't Stop Not Striving]),
 	$item[Illustrated Mating Rituals of the Gallapagos]:available_amount($item[Illustrated Mating Rituals of the Gallapagos]),
 };
-// TODO can probably sniff this somehow -- certainly by searching the description for "skillbook"
 boolean is_skillbook(item anItem) {
 	return gSkillbooks contains anItem;
 }
@@ -2006,7 +2002,6 @@ boolean is_equipment(item anItem) {
 }
 
 
-// TODO there's got to be a better way
 boolean is_hatchling(item anItem) {
 	return hatchlings() contains anItem;
 }
@@ -2080,7 +2075,6 @@ string moodStringAppend(string moodString, string stringToAppend) {
 
 
 // songs to sing, in order, if we don't have other songs filling our head
-// TODO different songs depending on situation
 skill [] defaultSongs() {
 	skill [] rval = {
 		$skill[Fat Leon's Phat Loot Lyric],
@@ -2568,7 +2562,6 @@ boolean isBeatenUp() {
 void ensure_not_beaten_up() {
 	if (have_effect($effect[Beaten Up]) > 0) {
 		print("AUTOMATICALLY REMOVING BEATEN UP!", "red");
-		// TODO Hottub is very useful for the slimetube
 // 		if (get_property("_hotTubSoaks") < 5)
 // 			cli_execute("hottub");
 // 		else
@@ -2739,7 +2732,7 @@ boolean check_counters(boolean should_abort) {
 
 
 
-// returns true if the given page is an error page TODO probably a more efficient way to do this
+// returns true if the given page is an error page
 boolean isErrorPage(string checkPage) {
 	if (checkPage == "") return true;
 	if (checkPage.contains_text("A voice from the terminal says")) return true; // error at ?? Source Terminal?
@@ -2800,7 +2793,6 @@ boolean isChoicePage(string lastPage) {
 	return lastPage.contains_text("choice.php");
 }
 
-// TODO fix this
 boolean isFightPage(string lastPage) {
 	return !lastPage.isChoicePage();
 }
@@ -3450,7 +3442,6 @@ PriorityRecord skillToUse(PriorityRecord [] skillData, location aLocation, int m
 	int i = 0;
 	while (i < count(setOfSkillsLowestPriority)) {
 		psr = setOfSkillsSameUses[i];
-		// TODO: make sure we can equip the item
         if (psr.meatCost / psr.duration <= maxPerTurnCost) {
             print("choosing number " + i);
             printPR(setOfSkillsLowestPriority[i]);
@@ -4455,7 +4446,6 @@ float itemDropBonusNeededToGuarantee(item wantedItem, monster fromMonster) {
 
 
 
-// TODO double check this and generalize
 int perAdventureCost(location aLoc) {
 	float perAdventureCost = 0.0;
 	//perAdventureCost += (mall_price($item[Crimbo fudge]) + mall_price($item[Swizzler])) / 50; // Sweet Synthesis Collection (item)
@@ -4548,7 +4538,7 @@ int saveAmount(item anItem) {
 	// dc will call these functions (is_hatchling, is_gift, etc) on each item. if that function returns true for
 	// the item, dc will save the associated number in this map instead of the default gkDCSaveAmount
 	int [string] kTypeSaveMap = {
-		"is_equipment" : 3, // any type of equipment TODO is_equipment is buggy right now, see is_equipment
+		"is_equipment" : 3, // any type of equipment
 		"is_gift" : 3, // gifts
 		"is_skillbook" : 0, // skillbooks
 		"is_hatchling" : 0, // hatchlings
@@ -5338,7 +5328,6 @@ void locationPPDetails(location aloc) {
 
 
 // returns the meat value dropped by the given mob at the given item and meat drop level
-// TODO doesn't consider pp'ing
 int monsterTotalMeatValue(monster mob, boolean conditionalDrops, float bonusItemDrop, float bonusMeatDrop) {
 // 	float meatDrop = meat_drop(mob) * (1 + bonusMeatDrop/100);
 // 	meatDrop += monsterItemMeatValue(mob, bonusItemDrop);
@@ -5665,7 +5654,6 @@ location mysterious_island_camp(string camp) {
 
 
 
-// TODO
 void getFreeGoofballs() {
 	buffer goofballVendorString = visit_url("/tavern.php?place=susguy", true, false);
 	matcher freeGoofballMatcher = create_matcher("(for free!)", goofballVendorString);
@@ -5777,7 +5765,6 @@ void setDefaultBoombox() {
 
 
 
-// TODO
 boolean saveState() {
 	return true;
 }
@@ -5809,7 +5796,7 @@ void checkIfRunningOut(item anItem, int runningOutThreshold) {
 
 boolean useMoMifNeeded() {
 	checkIfRunningOut($item[milk of magnesium], 30);
-	fullAcquire($item[milk of magnesium]); // TODO probably only need one of the running-out-check or the fullAcquire
+	fullAcquire($item[milk of magnesium]);
 
 	if (!to_boolean(get_property("_milkOfMagnesiumUsed")))
 		return museumSafeUse(1, $item[milk of magnesium]);
@@ -6574,7 +6561,7 @@ int [location] endGameTurnsSpent() {
 		rval[killLoc] = killCount;
 	}
 
-	// hobopolis TODO can probably do everything in xpath...
+	// hobopolis
 	string [int] hobopolisNames = xpath(aPage, "//div[@id='Hobopolis']//p/b/text()");
 	string [int] hobopolisCompletion = xpath(aPage, '//div[@id="Hobopolis"]//blockquote'
 	                                         );
@@ -7156,7 +7143,7 @@ location [] luckyEconomics() {
 
 
 
-// returns meat gain info at CURRENT bonus drop. only returns copyable monsters TODO should be copyable OR able to get to via (relatively) normal adventuring
+// returns meat gain info at CURRENT bonus drop. only returns copyable monsters
 // only returns monsters with values over a threshold (currently kTurnValue) OR with pp-only items
 // #pickpocketEconomics #pickpocket economics #ppEconomics #pp economics
 int [monster] pickpocketonomics(boolean doPrint) {
@@ -7319,7 +7306,6 @@ int frHoursNeeded(string [] locStrings) {
 	return hoursNeeded;
 }
 
-// TODO fixme
 void frEnsureHoursNeeded(string [] locStrings) {
 	return;
 // 	int hoursLeft = get_property("_frHoursLeft") == "" ? 5 : get_property("_frHoursLeft").to_int();
@@ -7849,7 +7835,6 @@ void summon_pants(string element_string, string sacrifice1, string sacrifice2, s
 
 
 // is it safe to switch the january garbage tote to a different item without losing champagne charges
-// TODO detect all charges spent
 boolean isToteSwitchSafe() {
 // 	return "_garbageItemChanged".get_property().to_boolean();
 	boolean haveChampagneBottleCharges = have_item($item[broken champagne bottle]) && to_int(get_property("garbageChampagneCharge")) > 0;
@@ -8145,7 +8130,6 @@ ChoiceRecord [] coldMedicineCabinet() {
 }
 
 
-// TODO fix this: static map doesn't work, need to build dynamically based on sniffing the items from the HTML
 void getColdMedicineCabinetMedication() {
 	int consultsRemaining = 5 - get_property("_coldMedicineConsults").to_int();
 	int nextColdMedicineConsult = get_property("_nextColdMedicineConsult").to_int();
@@ -9518,7 +9502,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.isAvailableNow = costIsGood && have_skill($skill[Breathe Out]) && (availableWhenInUse || !using_banish($skill[Breathe Out], aLocation)) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
-	// Patriotic Eagle TODO this is a skill added by a familiar, so it doesn't fit in .theItem
+	// Patriotic Eagle: this is a skill added by a familiar, so it doesn't fit in .theItem
 	tempBSR = new PrioritySkillRecord();
 	tempBSR.theSkill = $skill[%fn\, Release the Patriotic Screech!];
 	tempBSR.theItem = $item[none]; // eww this is a familiar skill
@@ -9560,7 +9544,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 		 || (!isInCombat && canEquipWithExistingAutomatedDressup($item[familiar scrapbook])))
 		&& (availableWhenInUse || !using_banish($skill[Show Your Boring Familiar Pictures], aLocation))
 		&& !isGingerbreadCityLoc;
-	bsrArray[i++] = tempBSR; // TODO the skill seems to be bugged??? Seems to work now???
+	bsrArray[i++] = tempBSR;
 
 	// KGB tranquilizer dart
 	tempBSR = new PrioritySkillRecord();
@@ -9753,7 +9737,6 @@ PriorityRecord chooseFreeRunawaySkill() {
 
 
 
-// TODO make this use the same PrioritySkillRecord as everything else
 // might return a blank record if there are no free runaways to be had
 ActionRecord chooseFreeRunaway(int maxPerRunawayCost) {
 	ActionRecord theAction;
@@ -10061,7 +10044,6 @@ PrioritySkillRecord [int] yellowRaySkillData() {
 
 
 // get mana and other resources to allow YR
-// TODO detect which YR we're using and only prep for that
 void prepForYellowRay() {
 	restore_mp(150);
 	if (isAsdonWorkshed() && !to_boolean(get_property("_missileLauncherUsed")))
@@ -10203,7 +10185,6 @@ boolean canSneak() {
 }
 
 
-// TODO
 boolean currentlySneaking() {
 	assert(false, "unimplemented");
 	return true;
@@ -10292,7 +10273,7 @@ void preAdventureChecks(int checkTurns) {
 		assert(item_amount(docQuestItem) >= docQuestNumber, "preAdventureChecks: couldn't get " + docQuestNumber + "X " + docQuestItem + " for a Lil' Doctor bag quest, only got " + acquired);
 	}
 
-	// TINY STILLSUIT make sure it's equipped somewhere TODO needs work
+	// TINY STILLSUIT make sure it's equipped somewhere
 	item currentFamEquipment = equipped_item($slot[familiar]);
 	if (currentFamEquipment != $item[tiny stillsuit]) {
 		familiar currentFamiliar = my_familiar();
@@ -10338,8 +10319,6 @@ void preAdventureChecks() {
 // does all the bookkeeping and item management that happens after an adventure.
 // mostly hiding items in the closet so more of the same can drop or they won't be accidentally used.
 // also handles the goal mechanism.
-// TODO: play with the boombox???? can only do 11/day
-// TODO: LOVe potion #0 / tainted LOVe potion
 // returns true if we succeeded and there were goals at the start of the adventure and all goals were satisfied in the last adventure
 // returns false if we succeeded and not all goals were satisfied
 // failures will raise
@@ -10393,7 +10372,7 @@ boolean postAdventure() {
 
 	// AFTERCORE
 	if (!inRonin() && !inCombat() && !handling_choice()) {
-		cli_execute("dreadstopper"); // TODO move to pre-adventure???
+		cli_execute("dreadstopper");
 
 		// Agora progress
 		if (lastLocation == $location[The Roman Forum]) {
@@ -10408,7 +10387,7 @@ boolean postAdventure() {
         stowItems();
 
 		// NUMBEROLOGY -- get +3 adv
-		if ("_universeCalculated".get_property().to_int() < 1) { // TODO number depends on number of times we got the Manual of Numberology
+		if ("_universeCalculated".get_property().to_int() < 1) {
 			string numOut = cli_execute_output("numberology help");
 			matcher numMatcher = create_matcher("Calculate the Universe with [0-9]+ to get: 3 Adventures", numOut);
 			if (find(numMatcher))
@@ -10496,7 +10475,7 @@ boolean postAdventure() {
 			newAcquire($item[yellow rocket], 1, 250);
 	}
 
-	// NOTICES TODO could add one for familiar minigame completion?
+	// NOTICES
 	if (have_effect($effect[Everything Looks Yellow	]) == 0)
 		print("Yellow Ray is ready!", "red");
 	if (my_adventures() == 0 && !inRonin())
