@@ -4561,7 +4561,6 @@ int saveAmount(item anItem) {
 		boolean shouldSave = call boolean evalString (anItem);
 		if (shouldSave) {
 			saveAmount = tmpSaveAmount;
-			print(evalString + " is saving " + saveAmount);
 		}
 	}
 
