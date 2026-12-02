@@ -1966,7 +1966,7 @@ int [item] hatchlings() {
 
 	int i = 0;
 	foreach fam in $familiars[] {
-		gHatchlings[fam.hatchling] = 1;
+		if (fam.hatchling!=$item[none]) gHatchlings[fam.hatchling] = 1;
 	}
 	return gHatchlings;
 }
@@ -2003,7 +2003,7 @@ boolean is_equipment(item anItem) {
 
 
 boolean is_hatchling(item anItem) {
-	return hatchlings() contains anItem;
+	return anItem!=$item[none] && (hatchlings() contains anItem);
 }
 
 
@@ -2794,7 +2794,10 @@ boolean isChoicePage(string lastPage) {
 }
 
 boolean isFightPage(string lastPage) {
-	return !lastPage.isChoicePage();
+	// Noncombats and error pages are not fights. Require a combat action or
+	// continuation link rather than treating every non-choice page as combat.
+	matcher fightLink=create_matcher("(?i)<(?:form|a)\\b[^>]*(?:action|href)\\s*=\\s*[\"']?/?fight\\.php(?:[?\"'\\s>]|$)",lastPage);
+	return fightLink.find();
 }
 
 
@@ -3249,6 +3252,11 @@ PrioritySkillRecord skillToUse(PrioritySkillRecord [] skillData, location aLocat
 		psr = skillData[idx];
 		psr = new PrioritySkillRecord(psr.theSkill, psr.theItem, psr.mpCost, psr.meatCost,
 			psr.priority, smmRPAllowedSkillUses(psr.theSkill, psr.usesAvailable), psr.isAvailableNow);
+		// Reject unusable enabling gear before ranking, so a blocked top choice
+		// cannot hide a lower-priority skill that can actually be used.
+		if (psr.theSkill!=$skill[none] && psr.theItem!=$item[none] && equipped_amount(psr.theItem)<1
+			&& (isInCombat || available_amount(psr.theItem)<1 || !can_equip(psr.theItem)
+				|| !canEquipWithExistingAutomatedDressup(psr.theItem))) continue;
 		if (arrayContains(excludedSkills, psr)) {
 			print("excluding " + psr.theSkill);
 			continue;

@@ -52,6 +52,19 @@ https://creativecommons.org/licenses/by/4.0/
 
 # KoL Utils Manual
 
+## Offline checks
+
+Run `tests/run-tests.ps1 -MafiaJar <path-to-KoLmafia.jar>` with Java 21 or newer.
+The suite uses a separate, logged-out `tests/.runtime` and never logs in. It
+checks hatchling classification against Mafia data, positive combat-page
+recognition, and skill selection when the highest-priority enabling gear cannot
+be used. Test output and runtime files are ignored by Git.
+
+`isFightPage` requires a combat form or continuation link; ordinary noncombats
+and access errors are false. `is_hatchling` rejects `none` and uses the current
+familiar database. `skillToUse` excludes unavailable enabling gear before
+ranking, so a blocked recommendation does not hide a usable fallback.
+
 A very incomplete list of useful functions in this project.
 
 
