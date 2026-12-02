@@ -10185,13 +10185,6 @@ boolean canSneak() {
 }
 
 
-boolean currentlySneaking() {
-	assert(false, "unimplemented");
-	return true;
-}
-
-
-
 // -------------------------------------
 // POST ADVENTURE PRE ADVENTURE post-adventure pre-adventure
 // -------------------------------------
