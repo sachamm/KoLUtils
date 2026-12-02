@@ -64,6 +64,8 @@ be used. Test output and runtime files are ignored by Git.
 and access errors are false. `is_hatchling` rejects `none` and uses the current
 familiar database. `skillToUse` excludes unavailable enabling gear before
 ranking, so a blocked recommendation does not hide a usable fallback.
+`useMoMifNeeded` returns immediately after the day's milk use; otherwise it
+acquires the required copy once and uses it through the Museum guard.
 
 A very incomplete list of useful functions in this project.
 

@@ -5802,12 +5802,9 @@ void checkIfRunningOut(item anItem, int runningOutThreshold) {
 
 
 boolean useMoMifNeeded() {
-	checkIfRunningOut($item[milk of magnesium], 30);
+	if (get_property("_milkOfMagnesiumUsed").to_boolean()) return true;
 	fullAcquire($item[milk of magnesium]);
-
-	if (!to_boolean(get_property("_milkOfMagnesiumUsed")))
-		return museumSafeUse(1, $item[milk of magnesium]);
-	return true;
+	return museumSafeUse(1, $item[milk of magnesium]);
 }
 
 
