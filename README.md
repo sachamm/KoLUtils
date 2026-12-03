@@ -134,6 +134,19 @@ explicit `maxAcquireCost`. Declining confirmation stops acquisition, including
 the final `retrieve_item` fallback.
 
 
+### saveState / restoreState
+
+`saveState()` saves equipment (including empty slots), the active familiar and
+its equipment, goals, mood, boombox song, CCS, battle action and autoattack.
+`restoreState()` restores the most recent snapshot and returns whether all of
+it matches. Use a pair inside one script/interpreter; snapshots do not persist
+between script executions. Nested pairs use a stack. A failed restore retains
+its snapshot for a retry and returns false. Restoration refuses a different
+account or ascension, combat and choices, or missing gear, and disables automatic
+purchases while restoring. A changed boombox song may need a remaining daily
+switch. This cannot undo turns, spending, consumption or effect changes, and
+does not save inactive familiars' equipment or arbitrary preferences.
+
 ### accordionSongsActive
 
 <pre>

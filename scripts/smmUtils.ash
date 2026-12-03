@@ -5790,12 +5790,89 @@ void setDefaultBoombox() {
 
 
 
+record SmmUtilsState {
+	string player;
+	int ascension;
+	familiar companion;
+	item [slot] gear;
+	string [int] goals;
+	string mood;
+	string boombox;
+	string ccs;
+	string battleAction;
+	int autoattack;
+};
+SmmUtilsState [int] smmSavedStates;
+
+boolean smmSameGoals(string [int] one,string [int] two) {
+	if (count(one)!=count(two)) return false;
+	foreach i, goal in one if (!(two contains i) || two[i]!=goal) return false;
+	return true;
+}
+
+// Scoped to this interpreter. A stack lets library callers nest save/restore
+// pairs without overwriting an outer caller's state.
 boolean saveState() {
+	if (inCombat() || handling_choice()) return false;
+	SmmUtilsState state;
+	state.player=my_id(); state.ascension=my_ascensions();
+	state.companion=my_familiar();
+	foreach sl in $slots[hat,weapon,off-hand,shirt,pants,back,acc1,acc2,acc3,familiar]
+		state.gear[sl]=equipped_item(sl);
+	state.goals=get_goals();
+	state.mood=get_property("currentMood"); state.boombox=get_property("boomBoxSong");
+	state.ccs=get_property("customCombatScript"); state.battleAction=get_property("battleAction");
+	state.autoattack=get_auto_attack();
+	smmSavedStates[count(smmSavedStates)]=state;
 	return true;
 }
 
 boolean restoreState() {
-	return true;
+	if (count(smmSavedStates)==0 || inCombat() || handling_choice()) return false;
+	int index=count(smmSavedStates)-1;
+	SmmUtilsState state=smmSavedStates[index];
+	if (state.player!=my_id() || state.ascension!=my_ascensions()) return false;
+	int [item] needed;
+	foreach sl, gear in state.gear if (gear!=$item[none]) needed[gear]+=1;
+	foreach gear, amount in needed if (available_amount(gear)<amount) return false;
+	boolean ok=true;
+	string [string] acquisition;
+	foreach i, prop in split_string("autoSatisfyWithMall|autoSatisfyWithNPCs|autoSatisfyWithCoinmasters|autoSatisfyWithStash|autoSatisfyWithShop","\\|") {
+		acquisition[prop]=get_property(prop); set_property(prop,false);
+	}
+	try {
+		if (my_familiar()!=state.companion) ok=use_familiar(state.companion) && ok;
+		// Remove a conflicting offhand before restoring a two-handed weapon.
+		if (equipped_item($slot[weapon])!=state.gear[$slot[weapon]]) {
+			if (equipped_item($slot[off-hand])!=$item[none]) ok=equip($slot[off-hand],$item[none]) && ok;
+			ok=equip($slot[weapon],state.gear[$slot[weapon]]) && ok;
+		}
+		foreach sl, gear in state.gear
+			if (equipped_item(sl)!=gear) ok=equip(sl,gear) && ok;
+		if (get_property("currentMood")!=state.mood) ok=cli_execute("mood "+state.mood) && ok;
+		if (get_property("boomBoxSong")!=state.boombox) {
+			string command="unknown";
+			foreach i, candidate in split_string("giger|food|alive|fists|meat|off","\\|")
+				if (boomboxSong(candidate)==state.boombox) command=candidate;
+			ok=setBoombox(command) && ok;
+		}
+		if (get_property("customCombatScript")!=state.ccs) set_property("customCombatScript",state.ccs);
+		if (get_property("battleAction")!=state.battleAction) set_property("battleAction",state.battleAction);
+		if (get_auto_attack()!=state.autoattack) set_auto_attack(state.autoattack);
+		if (!smmSameGoals(get_goals(),state.goals)) {
+			clearGoals();
+			foreach i, goal in state.goals ok=cli_execute("goal add "+goal) && ok;
+		}
+		foreach sl, gear in state.gear if (equipped_item(sl)!=gear) ok=false;
+		if (my_familiar()!=state.companion || get_property("currentMood")!=state.mood
+			|| get_property("boomBoxSong")!=state.boombox || !smmSameGoals(get_goals(),state.goals)
+			|| get_property("customCombatScript")!=state.ccs || get_property("battleAction")!=state.battleAction
+			|| get_auto_attack()!=state.autoattack) ok=false;
+	} finally {
+		foreach prop, value in acquisition set_property(prop,value);
+	}
+	if (ok) remove smmSavedStates[index];
+	return ok;
 }
 
 

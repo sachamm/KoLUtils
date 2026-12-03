@@ -32,6 +32,16 @@ void main() {
 	check(stillsuitRecipient($familiar[Mosquito],gear)==$familiar[none],"no familiar is invented on an empty account");
 	check(boomboxSong("meat")=="Total Eclipse of Your Meat" && boomboxSong("dr")=="Remainin' Alive","boombox commands map to actual song names");
 	check(!setBoombox("unrecognised"),"an unknown boombox command is refused without a request");
+	check(!restoreState(),"restoring without a saved state reports failure");
+	check(saveState() && saveState() && count(smmSavedStates)==2,"nested saves retain both snapshots");
+	check(restoreState() && count(smmSavedStates)==1,"the inner snapshot restores independently");
+	smmSavedStates[0].gear[$slot[hat]]=$item[astral chapeau];
+	check(!restoreState() && count(smmSavedStates)==1,"missing saved gear stops restoration without discarding the snapshot");
+	smmSavedStates[0].gear[$slot[hat]]=$item[none];
+	check(restoreState() && count(smmSavedStates)==0,"unchanged logged-out state restores without game requests");
+	string [int] firstGoals={"1 seal tooth"};
+	string [int] otherGoals={"2 seal tooth"};
+	check(!smmSameGoals(firstGoals,otherGoals),"equal-sized goal arrays are compared by contents");
 	check(fullAcquireWithoutConfirmation(499,20,0,500,10000),"the default allowance covers a cheap batch");
 	check(!fullAcquireWithoutConfirmation(500,1,0,500,10000) && !fullAcquireWithoutConfirmation(499,21,0,500,10000),"unit and total ceilings independently require confirmation");
 	check(!fullAcquireWithoutConfirmation(1,1,0,0,10000),"zero disables implicit acquisition approval");
