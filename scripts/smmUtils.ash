@@ -1774,14 +1774,14 @@ ItemDropRecord [] normalized_item_drops_array(monster mob) {
 ItemDropRecord [int] ppItemDropsArray(monster aMonster) {
 	ItemDropRecord [int] itemDropRecordArray;
 	ItemDropRecord tempIDR;
-	int counter = 1; // save index 0 for any potential pp-only item -- assumes there will only ever be 1 PP-only item
+	int counter = 1; // keep the first pp-only item at 0 for legacy callers
 	boolean ppOnlyItemFound = false;
 
 	foreach idx, monsterDropsArray in item_drops_array(aMonster) {
-		if (monsterDropsArray.rate > 0 && monsterDropsArray.type == "p") {
-			assert(!ppOnlyItemFound, "found more than one pp-only item!");
+		if (monsterDropsArray.type == "p") {
+			int pocketIndex=ppOnlyItemFound ? counter++ : 0;
 			ppOnlyItemFound = true;
-			itemDropRecordArray[0] = new ItemDropRecord(monsterDropsArray.drop, monsterDropsArray.rate, monsterDropsArray.type);
+			itemDropRecordArray[pocketIndex] = new ItemDropRecord(monsterDropsArray.drop, monsterDropsArray.rate, monsterDropsArray.type);
 
 		} else if ((monsterDropsArray.rate > 0 || monsterDropsArray.type == "0") && (monsterDropsArray.type != "n" && monsterDropsArray.type != "b"))
 			itemDropRecordArray[counter++] = new ItemDropRecord(monsterDropsArray.drop, monsterDropsArray.rate, monsterDropsArray.type);
@@ -1792,7 +1792,19 @@ ItemDropRecord [int] ppItemDropsArray(monster aMonster) {
 
 
 boolean hasPPOnly(monster amon) {
-	return ppItemDropsArray(amon)[0].type == "p";
+	foreach i, drop in item_drops_array(amon)
+		if (drop.type=="p") return true;
+	return false;
+}
+
+boolean isPPOnlyUseful(float [monster] appearances) {
+	foreach foe, rate in appearances
+		if (foe!=$monster[none] && rate>0 && hasPPOnly(foe)) return true;
+	return false;
+}
+
+boolean isPPOnlyUseful(location zone) {
+	return zone!=$location[none] && isPPOnlyUseful(appearance_rates(zone));
 }
 
 boolean hasStealableAccordion(monster amon) {
@@ -1809,7 +1821,7 @@ boolean isPPUseful(location aLocation) {
 	float [monster] monsterMap = appearance_rates(aLocation);
 	foreach m in monsterMap {
 		//print("testing monster: " + m);
-		if (m != $monster[none] && monsterMap[m] > 0 && count(ppItemDropsArray(m)) > 1)
+		if (m != $monster[none] && monsterMap[m] > 0 && count(ppItemDropsArray(m)) > 0)
 			return true;
 	}
 

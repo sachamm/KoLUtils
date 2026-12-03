@@ -6,6 +6,14 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	float [monster] appearances;
+	appearances[$monster[fluffy bunny]]=100;
+	check(!isPPOnlyUseful(appearances),"ordinary stealable loot does not require special pickpocket gear");
+	appearances[$monster[ancient insane monk]]=0;
+	check(!isPPOnlyUseful(appearances),"an unavailable pickpocket-only monster does not justify equipping gear");
+	appearances[$monster[ancient insane monk]]=20;
+	check(isPPOnlyUseful(appearances),"an appearing monster's exclusive steal justifies enabling pickpocket");
+	check(!isPPOnlyUseful($location[none]),"an unknown zone does not invent exclusive loot");
 	BanishTrackRecord [int] banishes=parseBanishedMonsters("blur:Spring-Loaded Front Bumper:10:drunk pygmy:mafia middle finger ring:12");
 	check(banishes[0].skillUsed==$skill[Asdon Martin: Spring-Loaded Front Bumper] && banishes[1].skillUsed==$skill[Show them your ring],"native shortened and item-name banish sources resolve to their actual skills");
 	check(smmBanishRemaining(banishes[0],39)==1 && smmBanishRemaining(banishes[0],40)==0,"timed banishes expire at the source duration boundary");
