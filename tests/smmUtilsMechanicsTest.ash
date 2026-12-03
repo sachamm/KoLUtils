@@ -6,6 +6,17 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	string flags=" > junk\nseal tooth\n\n > singleton\nmosquito larva\nseal tooth\nmosquito larva\nunknown future item\n > mementos\nspooky mushroom\n > profitable\n42 carbonated water lily\n";
+	boolean [item] kept=smmKeepOneItems(flags);
+	check(count(kept)==2 && (kept contains $item[mosquito larva]) && (kept contains $item[seal tooth]),"native Keep One sections resolve known item names and deduplicate them");
+	check(!(kept contains $item[spooky mushroom]) && !(kept contains $item[carbonated water lily]),"memento and profitable sections are not mistaken for Keep One");
+	check(!(kept contains $item[none]),"unknown flag-file names do not become a none item");
+	check(count(smmKeepOneItems(replace_string(flags,"\n","\r\n")))==2,"native Windows line endings are supported");
+	check(count(smmKeepOneItems(" > junk\nseal tooth\n"))==0 && count(smmKeepOneItems(""))==0,"missing or empty singleton sections invent no reservations");
+	check(smmSaveAmountWithKeepOne(0,true)==1,"Keep One protects a hatchling or kit whose category normally saves zero");
+	check(smmSaveAmountWithKeepOne(3,true)==3,"Keep One never reduces a larger configured reserve");
+	check(smmSaveAmountWithKeepOne(0,false)==0,"unflagged zero-reserve categories retain their policy");
+	check(smmSaveAmountWithKeepOne(-5,false)==0,"a malformed negative reserve cannot request extra stock");
 	string raid = "<div id='Dreadsylvania'>Your clan has defeated <b>1,234</b> monster(s) in the Forest. Your clan has defeated <b>27</b> monster(s) in the Village.</div>"
 		+ "<div id='Hobopolis'><p><b>Town Square:</b></p><blockquote>A (1 turn) B (1,000 turns)</blockquote><p><b>The Heap:</b></p><blockquote>C (12 turns)</blockquote></div>"
 		+ "<div id='SlimeTube'><center><center><b>432</b></center></center></div>";

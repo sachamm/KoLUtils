@@ -60,7 +60,7 @@ checks hatchling classification against Mafia data, positive combat-page
 recognition, and skill selection when the highest-priority enabling gear cannot
 be used, plus acquisition limits, scoped restoration, daily counters,
 FantasyRealm progress, banishes, outfit constraints and loot estimates. The
-2026-12-03 suite passes 131 checks against r29462. Test output and runtime files
+2026-12-03 suite passes 140 checks against r29462. Test output and runtime files
 are ignored by Git. These checks do not establish live daily acceptance.
 
 `isFightPage` requires a combat form or continuation link; ordinary noncombats
@@ -84,6 +84,14 @@ native substring searches with a regex would add complexity without addressing
 a demonstrated performance problem.
 
 ## Acquisition and daily resources
+
+`saveAmount` honors the native Item Filters **Keep One** list, persisted under
+` > singleton` in Mafia's `data/itemflags.txt`. A flag raises a zero reserve
+to one; it never lowers an existing reserve. Other flag sections are ignored.
+The file is read once per ASH invocation, so restart the script after changing
+and saving the list in Mafia. This uses the persisted list because ASH exposes
+no getter for Mafia's in-memory singleton list. Missing files add no overrides;
+existing category defaults still apply. No flag file is written by this helper.
 
 `fullAcquire` asks before expensive unbounded retrievals. The default implicit
 allowance is strictly below 500 Meat per copy and 10,000 Meat for the missing

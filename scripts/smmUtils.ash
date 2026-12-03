@@ -4564,10 +4564,38 @@ boolean haveGoals() {
 
 int gkDCSaveAmount = get_property("smm.dcSaveAmount") == "" ? 1 : get_property("smm.dcSaveAmount").to_int(); // amount to save from going into the display case
 
+boolean [item] smmKeepOneItems(string flags) {
+	boolean [string] names;
+	boolean singleton;
+	foreach i, line in split_string(flags,"\\r?\\n") {
+		if (line.starts_with(" > ")) { singleton=line==" > singleton"; continue; }
+		if (singleton && line!="") names[line.to_lower_case()]=true;
+	}
+	boolean [item] items;
+	// Resolve known names without asking the server or emitting unknown-item
+	// errors for a comment, old item name or future flag-file section.
+	foreach it in $items[] if (it!=$item[none] && (names contains it.to_string().to_lower_case())) items[it]=true;
+	return items;
+}
+
+boolean smmKeepOneLoaded;
+boolean [item] smmKeepOneCache;
+boolean smmKeepOne(item it) {
+	if (!smmKeepOneLoaded) {
+		smmKeepOneCache=smmKeepOneItems(to_string(file_to_buffer("itemflags.txt")));
+		smmKeepOneLoaded=true;
+	}
+	return smmKeepOneCache contains it;
+}
+
+int smmSaveAmountWithKeepOne(int chosen, boolean keepOne) {
+	return max(max(0,chosen),keepOne ? 1 : 0);
+}
 
 // returns the amount of the given item to save in inventory
 // usually returns 1, but some items override that default
 int saveAmount(item anItem) {
+	boolean keepOne=smmKeepOne(anItem);
 	// dc will call these functions (is_hatchling, is_gift, etc) on each item. if that function returns true for
 	// the item, dc will save the associated number in this map instead of the default gkDCSaveAmount
 	int [string] kTypeSaveMap = {
@@ -4584,7 +4612,7 @@ int saveAmount(item anItem) {
 	};
 	foreach it, amt in kSaveAmountItemMap
 		if (anItem == it)
-			return amt;
+			return smmSaveAmountWithKeepOne(amt,keepOne);
 
 	// DEFAULT SAVE AMOUNT
 	int saveAmount = gkDCSaveAmount;
@@ -4597,7 +4625,7 @@ int saveAmount(item anItem) {
 		}
 	}
 
-	return saveAmount;
+	return smmSaveAmountWithKeepOne(saveAmount,keepOne);
 }
 
 
