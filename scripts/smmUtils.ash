@@ -10069,17 +10069,25 @@ PrioritySkillRecord [int] yellowRaySkillData() {
 }
 
 
-// get mana and other resources to allow YR
-void prepForYellowRay() {
-	restore_mp(150);
-	if (isAsdonWorkshed() && !to_boolean(get_property("_missileLauncherUsed")))
+// Prepare only the recommendation. An item or zero-MP skill never requires
+// the old blanket 150-MP restore or unrelated Asdon fuel.
+void prepForYellowRay(PrioritySkillRecord selected) {
+	if (inCombat() || isEmpty(selected)) return;
+	int needed=selected.theSkill==$skill[none] ? 0 : max(selected.mpCost,mp_cost(selected.theSkill));
+	if (my_mp()<needed) restore_mp(needed);
+	if (selected.theSkill==$skill[Asdon Martin: Missile Launcher] && isAsdonWorkshed())
 		ensureAsdonMartinFuel(100);
 }
 
+void prepForYellowRay() {
+	PrioritySkillRecord [int] excluded;
+	prepForYellowRay(skillToUse(yellowRaySkillData(),$location[none],kMaxInt,excluded));
+}
+
 PrioritySkillRecord chooseYellowRaySkill(PrioritySkillRecord [] excludedSkills) {
-	if (!inCombat())
-		prepForYellowRay();
-	return skillToUse(yellowRaySkillData(), $location[none], kMaxInt, excludedSkills);
+	PrioritySkillRecord selected=skillToUse(yellowRaySkillData(), $location[none], kMaxInt, excludedSkills);
+	prepForYellowRay(selected);
+	return selected;
 }
 
 PrioritySkillRecord chooseYellowRaySkill() {
@@ -10284,13 +10292,13 @@ void ensureStillsuitEquipped() {
 }
 
 int numberologyUsesRemaining(int learned,int used) {
-	return max(0,min(5,learned)-max(0,used));
+	return max(0,learned-max(0,used));
 }
 
 void collectNumberologyAdventures() {
 	if (!have_skill($skill[Calculate the Universe]) || inCombat() || handling_choice()) return;
 	int tries=numberologyUsesRemaining(get_property("skillLevel144").to_int(),get_property("_universeCalculated").to_int());
-	while (tries>0 && my_mp()>=mp_cost($skill[Calculate the Universe]) && (reverse_numberology() contains 69)) {
+	while (tries>0 && my_adventures()>0 && my_mp()>=max(1,mp_cost($skill[Calculate the Universe])) && (reverse_numberology() contains 69)) {
 		int before=get_property("_universeCalculated").to_int();
 		if (!cli_execute("numberology 69") || get_property("_universeCalculated").to_int()<=before) return;
 		tries-=1;

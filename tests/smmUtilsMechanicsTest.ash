@@ -16,7 +16,7 @@ void main() {
 	check(!freeGoofballsOffered("Buy some goofballs (1,000 Meat)"),"paid goofballs are refused");
 	check(!freeGoofballsOffered("Get something else for free!"),"unrelated free offers do not trigger a purchase");
 	check(numberologyUsesRemaining(3,1)==2,"extra manuals allow more than one daily numberology cast");
-	check(numberologyUsesRemaining(7,0)==5 && numberologyUsesRemaining(3,3)==0,"numberology respects the five-use cap and daily exhaustion");
+	check(numberologyUsesRemaining(7,0)==7 && numberologyUsesRemaining(3,3)==0,"numberology follows Mafia's recorded skill level and daily exhaustion");
 	check(numberologyUsesRemaining(0,0)==0,"no manuals grant no casts");
 	check(isToteSwitchSafe(false,0,0,0),"exhausted tote items may be changed");
 	check(!isToteSwitchSafe(false,1,0,0) && !isToteSwitchSafe(false,0,1,0) && !isToteSwitchSafe(false,0,0,1),"all three carried charge types are protected");
