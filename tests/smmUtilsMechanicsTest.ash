@@ -6,6 +6,12 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	check(smmOrganFits(5,0,5),"a drink that fits the free liver may be drunk");
+	check(!smmOrganFits(5,2,4),"another owner's two-liver hold leaves three for this drink");
+	check(smmOrganFits(5,2,3),"the drink fits beside the hold");
+	check(smmOrganFits(0,9,0),"a consumable that fills no organ is never held back");
+	set_property("smmPlanner.reservations",""); // logged out: no holds, so the gate passes
+	check(smmOrganMaySpend("organ.liver",3,3),"no reservations: free space is enough");
 	SmmRPResource [string] body=smmRPLiveResources();
 	foreach id in $strings[mp.current,turns.paid,organ.stomach,organ.liver,organ.spleen] {
 		check((body contains id) && !body[id].known && body[id].remaining==0,"logged-out body capacity is unavailable: "+id);
