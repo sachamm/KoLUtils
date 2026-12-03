@@ -7391,24 +7391,52 @@ monster zoneMonster(location aloc) {
 
 
 
-int frHoursNeeded(string [] locStrings) {
-	int hoursNeeded = count(locStrings) + 1;
-	int hoursLeft = get_property("_frHoursLeft") == "" ? 5 : get_property("_frHoursLeft").to_int();
-	string unlockString;
+boolean frAreaAvailable(location zone,string unlocked) {
+	foreach i, name in split_string(unlocked,",")
+		if (name!="" && name.to_location()==zone) return true;
+	return false;
+}
 
-	foreach idx, aloc in locStrings {
-		unlockString += aloc;
-		if (get_property("_frAreasUnlocked").contains_text(aloc))
-			hoursNeeded--;
+// Five kills alone leave the final choice outstanding. Mafia removes the
+// area only when that choice is submitted. Both facts are needed for a skip.
+boolean frZoneFinished(location zone,string unlocked,int [monster] killed) {
+	if (zone==$location[none] || frAreaAvailable(zone,unlocked)) return false;
+	monster [int] foes=get_monsters(zone);
+	if (count(foes)==0) return false;
+	foreach i, foe in foes if (foe==$monster[none] || killed[foe]<5) return false;
+	return true;
+}
+
+boolean frZoneFinished(location zone) {
+	return frZoneFinished(zone,get_property("_frAreasUnlocked"),parseFantasyRealmMonstersKilled());
+}
+
+int frHoursNeeded(string [] locStrings,string unlocked,int [monster] killed) {
+	int hoursNeeded;
+	boolean needsCrossroads;
+	boolean [location] seen;
+	foreach idx, name in locStrings {
+		location zone=name.to_location();
+		assert(zone!=$location[none],"FantasyRealm: unknown route area "+name);
+		if ((seen contains zone) || frZoneFinished(zone,unlocked,killed)) continue;
+		seen[zone]=true;
+		hoursNeeded+=1;
+		if (($locations[The Towering Mountains,The Mystic Wood,The Putrid Swamp,The Cursed Village,The Sprawling Cemetery] contains zone)
+			&& !frAreaAvailable(zone,unlocked)) needsCrossroads=true;
 	}
-
+	if (needsCrossroads && frAreaAvailable($location[The Bandit Crossroads],unlocked)
+		&& !(seen contains $location[The Bandit Crossroads])) hoursNeeded+=1;
 	return hoursNeeded;
 }
 
+int frHoursNeeded(string [] locStrings) {
+	return frHoursNeeded(locStrings,get_property("_frAreasUnlocked"),parseFantasyRealmMonstersKilled());
+}
+
 void frEnsureHoursNeeded(string [] locStrings) {
-	return;
-// 	int hoursLeft = get_property("_frHoursLeft") == "" ? 5 : get_property("_frHoursLeft").to_int();
-// 	assert(hoursLeft >= frHoursNeeded(locStrings), "FantasyRealm: not enough HOURS left");
+	int hoursLeft = get_property("_frHoursLeft") == "" ? 5 : get_property("_frHoursLeft").to_int();
+	int needed=frHoursNeeded(locStrings);
+	assert(hoursLeft>=needed,"FantasyRealm: need "+needed+" HOURS for the remaining route, have "+hoursLeft);
 }
 
 
