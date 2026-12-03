@@ -2597,13 +2597,12 @@ boolean isBeatenUp() {
 
 
 void ensure_not_beaten_up() {
-	if (have_effect($effect[Beaten Up]) > 0) {
-		print("AUTOMATICALLY REMOVING BEATEN UP!", "red");
-// 		if (get_property("_hotTubSoaks") < 5)
-// 			cli_execute("hottub");
-// 		else
-			use_skill($skill[Tongue of the Walrus]);
-	}
+	if (!isBeatenUp()) return;
+	// Reserve hot-tub soaks for effects such as Coated in Slime. Do not let
+	// casting an unavailable cure trigger implicit MP recovery or purchases.
+	skill cure=$skill[Tongue of the Walrus];
+	if (have_skill(cure) && my_mp()>=mp_cost(cure)) use_skill(1,cure);
+	if (isBeatenUp()) print("Beaten Up remains: Tongue of the Walrus could not cure it with MP on hand; hot-tub soaks are reserved.","orange");
 }
 
 boolean ensureNotBeatenUp() {

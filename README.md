@@ -141,6 +141,11 @@ MP before caps, wasted regeneration or unmodelled restorative effects.
 non-restorative and `kMaxInt` for a restorative with an unknown/nonpositive quote.
 The existing one-argument form retains its best-estimate pricing behavior.
 
+`ensure_not_beaten_up` reserves hot-tub soaks for the Slime Tube and other
+scarce cleanses. It casts Tongue of the Walrus only when learned and affordable
+with MP on hand, without triggering recovery purchases. `ensureNotBeatenUp`
+returns whether the effect was actually removed; callers must check that result.
+
 
 
 ## Code Utils
