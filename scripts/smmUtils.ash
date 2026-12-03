@@ -6767,27 +6767,28 @@ int [location] endGameTurnsSpent(string aPage) {
 	}
 
 	// hobopolis
-	location hoboLocation = $location[none];
-	foreach idx, section in xpath(aPage, "//div[@id='Hobopolis']/*") {
-		// HtmlCleaner's XPath does not support sibling axes. Walk the sibling
-		// nodes in order so a missing blockquote cannot shift parallel arrays.
-		if (section.starts_with("<p>")) {
-			string heading = entity_decode(replace_all(create_matcher("(?s)<[^>]*>", section), ""));
-			heading = replace_all(create_matcher("^\\s+|\\s+$", heading), "");
+	foreach idx, dungeon in xpath(aPage, "//div[@id='Hobopolis']") {
+		location hoboLocation = $location[none];
+		// Work within normalized, scoped HTML. HtmlCleaner's limited XPath
+		// lacks sibling axes; its wildcard descendants aren't in document order.
+		// Match headings/logs together through any layout wrappers instead.
+		matcher sections = create_matcher("(?s)<p\\b[^>]*>(.*?)</p>|<blockquote\\b[^>]*>(.*?)</blockquote>", dungeon);
+		while (sections.find()) {
+			if (sections.group(0).starts_with("<p")) {
+				string heading = entity_decode(replace_all(create_matcher("(?s)<[^>]*>", sections.group(1)), ""));
+				heading = replace_all(create_matcher("^\\s+|\\s+$", heading), "");
+				hoboLocation = $location[none];
+				if (heading.length() > 1 && heading.ends_with(":"))
+					hoboLocation = kEndGameNameToLocationMap[substring(heading, 0, heading.length() - 1)];
+				continue;
+			}
+			if (hoboLocation == $location[none]) continue;
+			int turnsTaken = 0;
+			matcher hoboMatcher = create_matcher("\\(([0-9,]+) turns?\\)", sections.group(2));
+			while (find(hoboMatcher)) turnsTaken += hoboMatcher.group(1).to_int();
+			rval[hoboLocation] = turnsTaken;
 			hoboLocation = $location[none];
-			if (heading.length() > 1 && heading.ends_with(":"))
-				hoboLocation = kEndGameNameToLocationMap[substring(heading, 0, heading.length() - 1)];
-			continue;
 		}
-		if (!section.starts_with("<blockquote>") || hoboLocation == $location[none]) continue;
-		int turnsTaken = 0;
-		matcher hoboMatcher = create_matcher("\\(([0-9,]+) turns?\\)", section);
-		while (find(hoboMatcher)) {
-			turnsTaken += hoboMatcher.group(1).to_int();
-		}
-
-		rval[hoboLocation] = turnsTaken;
-		hoboLocation = $location[none];
 	}
 
 	// slimetube

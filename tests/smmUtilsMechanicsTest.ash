@@ -15,6 +15,10 @@ void main() {
 	check(totals[$location[Hobopolis Town Square]]==1001,"Hobopolis sums singular and comma-separated turn entries");
 	check(totals[$location[The Heap]]==12,"Hobopolis totals stay with their own heading");
 	check(totals[$location[The Slime Tube]]==432,"Slime Tube progress remains readable");
+	totals = endGameTurnsSpent("<div id='Hobopolis'><center><table><tr><td><p><b>Town Square:</b></p><blockquote>(17 turns)</blockquote><p><b>The Heap:</b></p><blockquote>(4 turns)</blockquote></td></tr></table></center></div>");
+	check(totals[$location[Hobopolis Town Square]]==17 && totals[$location[The Heap]]==4,"layout wrappers cannot hide the dungeon's headings and logs");
+	totals = endGameTurnsSpent("<div id='Hobopolis'><p class='heading'><b>Town Square:</b></p><blockquote class='log'>(9 turns)</blockquote></div>");
+	check(totals[$location[Hobopolis Town Square]]==9,"attributes on headings and log blocks are supported");
 	totals = endGameTurnsSpent("<div id='Hobopolis'><p><b>Town Square:</b></p><p><b>The Heap:</b></p><blockquote>C (12 turns)</blockquote></div>");
 	check(!(totals contains $location[Hobopolis Town Square]) && totals[$location[The Heap]]==12,"an absent section cannot shift another area's turns");
 	totals = endGameTurnsSpent("<div id='Hobopolis'><p><b></b></p><blockquote>(4 turns)</blockquote><p><b>Unknown:</b></p><blockquote>(8 turns)</blockquote></div>");
