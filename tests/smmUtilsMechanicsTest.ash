@@ -14,6 +14,11 @@ void main() {
 	appearances[$monster[ancient insane monk]]=20;
 	check(isPPOnlyUseful(appearances),"an appearing monster's exclusive steal justifies enabling pickpocket");
 	check(!isPPOnlyUseful($location[none]),"an unknown zone does not invent exclusive loot");
+	boolean [monster] reachable;
+	reachable[$monster[ancient insane monk]]=true;
+	int [monster] pocketTargets=pickpocketonomics(false,reachable);
+	check(pocketTargets contains $monster[ancient insane monk],"reachable exclusive-steal targets are reported without an owned copy");
+	check(!(pocketTargets contains $monster[Anime Smiley]),"an inaccessible unrecorded target is not reported merely for its exclusive loot");
 	BanishTrackRecord [int] banishes=parseBanishedMonsters("blur:Spring-Loaded Front Bumper:10:drunk pygmy:mafia middle finger ring:12");
 	check(banishes[0].skillUsed==$skill[Asdon Martin: Spring-Loaded Front Bumper] && banishes[1].skillUsed==$skill[Show them your ring],"native shortened and item-name banish sources resolve to their actual skills");
 	check(smmBanishRemaining(banishes[0],39)==1 && smmBanishRemaining(banishes[0],40)==0,"timed banishes expire at the source duration boundary");

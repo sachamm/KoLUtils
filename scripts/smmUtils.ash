@@ -7315,10 +7315,10 @@ location [] luckyEconomics() {
 
 
 
-// returns meat gain info at CURRENT bonus drop. only returns copyable monsters
+// returns meat gain info at CURRENT bonus drop for owned copies or reachable fights
 // only returns monsters with values over a threshold (currently kTurnValue) OR with pp-only items
 // #pickpocketEconomics #pickpocket economics #ppEconomics #pp economics
-int [monster] pickpocketonomics(boolean doPrint) {
+int [monster] pickpocketonomics(boolean doPrint, boolean [monster] reachable) {
 	int [monster] rval;
 	monster [int] allMons;
 	int idx;
@@ -7332,7 +7332,7 @@ int [monster] pickpocketonomics(boolean doPrint) {
 	foreach i, amon in allMons {
 		boolean hasPPOnly = hasPPOnly(amon);
 		int ppVal = monsterPPMeatValue(amon, numeric_modifier("Pickpocket Chance"), false);
-		if (isCopyable(amon) && (ppVal > kTurnValue || hasPPOnly)) {
+		if ((isCopyable(amon) || reachable[amon]) && (ppVal > kTurnValue || hasPPOnly)) {
 			cprint(doPrint && ppVal > 0, amon + " @ "  + ppVal, hasPPOnly ? "green" : "");
 			//cprint(doPrint, amon + " @ "  + ppVal, hasPPOnly ? (isCopyable ? "green" : "orange") : (isCopyable ? "" : "red")); // printing non-copyable monsters makes the list too long
 			rval[amon] = ppVal;
@@ -7340,6 +7340,30 @@ int [monster] pickpocketonomics(boolean doPrint) {
 	}
 
 	return rval;
+}
+
+// Check access only for zones containing a relevant non-copyable target.
+// can_adventure may refresh quest state; this report never prepares access,
+// consumes an unlock item or starts an adventure.
+boolean [monster] reachablePickpocketTargets() {
+	boolean [monster] candidates;
+	boolean [monster] reachable;
+	foreach foe in $monsters[]
+		if (!isCopyable(foe) && (hasPPOnly(foe) || monsterPPMeatValue(foe,numeric_modifier("Pickpocket Chance"),false)>kTurnValue)) candidates[foe]=true;
+	foreach zone in $locations[] {
+		boolean relevant;
+		float [monster] appearances=appearance_rates(zone);
+		foreach foe, rate in appearances
+			if (rate>0 && candidates[foe]) relevant=true;
+		if (!relevant || !can_adventure(zone)) continue;
+		foreach foe, rate in appearances
+			if (rate>0 && candidates[foe]) reachable[foe]=true;
+	}
+	return reachable;
+}
+
+int [monster] pickpocketonomics(boolean doPrint) {
+	return pickpocketonomics(doPrint,reachablePickpocketTargets());
 }
 
 int [monster] pickpocketonomics() {
