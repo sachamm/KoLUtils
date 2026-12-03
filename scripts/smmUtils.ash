@@ -4487,25 +4487,6 @@ float itemDropBonusNeededToGuarantee(item wantedItem, monster fromMonster) {
 
 
 
-int perAdventureCost(location aLoc) {
-	float perAdventureCost = 0.0;
-	//perAdventureCost += (mall_price($item[Crimbo fudge]) + mall_price($item[Swizzler])) / 50; // Sweet Synthesis Collection (item)
-	if (isAsdonWorkshed()) {
-		perAdventureCost += (329 + 462) / 30.0; // Spring-loaded Front Bumper (banish)
-		perAdventureCost += (329 + 462) / 30.0; // Driving somethingly
-	}
-
-	// 1 turn out of every 6 is wasted in the oasis
-	if (aLoc == $location[The Oasis]) {
-		perAdventureCost += (kTurnValue / 5);
-	}
-
-	//perAdventureCost += 0 / 50; // Items are Forever (KGB) can't guarantee each time
-	return perAdventureCost;
-}
-
-
-
 // returns true if we're an accordion thief with an accordion equipped
 boolean atAccordionEquipped() {
 	return my_class() == $class[accordion thief] && item_type(equipped_item($slot[weapon])) == "accordion";
@@ -7600,7 +7581,7 @@ item [] asdonFuel() {
 	int filteredIndex;
 	foreach idx, it in fuelItems {
 		int nutrition = nutrition(it); // number of adventures
-		if (historical_price(it) / nutrition < expensiveValue)
+		if (nutrition>0 && historical_price(it)>0 && historical_price(it) / nutrition < expensiveValue)
 			filteredItems[filteredIndex++] = it;
 	}
 
@@ -9884,6 +9865,26 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 
 PrioritySkillRecord [int] banishSkillData(location aLocation, int maxPerTurnCost) {
 	return banishSkillData(false, aLocation, maxPerTurnCost);
+}
+
+// Sustained costs per productive combat, not a complete daily spending model.
+// Explicit named rates let a caller add its own measured recurring sources.
+int perAdventureCost(location zone, float [string] perTurnCosts) {
+	float total;
+	foreach source, rate in perTurnCosts total+=max(0,rate);
+	// Ultrahydrated lasts five productive turns after one refresh adventure.
+	if (zone==$location[The Oasis]) total+=max(0,kTurnValue)/5.0;
+	return total>=kMaxInt ? kMaxInt : ceil(total).to_int();
+}
+
+int perAdventureCost(location zone) {
+	float [string] sources;
+	if (isAsdonWorkshed()) {
+		if (drivingAsdonMartin()) sources["Asdon driving"]=costOfAsdonMartinFuel(37)/30.0;
+		if (using_banish($skill[Asdon Martin: Spring-Loaded Front Bumper],zone))
+			sources["Asdon bumper"]=costOfAsdonMartinFuel(50)/30.0;
+	}
+	return perAdventureCost(zone,sources);
 }
 
 

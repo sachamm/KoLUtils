@@ -24,6 +24,13 @@ void main() {
 	check(!invalidGingerbreadBanish,"reusable-source mode cannot bypass Gingerbread banish restrictions");
 	check(costOfAsdonMartinFuel(0)==0,"no fuel demand has no cost even without an eligible fuel item");
 	check(costOfAsdonMartinFuel(50)==kMaxInt,"missing eligible fuel produces an unavailable quote instead of dividing by zero");
+	check(perAdventureCost($location[The Dire Warren])==0,"owning no active recurring source adds no invented Asdon charge");
+	float [string] recurring;
+	recurring["driving"]=26.1; recurring["banish"]=31.2;
+	check(perAdventureCost($location[The Dire Warren],recurring)==58,"named recurring estimates add together and round up conservatively");
+	check(perAdventureCost($location[The Oasis],recurring)==ceil(57.3+kTurnValue/5.0),"Oasis hydration charges one refresh turn per five productive turns");
+	recurring["ignored invalid observation"]=-500;
+	check(perAdventureCost($location[The Dire Warren],recurring)==58,"negative source estimates cannot subsidise other costs");
 	check(!is_hatchling($item[none]),"none is never a hatchling");
 	check(is_hatchling($item[mosquito larva]),"hatchlings come from Mafia's familiar data");
 	check(!is_hatchling($item[seal tooth]),"ordinary items are not hatchlings");
