@@ -12,6 +12,15 @@ void main() {
 	check(is_skillbook($item[the Crymbich Manuscript]),"the previous skillbooks are recognised");
 	check(is_skillbook($item[tome of snowcone summoning]),"Mafia metadata recognises books outside the old list");
 	check(!is_skillbook($item[none]) && !is_skillbook($item[seal tooth]),"nonbooks do not teach skills");
+	check(defaultSongs("meat")[0]==$skill[The Polka of Plenty],"Meat moods fill spare song slots with Meat first");
+	check(defaultSongs("mus, default1song")[0]==$skill[Aloysius' Antiphon of Aptitude],"stat moods prioritise experience");
+	check(defaultSongs("item")[0]==$skill[Fat Leon's Phat Loot Lyric],"item moods retain the item-song priority");
+	PrioritySkillRecord [int] noExclusions;
+	check(skillToUse(freeRunawayItemData(1,500,true,1,1000,0,500),$location[none],500,noExclusions).theItem==$item[fish-oil smoke bomb],"an affordable AT smoke bomb retains first priority");
+	check(skillToUse(freeRunawayItemData(1,500,false,1,1000,0,500),$location[none],500,noExclusions).theItem==$item[peppermint parasol],"other classes use an eligible parasol");
+	check(skillToUse(freeRunawayItemData(1,500,true,1,1000,0,100),$location[none],100,noExclusions).theItem==$item[peppermint parasol],"the cost ceiling also applies to smoke bombs");
+	check(skillToUse(freeRunawayItemData(0,0,false,1,1001,0,100),$location[none],100,noExclusions).theItem==$item[none],"fractional parasol cost is rounded up before applying the ceiling");
+	check(skillToUse(freeRunawayItemData(0,0,false,1,1000,3,500),$location[none],500,noExclusions).theItem==$item[none],"a parasol past its guaranteed uses is not recommended");
 	check(chooseReplaceMonsterSkill().theSkill==$skill[none],"an account without a replacement skill or its enabling gear has no recommendation");
 	check(freeGoofballsOffered("<a href='tavern.php?action=buygoofballs'>Take some goofballs (for free!)</a>"),"the actual free goofball offer is recognised");
 	check(!freeGoofballsOffered("Buy some goofballs (1,000 Meat)"),"paid goofballs are refused");

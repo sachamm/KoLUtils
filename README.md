@@ -117,8 +117,9 @@ Maximizes the Monster Control Device to level 10 or 11, depending on which is av
 ### fullAcquire
 
 <pre>
-boolean fullAcquire(int target, item anItem)
-boolean fullAcquire(item anItem)
+int fullAcquire(item anItem, int target, int maxAcquireCost)
+int fullAcquire(item anItem, int target)
+int fullAcquire(item anItem)
 </pre>
 
 Acquire target amount of anItem, using all possible means including buying from the market (will confirm before buying).

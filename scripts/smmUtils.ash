@@ -2079,15 +2079,30 @@ string moodStringAppend(string moodString, string stringToAppend) {
 
 
 // songs to sing, in order, if we don't have other songs filling our head
-skill [] defaultSongs() {
+skill [] defaultSongs(string context) {
 	skill [] rval = {
 		$skill[Fat Leon's Phat Loot Lyric],
 		$skill[The Polka of Plenty],
 		$skill[Aloysius' Antiphon of Aptitude],
 		$skill[Stevedave's Shanty of Superiority],
 	};
+	context=context.to_lower_case();
+	if (context.contains_text("meat")) {
+		rval[0]=$skill[The Polka of Plenty];
+		rval[1]=$skill[Fat Leon's Phat Loot Lyric];
+	} else {
+		matcher stats=create_matcher("(?:^|[,| ])(?:stats?|mainstat|xp|mus|mys|mox)(?:$|[,| ])",context);
+		if (stats.find()) {
+			rval[0]=$skill[Aloysius' Antiphon of Aptitude];
+			rval[1]=$skill[Stevedave's Shanty of Superiority];
+			rval[2]=$skill[Fat Leon's Phat Loot Lyric];
+			rval[3]=$skill[The Polka of Plenty];
+		}
+	}
 	return rval;
 }
+
+skill [] defaultSongs() { return defaultSongs(get_property("currentMood")); }
 
 
 // default facial expression
@@ -2220,6 +2235,7 @@ void moodExecute() {
 		int songSpace = maxAccordionSongs() - count(activeSongs());
 		foreach idx, buffSkill in defaultSongs() {
 			if (songSpace <= 0) break;
+			if (!have_skill(buffSkill)) continue;
 			if (have_effect(buffSkill.to_effect()) == 0) {
 				if (my_mp() < mp_cost(buffSkill)) {
 					print("moodExecute: not enough mp to fill song space with " + buffSkill, "red");
@@ -9868,18 +9884,29 @@ PriorityRecord chooseFreeRunawaySkill() {
 
 
 
-// might return a blank record if there are no free runaways to be had
+PrioritySkillRecord [int] freeRunawayItemData(int fishCount,int fishPrice,boolean accordionThief,int parasolCount,int parasolPrice,int parasolUses,int maxCost) {
+	PrioritySkillRecord [int] choices;
+	int smokeCost=max(0,fishPrice);
+	int parasolCost=ceil(max(0,parasolPrice)/10.0);
+	choices[0]=new PrioritySkillRecord($skill[none],$item[fish-oil smoke bomb],0,smokeCost,1,max(0,fishCount),
+		accordionThief && fishCount>0 && smokeCost<=maxCost);
+	choices[1]=new PrioritySkillRecord($skill[none],$item[peppermint parasol],0,parasolCost,2,max(0,3-parasolUses),
+		parasolCount>0 && parasolUses>=0 && parasolUses<3 && parasolCost<=maxCost);
+	return choices;
+}
+
+PrioritySkillRecord [int] freeRunawayItemData(int maxCost) {
+	return freeRunawayItemData(item_amount($item[fish-oil smoke bomb]),historical_price($item[fish-oil smoke bomb]),
+		my_class()==$class[Accordion Thief],item_amount($item[peppermint parasol]),
+		have_item($item[peppermint parasol]) ? mall_price($item[peppermint parasol]) : 0,
+		get_property("parasolUsed").to_int(),maxCost);
+}
+
+// Preserve the ActionRecord API while using the shared priority selector.
 ActionRecord chooseFreeRunaway(int maxPerRunawayCost) {
-	ActionRecord theAction;
-
-	if (my_class() == $class[Accordion Thief] && have_item($item[fish-oil smoke bomb]))
-		theAction.itemToUse = $item[fish-oil smoke bomb];
-	else if (have_item($item[peppermint parasol])
-		&& maxPerRunawayCost >= (mall_price($item[peppermint parasol]) / 10)
-		&& to_int(get_property("parasolUsed")) < 3) // after 3, less than 100% chance
-		theAction.itemToUse = $item[peppermint parasol];
-
-	return theAction;
+	PrioritySkillRecord [int] excluded;
+	PrioritySkillRecord chosen=skillToUse(freeRunawayItemData(maxPerRunawayCost),$location[none],maxPerRunawayCost,excluded);
+	return new ActionRecord(false,false,chosen.theSkill,chosen.theItem);
 }
 
 boolean canFreeRunaway(int maxPerRunawayCost) {
