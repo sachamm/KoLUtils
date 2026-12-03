@@ -3132,7 +3132,10 @@ boolean wantsToEquip(string maxString, slot checkSlot) {
 // i.e. we're not already equipping an item in the same slot
 boolean canEquipWithMaxString(string maxString, item anItem) {
 	string actualMaxString = expandOutfits(maxString);
-	return ((!actualMaxString.wantsToEquip(to_slot(anItem))) && (!actualMaxString.wantsToNotEquip(anItem)));
+	if (anItem.to_slot()==$slot[none] || actualMaxString.wantsToNotEquip(anItem)) return false;
+	if (actualMaxString.wantsToEquip(anItem)) return true;
+	if (anItem.to_slot()==$slot[weapon] && weapon_hands(anItem)+countHandsUsed(actualMaxString)>2) return false;
+	return !actualMaxString.wantsToEquip(to_slot(anItem));
 }
 
 // returns true if the current automated dressup string allows equipping the given item
@@ -3144,6 +3147,7 @@ boolean canEquipWithExistingAutomatedDressup(item anItem) {
 
 
 string maxStringAppendIfPossibleToEquip(string maxString, item itemToEquip) {
+	if (wantsToEquip(maxString,itemToEquip)) return maxString;
 	if (canEquipWithMaxString(maxString, itemToEquip))
 		return maxStringAppend(maxString, "equip " + itemToEquip);
 	else
