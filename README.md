@@ -60,7 +60,7 @@ checks hatchling classification against Mafia data, positive combat-page
 recognition, and skill selection when the highest-priority enabling gear cannot
 be used, plus acquisition limits, scoped restoration, daily counters,
 FantasyRealm progress, banishes, outfit constraints and loot estimates. The
-2026-12-03 suite passes 101 checks against r29462. Test output and runtime files
+2026-12-03 suite passes 121 checks against r29462. Test output and runtime files
 are ignored by Git. These checks do not establish live daily acceptance.
 
 `isFightPage` requires a combat form or continuation link; ordinary noncombats
@@ -150,6 +150,12 @@ After an aftercore adventure, `followMoodBoombox` follows explicit Meat/item
 moods with the corresponding track, respecting `_boomBoxSongsLeft` and skipping
 an already-correct song. Unknown moods and an explicitly silent box stay as
 they are. Set `smm.boombox.followMood=false` for manual track management.
+
+`useZeroLovePotionIfNeeded` uses an inventory-owned Love Potion only when its
+cached native code is explicitly zero and its Tainted Love Potion effect is
+absent. Code zero is the beneficial version despite the effect's name. Unknown
+and nonzero codes stay untouched, as does low-stat preparation for FantasyRealm.
+Set `smm.lovePotion.autoUseZero=false` to manage the potion manually.
 
 
 

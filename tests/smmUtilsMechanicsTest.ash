@@ -6,6 +6,16 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	check(shouldUseZeroLovePotion("0",1,0,false),"a known zero-code owned potion can fill an absent beneficial effect");
+	check(shouldUseZeroLovePotion("000",1,0,false),"zero-padded potion codes still identify zero");
+	check(!shouldUseZeroLovePotion("",1,0,false),"an unknown potion code is not assumed to be zero");
+	check(!shouldUseZeroLovePotion("42",1,0,false),"variable nonzero potion effects are left alone");
+	check(!shouldUseZeroLovePotion("not a number",1,0,false),"invalid text cannot silently parse as a beneficial zero");
+	check(!shouldUseZeroLovePotion("0",0,0,false),"the potion is never acquired implicitly");
+	check(!shouldUseZeroLovePotion("0",1,19,false),"an active potion effect does not consume another copy");
+	check(!shouldUseZeroLovePotion("0",1,0,true),"FantasyRealm-style low-stat preparation is preserved");
+	check(effect_modifier($item[Love Potion #XYZ],"Effect")==$effect[Tainted Love Potion],"the generic potion and the tainted-named effect are the same native resource");
+	check(useZeroLovePotionIfNeeded(),"a logged-out account does not attempt a potion use");
 	check(boomboxMoodChange("meat, default2song","Food Vibrations",11,true,true)=="meat","a Meat mood requests the Meat track");
 	check(boomboxMoodChange("ITEM","Total Eclipse of Your Meat",10,true,true)=="food","an item mood requests Food Vibrations case-insensitively");
 	check(boomboxMoodChange("item, meat","Food Vibrations",10,true,true)=="meat","mixed farming moods have a stable Meat-first preference");

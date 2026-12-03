@@ -5882,6 +5882,21 @@ boolean followMoodBoombox() {
 	return command=="" || setBoombox(command);
 }
 
+boolean shouldUseZeroLovePotion(string knownCode,int owned,int active,boolean statsConstrained) {
+	return create_matcher("^0+$",knownCode).find() && owned>0 && active<=0 && !statsConstrained;
+}
+
+boolean useZeroLovePotionIfNeeded() {
+	string configured=get_property("smm.lovePotion.autoUseZero");
+	if (configured!="" && !configured.to_boolean()) return true;
+	item potion=$item[Love Potion #XYZ];
+	effect buff=$effect[Tainted Love Potion];
+	boolean constrained=my_buffedstat($stat[muscle])<=100 || my_buffedstat($stat[mysticality])<=100 || my_buffedstat($stat[moxie])<=100;
+	int before=item_amount(potion);
+	if (!shouldUseZeroLovePotion(get_property("lovePotion"),before,have_effect(buff),constrained)) return true;
+	return use(1,potion) && item_amount(potion)<before && have_effect(buff)>0;
+}
+
 
 record SmmUtilsState {
 	string player;
@@ -10710,6 +10725,7 @@ boolean postAdventure() {
 	// AFTERCORE
 	if (!inRonin() && !inCombat() && !handling_choice()) {
 		if (!followMoodBoombox()) print("Boombox did not confirm the farming mood's song; leaving the day running.","orange");
+		if (!useZeroLovePotionIfNeeded()) print("Love Potion #0 did not confirm its expected effect; leaving the day running.","orange");
 		cli_execute("dreadstopper");
 
 		// Agora progress
