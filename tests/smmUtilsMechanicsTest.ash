@@ -6,6 +6,24 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	BanishTrackRecord [int] banishes=parseBanishedMonsters("blur:Spring-Loaded Front Bumper:10:drunk pygmy:mafia middle finger ring:12");
+	check(banishes[0].skillUsed==$skill[Asdon Martin: Spring-Loaded Front Bumper] && banishes[1].skillUsed==$skill[Show them your ring],"native shortened and item-name banish sources resolve to their actual skills");
+	check(smmBanishRemaining(banishes[0],39)==1 && smmBanishRemaining(banishes[0],40)==0,"timed banishes expire at the source duration boundary");
+	check(smmBanishAffectsLocation(banishes[0],$location[The Oasis]) && !smmBanishAffectsLocation(banishes[0],$location[The Dire Warren]),"a banish used in another zone does not hide the source here");
+	banishes=parseBanishedPhyla("beast:Patriotic Screech:25");
+	check(banishes[0].skillUsed==$skill[%fn\, Release the Patriotic Screech!] && smmBanishAffectsLocation(banishes[0],$location[The Dire Warren]),"phylum banishes resolve native source names and matching zone monsters");
+	banishes=parseBanishedMonsters("gingerbread lawyer:licorice rope:1");
+	check(smmBanishRemaining(banishes[0],1000)>0,"a rollover-only banish does not expire after an assumed 500-turn day");
+	check(banishedTurnsPerCast($skill[Show Your Boring Familiar Pictures])==100,"scrapbook banishes have their native duration");
+	string order="gingerbread lawyer:gingerbread restraining order:1";
+	check(smmGingerbreadOrderInUse(order,$location[Gingerbread Civic Center]) && !smmGingerbreadOrderInUse(order,$location[The Oasis]),"the restraining order checks its own source and zone");
+	check(!smmGingerbreadOrderInUse("gingerbread lawyer:licorice rope:1",$location[Gingerbread Civic Center]),"a licorice banish does not consume the independent restraining-order slot");
+	boolean invalidGingerbreadBanish;
+	foreach i, source in banishSkillData(true,$location[Gingerbread Civic Center],10000)
+		if (source.isAvailableNow && source.theSkill!=$skill[licorice rope] && source.theItem!=$item[gingerbread restraining order]) invalidGingerbreadBanish=true;
+	check(!invalidGingerbreadBanish,"reusable-source mode cannot bypass Gingerbread banish restrictions");
+	check(costOfAsdonMartinFuel(0)==0,"no fuel demand has no cost even without an eligible fuel item");
+	check(costOfAsdonMartinFuel(50)==kMaxInt,"missing eligible fuel produces an unavailable quote instead of dividing by zero");
 	check(!is_hatchling($item[none]),"none is never a hatchling");
 	check(is_hatchling($item[mosquito larva]),"hatchlings come from Mafia's familiar data");
 	check(!is_hatchling($item[seal tooth]),"ordinary items are not hatchlings");

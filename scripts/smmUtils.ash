@@ -7659,7 +7659,9 @@ void fuelAsdonMartin(int moreFuel) {
 
 
 int costOfAsdonMartinFuel(int fuelLevel) {
+	if (fuelLevel<=0) return 0;
 	item bestFuel = bestAsdonFuel();
+	if (bestFuel==$item[none] || nutrition(bestFuel)<=0) return kMaxInt;
 	int amtFuelToAcquire = ceil(fuelLevel.to_float() / nutrition(bestFuel).to_float());
 	return historical_price(bestFuel) * amtFuelToAcquire;
 }
@@ -9486,6 +9488,7 @@ int [skill] banishSkillMapData() {
 		$skill[KGB tranquilizer dart] : 20,
 		$skill[Throw Latte on Opponent] : 30,
 		$skill[Reflex Hammer] : 30,
+		$skill[Show Your Boring Familiar Pictures] : 100,
 		$skill[Show them your ring] : 60,
 		$skill[Asdon Martin: Spring-Loaded Front Bumper] : 30,
 		$skill[Snokebomb] : 30,
@@ -9494,6 +9497,7 @@ int [skill] banishSkillMapData() {
 		$skill[Bowl a Curveball] : cosmicBowlingBallDuration(),
 		$skill[%fn\, Release the Patriotic Screech!] : 100,
 		$skill[Spring Kick] : kIndefiniteBanish,
+		$skill[licorice rope] : kIndefiniteBanish,
 	};
 
 	return banishSkillMap;
@@ -9507,47 +9511,80 @@ int banishedTurnsPerCast(skill banish_skill) {
 }
 
 
-BanishTrackRecord [] parseBanishedMonsters() {
-	string [int, int] parser = group_string(get_property("banishedMonsters"), "([^:]+):([^:]+):(\\d+)");
+// Some native banisher names are item names or shortened skill names.
+skill smmBanishSkill(string source) {
+	switch (to_lower_case(source)) {
+	case "mafia middle finger ring": return $skill[Show them your ring];
+	case "spring-loaded front bumper": return $skill[Asdon Martin: Spring-Loaded Front Bumper];
+	case "patriotic screech": return $skill[%fn\, Release the Patriotic Screech!];
+	}
+	return to_skill(source);
+}
+
+BanishTrackRecord [] parseBanishedMonsters(string banishes) {
+	string [int, int] parser = group_string(banishes, "([^:]+):([^:]+):(\\d+)");
 	BanishTrackRecord [int] rval;
 	int rvalIndex = 0;
 	foreach i in parser {
 		rval[rvalIndex].targettedMonster = to_monster(parser[i][1]);
-		rval[rvalIndex].skillUsed = to_skill(parser[i][2]);
+		rval[rvalIndex].skillUsed = smmBanishSkill(parser[i][2]);
 		rval[rvalIndex].turnUsed = to_int(parser[i][3]);
 		rvalIndex++;
 	}
 	return rval;
 }
 
+BanishTrackRecord [] parseBanishedMonsters() {
+	return parseBanishedMonsters(get_property("banishedMonsters"));
+}
 
-BanishTrackRecord [] parseBanishedPhyla() {
-	string [int, int] parser = group_string(get_property("banishedPhyla"), "([^:]+):([^:]+):(\\d+)");
+BanishTrackRecord [] parseBanishedPhyla(string banishes) {
+	string [int, int] parser = group_string(banishes, "([^:]+):([^:]+):(\\d+)");
 	BanishTrackRecord [int] rval;
 	int rvalIndex = 0;
 	foreach i in parser {
 		rval[rvalIndex].targettedPhylum = to_phylum(parser[i][1]);
-		rval[rvalIndex].skillUsed = to_skill(parser[i][2]);
+		rval[rvalIndex].skillUsed = smmBanishSkill(parser[i][2]);
 		rval[rvalIndex].turnUsed = to_int(parser[i][3]);
 		rvalIndex++;
 	}
 	return rval;
 }
 
+BanishTrackRecord [] parseBanishedPhyla() {
+	return parseBanishedPhyla(get_property("banishedPhyla"));
+}
+
+int smmBanishRemaining(BanishTrackRecord br, int turn) {
+	int duration=banishedTurnsPerCast(br.skillUsed);
+	if (br.skillUsed==$skill[none] || duration<=0) return -1;
+	// Rollover clears these native records; do not expire them after 500 turns.
+	if (duration==kIndefiniteBanish) return kIndefiniteBanish;
+	return max(-1,br.turnUsed+duration-turn);
+}
+
+boolean smmBanishAffectsLocation(BanishTrackRecord br, location zone) {
+	if (zone==$location[none]) return true;
+	if (br.targettedMonster!=$monster[none]) return contains_monster(zone,br.targettedMonster);
+	foreach i, foe in get_monsters(zone)
+		if (foe.phylum==br.targettedPhylum) return true;
+	return false;
+}
 
 // returns the number of turns remaining in the banish, or -1 if it is not in effect
 // based on the property "banishedMonsters" and "banishedPhyla"
 int turnsRemainingInBanish(skill aBanisher, location aLocation) {
+	if (aBanisher==$skill[none]) return -1;
 	BanishTrackRecord [] banishedMonsters = parseBanishedMonsters();
 	foreach i, br in banishedMonsters {
-		if (br.skillUsed == aBanisher)
-			return (br.turnUsed + banishedTurnsPerCast(br.skillUsed)) - my_turncount();
+		if (br.skillUsed == aBanisher && smmBanishAffectsLocation(br,aLocation))
+			return smmBanishRemaining(br,my_turncount());
 	}
 
 	BanishTrackRecord [] banishedPhyla = parseBanishedPhyla();
 	foreach i, br in banishedPhyla {
-		if (br.skillUsed == aBanisher)
-			return (br.turnUsed + banishedTurnsPerCast(br.skillUsed)) - my_turncount();
+		if (br.skillUsed == aBanisher && smmBanishAffectsLocation(br,aLocation))
+			return smmBanishRemaining(br,my_turncount());
 	}
 
 	return -1;
@@ -9563,7 +9600,7 @@ skill monsterBanisherAtLocation(monster amon, location aLocation) {
 
 	foreach i, br in banishedPhyla {
 		int banishDuration = turnsRemainingInBanish(br.skillUsed, aLocation);
-		if (br.targettedPhylum == amon.phylum && br.turnUsed + banishedTurnsPerCast(br.skillUsed) >= my_turncount() && banishDuration > longestBanish) {
+		if (br.targettedPhylum == amon.phylum && banishDuration > longestBanish) {
 			rval = br.skillUsed;
 			longestBanish = banishDuration;
 		}
@@ -9571,7 +9608,7 @@ skill monsterBanisherAtLocation(monster amon, location aLocation) {
 
 	foreach i, br in banishedMonsters {
 		int banishDuration = turnsRemainingInBanish(br.skillUsed, aLocation);
-		if (br.targettedMonster == amon && br.turnUsed + banishedTurnsPerCast(br.skillUsed) >= my_turncount() && banishDuration > longestBanish) {
+		if (br.targettedMonster == amon && banishDuration > longestBanish) {
 			rval = br.skillUsed;
 			longestBanish = banishDuration;
 		}
@@ -9618,13 +9655,7 @@ int banishesInEffect() {
 
 // true if using the given banisher at the given location (or anywhere if aLocation is none)
 boolean using_banish(skill aBanisher, location aLocation) {
-	BanishTrackRecord [] banishedMonsters = parseBanishedMonsters();
-	for i from 0 to count(banishedMonsters) {
-		//print("skill: " + banishedMonsters[i].skillUsed + ", banished: " + banishedMonsters[i].monsterBanished + ", turn used: " + banishedMonsters[i].turnUsed);
-		if ((banishedMonsters[i].skillUsed == aBanisher) && ((aLocation == $location[none] || contains_monster(aLocation, banishedMonsters[i].targettedMonster)) && (banishedMonsters[i].turnUsed + banishedTurnsPerCast(banishedMonsters[i].skillUsed) > my_turncount())))
-			return true;
-	}
-	return false;
+	return turnsRemainingInBanish(aBanisher,aLocation)>0;
 }
 
 // is the banisher being used anywhere?
@@ -9632,6 +9663,14 @@ boolean using_banish(skill aBanisher) {
 	return using_banish(aBanisher, $location[none]);
 }
 
+// This item banish lasts until rollover; Mafia removes its record then.
+boolean smmGingerbreadOrderInUse(string banishes, location zone) {
+	string [int,int] entries=group_string(banishes,"([^:]+):([^:]+):(\\d+)");
+	foreach i in entries
+		if (to_lower_case(entries[i][2])=="gingerbread restraining order"
+			&& (zone==$location[none] || contains_monster(zone,to_monster(entries[i][1])))) return true;
+	return false;
+}
 
 int unbanished(location aLocation) {
 // 	print("number of monsters: " + number_monsters(aLocation, false) + ", banishes in effect: " + banishesInEffect(aLocation));
@@ -9683,7 +9722,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 
 	// Asdon Martin: Spring-Loaded Front Bumper
 	tempBSR = new PrioritySkillRecord($skill[Asdon Martin: Spring-Loaded Front Bumper], $item[none]);
-	tempBSR.meatCost = costOfAsdonMartinBuff();
+	tempBSR.meatCost = costOfAsdonMartinFuel(50);
 	costIsGood = maxPerTurnCost >= (tempBSR.meatCost / banishedTurnsPerCast($skill[Asdon Martin: Spring-Loaded Front Bumper]));
 	tempBSR.priority = (costIsGood ? lowCostPriority : highCostPriority) + 0.1;
 	tempBSR.usesAvailable = kUnlimitedUses;
@@ -9730,7 +9769,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.theItem = $item[mafia middle finger ring];
 	tempBSR.priority = basePriority + 0.1;
 	tempBSR.usesAvailable = to_boolean(get_property("_mafiaMiddleFingerRingUsed")) ? 0 : 1;
-	tempBSR.isAvailableNow = equipped_amount($item[mafia middle finger ring]) > 0 || (!isInCombat && canEquipWithExistingAutomatedDressup($item[mafia middle finger ring])) && !isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (equipped_amount($item[mafia middle finger ring]) > 0 || (!isInCombat && canEquipWithExistingAutomatedDressup($item[mafia middle finger ring]))) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// Throw Latte on Opponent
@@ -9795,7 +9834,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.theItem = $item[none];
 	tempBSR.priority = basePriority + 0.4;
 	tempBSR.usesAvailable = 3 - to_int(get_property("_snokebombUsed"));
-	tempBSR.isAvailableNow = availableWhenInUse || !using_banish($skill[Snokebomb], aLocation) && !isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (availableWhenInUse || !using_banish($skill[Snokebomb], aLocation)) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// Feel Hatred
@@ -9804,7 +9843,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.theItem = $item[none];
 	tempBSR.priority = basePriority + 0.4;
 	tempBSR.usesAvailable = 3 - to_int(get_property("_feelHatredUsed"));
-	tempBSR.isAvailableNow = availableWhenInUse || !using_banish($skill[Feel Hatred], aLocation) && !isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (availableWhenInUse || !using_banish($skill[Feel Hatred], aLocation)) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// Spring Kick
@@ -9827,7 +9866,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.theItem = $item[none];
 	tempBSR.priority = basePriority + 0.1;
 	tempBSR.usesAvailable = kUnlimitedUses;
-	tempBSR.isAvailableNow = !using_banish($skill[licorice rope], aLocation) && isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (availableWhenInUse || !using_banish($skill[licorice rope], aLocation)) && isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// gingerbread restraining order
@@ -9837,7 +9876,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.meatCost = current_price($item[gingerbread restraining order]);
 	tempBSR.priority = basePriority + 0.2; // could be the same as snoke and feel hatred, since it checks uses first, and this will always have more uses than those
 	tempBSR.usesAvailable = item_amount($item[gingerbread restraining order]);
-	tempBSR.isAvailableNow = !using_banish($skill[licorice rope], aLocation) && isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (availableWhenInUse || !smmGingerbreadOrderInUse(get_property("banishedMonsters"),aLocation)) && isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	return bsrArray;
