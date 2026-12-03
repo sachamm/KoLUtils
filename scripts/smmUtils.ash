@@ -112,6 +112,7 @@ record PrioritySkillRecord {
 	float priority;         // whole part is the group, fractional part only affects which is chosen if usesAvailable are equal
 	int usesAvailable;      // number available to use assuming all conditions are met (i.e. the item is worn, have enough mana, etc.)
 	boolean isAvailableNow; // if we had uses available, could we cast it now?
+	familiar theFamiliar;   // an active familiar required to grant this skill; never switched implicitly
 };
 
 
@@ -3237,6 +3238,7 @@ string equipStringForAction(ActionRecord theAction) {
 void printPSR(PrioritySkillRecord toPrint) {
 	print("[" + toPrint.priority + "]" + toPrint.theSkill
 		+ " with item " + toPrint.theItem + "@" + toPrint.meatCost
+		+ (toPrint.theFamiliar==$familiar[none] ? "" : " from familiar "+toPrint.theFamiliar)
 		+ ", " + toPrint.usesAvailable
 		+ " uses, available now: " + toPrint.isAvailableNow);
 }
@@ -3251,6 +3253,7 @@ void printPSRArray(PrioritySkillRecord [] arrayToPrint) {
 boolean isEmpty(PrioritySkillRecord psr) {
 	if (psr.theSkill != $skill[none]) return false;
 	if (psr.theItem != $item[none]) return false;
+	if (psr.theFamiliar != $familiar[none]) return false;
 	if (psr.mpCost != 0) return false;
 	if (psr.meatCost != 0) return false;
 	if (psr.priority != 0.0) return false;
@@ -3275,7 +3278,8 @@ PrioritySkillRecord skillToUse(PrioritySkillRecord [] skillData, location aLocat
 	foreach idx in skillData {
 		psr = skillData[idx];
 		psr = new PrioritySkillRecord(psr.theSkill, psr.theItem, psr.mpCost, psr.meatCost,
-			psr.priority, smmRPAllowedSkillUses(psr.theSkill, psr.usesAvailable), psr.isAvailableNow);
+			psr.priority, smmRPAllowedSkillUses(psr.theSkill, psr.usesAvailable), psr.isAvailableNow,psr.theFamiliar);
+		if (psr.theFamiliar!=$familiar[none] && psr.theFamiliar!=my_familiar()) continue;
 		// Reject unusable enabling gear before ranking, so a blocked top choice
 		// cannot hide a lower-priority skill that can actually be used.
 		if (psr.theSkill!=$skill[none] && psr.theItem!=$item[none] && equipped_amount(psr.theItem)<1
@@ -3363,6 +3367,7 @@ PrioritySkillRecord skillToUse(PrioritySkillRecord [] skillData, location aLocat
 int skillsAvailable(PrioritySkillRecord [] priorityData, int maxCost) {
 	int rval;
 	foreach idx, psr in priorityData {
+		if (psr.theFamiliar!=$familiar[none] && psr.theFamiliar!=my_familiar()) continue;
 		int allowedUses = smmRPAllowedSkillUses(psr.theSkill, psr.usesAvailable);
 		if (psr.isAvailableNow && (maxCost >= psr.meatCost)) {
 			// some records use kMaxInt rather than kUnlimitedUses for "unlimited": count either as one
@@ -5183,6 +5188,7 @@ int monsterItemMeatValue(monster mob, boolean conditionalDrops, float bonusItemD
 
 	float totalMeatValue = 0;
 	foreach index, data in item_drops_array(mob) {
+		if (data.type == "p") continue; // pickpocket-only loot is not a normal combat drop
 		if (data.type == "c" && !conditionalDrops) continue;
 
 		float dropRate = min(1.0, (data.rate * bonusItem) / 100.0);
@@ -5358,15 +5364,65 @@ void locationPPDetails(location aloc) {
 
 
 
-// returns the meat value dropped by the given mob at the given item and meat drop level
+// Mafia's MonsterData.doneWithItems integrates over random item-check order.
+// The probability for item i is p_i * integral_0^1 product(j!=i)(1-p_j*x) dx.
+// This handles the one-item limit without preferring whichever drop is listed
+// first. Unknown conditional/accordion/bounty mechanics are not priced here.
+float [int] smmPickpocketProbabilities(ItemDropRecord [int] drops,float bonus) {
+	float [int] chances;
+	float [int] result;
+	foreach i, drop in drops {
+		float chance;
+		if (drop.type=="" || drop.type=="p") {
+			float rate=drop.type=="p" && drop.rate==0 ? 5 : drop.rate;
+			chance=min(1.0,max(0.0,rate*(1.0+bonus/100.0)/100.0));
+		}
+		chances[i]=chance;
+	}
+	foreach i, chance in chances {
+		if (chance<=0) { result[i]=0; continue; }
+		float [int] coefficients;
+		coefficients[0]=chance;
+		int degree;
+		foreach j, other in chances if (j!=i && other>0) {
+			degree+=1;
+			for k from degree downto 1 coefficients[k]-=other*coefficients[k-1];
+		}
+		float probability;
+		foreach k, coefficient in coefficients probability+=coefficient/(k+1.0);
+		result[i]=min(1.0,max(0.0,probability));
+	}
+	return result;
+}
+
+float smmPickpocketIncrement(float stealChance,float normalDropChance,float price) {
+	return min(1.0,max(0.0,stealChance))*(1.0-min(1.0,max(0.0,normalDropChance)))*max(0.0,price);
+}
+
+int monsterPickpocketIncrement(monster mob,float itemBonus,float pocketBonus) {
+	ItemDropRecord [int] drops=normalized_item_drops_array(mob);
+	float [int] chances=smmPickpocketProbabilities(drops,pocketBonus);
+	float result;
+	foreach i, drop in drops if (chances[i]>0) {
+		float normal=drop.type=="p" ? 0 : drop.rate*(1.0+itemBonus/100.0)/100.0;
+		result+=smmPickpocketIncrement(chances[i],normal,historical_price(drop.drop));
+	}
+	return result;
+}
+
+int monsterTotalMeatValue(monster mob, boolean conditionalDrops, float bonusItemDrop, float bonusMeatDrop,boolean pickpocket,float pocketBonus) {
+	return monsterItemMeatValue(mob, conditionalDrops, bonusItemDrop) + monsterMeatDropValue(mob, bonusMeatDrop)
+		+ (pickpocket ? monsterPickpocketIncrement(mob,bonusItemDrop,pocketBonus) : 0);
+}
+
+// Include the extra expected loot from a steal only when our current class or
+// equipment can pickpocket. A stolen ordinary item cannot also drop on death.
 int monsterTotalMeatValue(monster mob, boolean conditionalDrops, float bonusItemDrop, float bonusMeatDrop) {
-// 	float meatDrop = meat_drop(mob) * (1 + bonusMeatDrop/100);
-// 	meatDrop += monsterItemMeatValue(mob, bonusItemDrop);
-	return monsterItemMeatValue(mob, conditionalDrops, bonusItemDrop) + monsterMeatDropValue(mob, bonusMeatDrop);
+	return monsterTotalMeatValue(mob,conditionalDrops,bonusItemDrop,bonusMeatDrop,canPickpocket(),numeric_modifier("Pickpocket Chance"));
 }
 
 int monsterBaseTotalMeatValue(monster mob, boolean conditionalDrops) {
-	return monsterTotalMeatValue(mob, conditionalDrops, 0.0, 0.0);
+	return monsterTotalMeatValue(mob, conditionalDrops, 0.0, 0.0,false,0.0);
 }
 
 int monsterCurrentTotalMeatValue(monster mob, boolean conditionalDrops) {
@@ -9653,15 +9709,15 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.isAvailableNow = costIsGood && have_skill($skill[Breathe Out]) && (availableWhenInUse || !using_banish($skill[Breathe Out], aLocation)) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
-	// Patriotic Eagle: this is a skill added by a familiar, so it doesn't fit in .theItem
+	// Patriotic Eagle grants this skill while it is the active familiar.
 	tempBSR = new PrioritySkillRecord();
 	tempBSR.theSkill = $skill[%fn\, Release the Patriotic Screech!];
-	tempBSR.theItem = $item[none]; // eww this is a familiar skill
+	tempBSR.theFamiliar = $familiar[Patriotic Eagle];
 	tempBSR.meatCost = kTurnValue;
 	costIsGood = maxPerTurnCost >= (tempBSR.meatCost / banishedTurnsPerCast($skill[%fn\, Release the Patriotic Screech!]));
 	tempBSR.priority = (costIsGood ? lowCostPriority : highCostPriority) + 0.3; // lower priority because it takes a bit to recharge and we don't generally want to use it unless we call for it explicitly
 	tempBSR.usesAvailable = "screechCombats".get_property().to_int() == 0 ? 1 : 0;
-	tempBSR.isAvailableNow = costIsGood && have_skill($skill[%fn\, Release the Patriotic Screech!]) && (availableWhenInUse || !using_banish($skill[Breathe Out], aLocation)) && !isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = costIsGood && have_skill($skill[%fn\, Release the Patriotic Screech!]) && (availableWhenInUse || !using_banish($skill[%fn\, Release the Patriotic Screech!], aLocation)) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// Show them your ring

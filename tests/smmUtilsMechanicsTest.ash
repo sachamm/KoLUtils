@@ -16,6 +16,24 @@ void main() {
 	check(familiarBaseWeight($familiar[none])==0 && familiarWeight($familiar[none])==0,"no familiar has no base or adjusted weight");
 	check(is_equipment($item[seal-clubbing club]) && is_equipment($item[tiny stillsuit]) && is_equipment($item[buddy bjorn]),"weapons, familiar equipment and containers use native slots");
 	check(!is_equipment($item[seal tooth]) && !is_equipment($item[none]),"ordinary consumables and none have no equipment slot");
+	ItemDropRecord [int] drops;
+	drops[0]=new ItemDropRecord($item[seal tooth],50,"");
+	check(smmPickpocketProbabilities(drops,0)[0]==0.5,"one pickpocketable 50-percent drop has a 50-percent steal chance");
+	drops[1]=new ItemDropRecord($item[seal-clubbing club],50,"");
+	float [int] pockets=smmPickpocketProbabilities(drops,0);
+	check(pockets[0]==0.375 && pockets[1]==0.375,"random check order treats equal drops equally and allows only one steal");
+	check(smmPickpocketIncrement(0.5,0.5,100)==25,"a steal adds only the chance the item would not drop normally");
+	check(smmPickpocketIncrement(1,1,100)==0,"guaranteed normal loot is not counted twice");
+	check(smmPickpocketIncrement(0.5,0,100)==50,"exclusive pickpocket loot contributes its whole expected value");
+	drops[0].rate=100; drops[1].rate=100;
+	pockets=smmPickpocketProbabilities(drops,500);
+	check(pockets[0]==0.5 && pockets[1]==0.5,"large modifiers cap chances before one-item competition");
+	drops[0].type="n"; drops[1].type="f";
+	pockets=smmPickpocketProbabilities(drops,500);
+	check(pockets[0]==0 && pockets[1]==0,"non-pickpocketable and fixed drops are excluded");
+	clear(drops); drops[0]=new ItemDropRecord($item[seal tooth],0,"p");
+	check(smmPickpocketProbabilities(drops,0)[0]==0.05,"unknown exclusive rates use Mafia's five-percent default");
+	check(smmPickpocketProbabilities(drops,-200)[0]==0,"negative modifiers cannot produce negative probabilities");
 	check(is_skillbook($item[the Crymbich Manuscript]),"the previous skillbooks are recognised");
 	check(is_skillbook($item[tome of snowcone summoning]),"Mafia metadata recognises books outside the old list");
 	check(!is_skillbook($item[none]) && !is_skillbook($item[seal tooth]),"nonbooks do not teach skills");
@@ -91,6 +109,12 @@ void main() {
 	check(selected.theSkill==$skill[Snokebomb],"unavailable top-priority gear does not hide the usable fallback");
 	remove skills[1];
 	check(skillToUse(skills,$location[none],10000,excluded).theSkill==$skill[none],"no usable enabling gear returns no recommendation");
+	clear(skills);
+	skills[0]=new PrioritySkillRecord($skill[%fn\, Release the Patriotic Screech!],$item[none],0,0,1,1,true,$familiar[Patriotic Eagle]);
+	skills[1]=new PrioritySkillRecord($skill[Snokebomb],$item[none],0,0,2,2,true);
+	check(skillToUse(skills,$location[none],10000,excluded).theSkill==$skill[Snokebomb],"an inactive granting familiar cannot hide a usable fallback");
+	remove skills[1];
+	check(skillsAvailable(skills)==0 && skillToUse(skills,$location[none],10000,excluded).theSkill==$skill[none],"familiar prerequisites govern both counts and recommendations");
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
 }
