@@ -112,6 +112,7 @@ record PrioritySkillRecord {
 	float priority;         // whole part is the group, fractional part only affects which is chosen if usesAvailable are equal
 	int usesAvailable;      // number available to use assuming all conditions are met (i.e. the item is worn, have enough mana, etc.)
 	boolean isAvailableNow; // if we had uses available, could we cast it now?
+	familiar theFamiliar;   // an active familiar required to grant this skill; never switched implicitly
 };
 
 
@@ -764,14 +765,18 @@ float hitPercent(int attack, int defense) {
 
 
 
-int my_familiar_weight() {
-	return familiar_weight(my_familiar());
+int familiarBaseWeight(familiar fam) {
+	return fam==$familiar[none] ? 0 : familiar_weight(fam);
 }
 
-int familarWeight(familiar fam) {
-	return familiar_weight(fam) + weight_adjustment();
+int familiarWeight(familiar fam) {
+	return fam==$familiar[none] ? 0 : familiarBaseWeight(fam)+weight_adjustment();
 }
 
+// Compatibility aliases: the first deliberately measures XP weight, while
+// the misspelled historical function estimates weight with current modifiers.
+int my_familiar_weight() { return familiarBaseWeight(my_familiar()); }
+int familarWeight(familiar fam) { return familiarWeight(fam); }
 
 
 // returns the largest familiar weight adjustment we could get by dressing in the right clothes
@@ -1268,6 +1273,17 @@ int newAcquire(item anItem, int target, int priceLimit) {
 // differs from retrieve_item in that it crafts or buys depending on price
 
 // returns the number of acquired target items
+boolean fullAcquireWithoutConfirmation(int unitCost, int needed, int maxAcquireCost, int unitLimit, int totalLimit) {
+	return unitCost>0 && needed>0 && ((unitCost<unitLimit && unitCost.to_float()*needed<totalLimit)
+		|| (maxAcquireCost>0 && unitCost<maxAcquireCost));
+}
+
+boolean fullAcquireWithoutConfirmation(int unitCost, int needed, int maxAcquireCost) {
+	int unitLimit = get_property("smm.fullAcquire.unitLimit")=="" ? 500 : max(0,get_property("smm.fullAcquire.unitLimit").to_int());
+	int totalLimit = get_property("smm.fullAcquire.totalLimit")=="" ? 10000 : max(0,get_property("smm.fullAcquire.totalLimit").to_int());
+	return fullAcquireWithoutConfirmation(unitCost,needed,maxAcquireCost,unitLimit,totalLimit);
+}
+
 int fullAcquire(item anItem, int target, int maxAcquireCost) {
 	float kSlop = 1.05;
 	int equippedAmount = equipped_amount(anItem);
@@ -1317,9 +1333,9 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 
 	// CRAFT OR PURCHASE
 	if (needed > 0 && acquireCost > 0) {
-		boolean doit = (acquireCost < 500 && target * acquireCost < 10000) // MAGIC NUMBERS: below this single acquire cost and full acquire cost, we don't ask the user
-			|| (maxAcquireCost > 0 && acquireCost < maxAcquireCost)
+		boolean doit = fullAcquireWithoutConfirmation(acquireCost,needed,maxAcquireCost)
 			|| user_confirm("Craft or purchase the " + needed + "X " + anItem + " @ " + acquireCost + ", total cost with 5% slop: " + (acquireCost * needed * kSlop) + "?", 60000, true);
+		if (!doit) return item_amount(anItem);
 		int acquireCostToUse = max(maxAcquireCost, acquireCost * kSlop); // if the actual cost is higher than maxAcquireCost, we'll get a warning, but if accepted we must use the higher meat cost to actually acquire it!
 		if (doit)
 			newAcquire(anItem, needed, acquireCostToUse);
@@ -1758,14 +1774,14 @@ ItemDropRecord [] normalized_item_drops_array(monster mob) {
 ItemDropRecord [int] ppItemDropsArray(monster aMonster) {
 	ItemDropRecord [int] itemDropRecordArray;
 	ItemDropRecord tempIDR;
-	int counter = 1; // save index 0 for any potential pp-only item -- assumes there will only ever be 1 PP-only item
+	int counter = 1; // keep the first pp-only item at 0 for legacy callers
 	boolean ppOnlyItemFound = false;
 
 	foreach idx, monsterDropsArray in item_drops_array(aMonster) {
-		if (monsterDropsArray.rate > 0 && monsterDropsArray.type == "p") {
-			assert(!ppOnlyItemFound, "found more than one pp-only item!");
+		if (monsterDropsArray.type == "p") {
+			int pocketIndex=ppOnlyItemFound ? counter++ : 0;
 			ppOnlyItemFound = true;
-			itemDropRecordArray[0] = new ItemDropRecord(monsterDropsArray.drop, monsterDropsArray.rate, monsterDropsArray.type);
+			itemDropRecordArray[pocketIndex] = new ItemDropRecord(monsterDropsArray.drop, monsterDropsArray.rate, monsterDropsArray.type);
 
 		} else if ((monsterDropsArray.rate > 0 || monsterDropsArray.type == "0") && (monsterDropsArray.type != "n" && monsterDropsArray.type != "b"))
 			itemDropRecordArray[counter++] = new ItemDropRecord(monsterDropsArray.drop, monsterDropsArray.rate, monsterDropsArray.type);
@@ -1776,7 +1792,19 @@ ItemDropRecord [int] ppItemDropsArray(monster aMonster) {
 
 
 boolean hasPPOnly(monster amon) {
-	return ppItemDropsArray(amon)[0].type == "p";
+	foreach i, drop in item_drops_array(amon)
+		if (drop.type=="p") return true;
+	return false;
+}
+
+boolean isPPOnlyUseful(float [monster] appearances) {
+	foreach foe, rate in appearances
+		if (foe!=$monster[none] && rate>0 && hasPPOnly(foe)) return true;
+	return false;
+}
+
+boolean isPPOnlyUseful(location zone) {
+	return zone!=$location[none] && isPPOnlyUseful(appearance_rates(zone));
 }
 
 boolean hasStealableAccordion(monster amon) {
@@ -1793,7 +1821,7 @@ boolean isPPUseful(location aLocation) {
 	float [monster] monsterMap = appearance_rates(aLocation);
 	foreach m in monsterMap {
 		//print("testing monster: " + m);
-		if (m != $monster[none] && monsterMap[m] > 0 && count(ppItemDropsArray(m)) > 1)
+		if (m != $monster[none] && monsterMap[m] > 0 && count(ppItemDropsArray(m)) > 0)
 			return true;
 	}
 
@@ -1966,7 +1994,7 @@ int [item] hatchlings() {
 
 	int i = 0;
 	foreach fam in $familiars[] {
-		gHatchlings[fam.hatchling] = 1;
+		if (fam.hatchling!=$item[none]) gHatchlings[fam.hatchling] = 1;
 	}
 	return gHatchlings;
 }
@@ -1977,23 +2005,16 @@ boolean is_gift(item anItem) {
 }
 
 
-int [item] gkTattooKits = {
-	$item[Red Roger tattoo kit] :					available_amount($item[Red Roger tattoo kit]),
-};
 boolean is_tattookit(item anItem) {
-	return gkTattooKits contains anItem;
+	// Permanent tattoo consumables are ordinary usable items. Temporary
+	// tattoos are potions or avatar changes; no description request is needed.
+	return anItem!=$item[none] && anItem.usable && !anItem.potion && !anItem.reusable
+		&& !anItem.combat && anItem.to_slot()==$slot[none] && anItem.name.to_lower_case().contains_text("tattoo");
 }
 
 
-int [item] gSkillbooks = {
-	$item[the Crymbich Manuscript] :					available_amount($item[the Crymbich Manuscript]),
-	$item[Island Drinkin', a Tiki Mixology Odyssey] :	available_amount($item[Island Drinkin', a Tiki Mixology Odyssey]),
-	$item[My Life of Crime, a Memoir] :					available_amount($item[My Life of Crime, a Memoir]),
-	$item[Never Don't Stop Not Striving] :				available_amount($item[Never Don't Stop Not Striving]),
-	$item[Illustrated Mating Rituals of the Gallapagos]:available_amount($item[Illustrated Mating Rituals of the Gallapagos]),
-};
 boolean is_skillbook(item anItem) {
-	return gSkillbooks contains anItem;
+	return anItem!=$item[none] && anItem.skill!=$skill[none];
 }
 
 
@@ -2003,7 +2024,7 @@ boolean is_equipment(item anItem) {
 
 
 boolean is_hatchling(item anItem) {
-	return hatchlings() contains anItem;
+	return anItem!=$item[none] && (hatchlings() contains anItem);
 }
 
 
@@ -2075,15 +2096,30 @@ string moodStringAppend(string moodString, string stringToAppend) {
 
 
 // songs to sing, in order, if we don't have other songs filling our head
-skill [] defaultSongs() {
+skill [] defaultSongs(string context) {
 	skill [] rval = {
 		$skill[Fat Leon's Phat Loot Lyric],
 		$skill[The Polka of Plenty],
 		$skill[Aloysius' Antiphon of Aptitude],
 		$skill[Stevedave's Shanty of Superiority],
 	};
+	context=context.to_lower_case();
+	if (context.contains_text("meat")) {
+		rval[0]=$skill[The Polka of Plenty];
+		rval[1]=$skill[Fat Leon's Phat Loot Lyric];
+	} else {
+		matcher stats=create_matcher("(?:^|[,| ])(?:stats?|mainstat|xp|mus|mys|mox)(?:$|[,| ])",context);
+		if (stats.find()) {
+			rval[0]=$skill[Aloysius' Antiphon of Aptitude];
+			rval[1]=$skill[Stevedave's Shanty of Superiority];
+			rval[2]=$skill[Fat Leon's Phat Loot Lyric];
+			rval[3]=$skill[The Polka of Plenty];
+		}
+	}
 	return rval;
 }
+
+skill [] defaultSongs() { return defaultSongs(get_property("currentMood")); }
 
 
 // default facial expression
@@ -2216,6 +2252,7 @@ void moodExecute() {
 		int songSpace = maxAccordionSongs() - count(activeSongs());
 		foreach idx, buffSkill in defaultSongs() {
 			if (songSpace <= 0) break;
+			if (!have_skill(buffSkill)) continue;
 			if (have_effect(buffSkill.to_effect()) == 0) {
 				if (my_mp() < mp_cost(buffSkill)) {
 					print("moodExecute: not enough mp to fill song space with " + buffSkill, "red");
@@ -2794,7 +2831,10 @@ boolean isChoicePage(string lastPage) {
 }
 
 boolean isFightPage(string lastPage) {
-	return !lastPage.isChoicePage();
+	// Noncombats and error pages are not fights. Require a combat action or
+	// continuation link rather than treating every non-choice page as combat.
+	matcher fightLink=create_matcher("(?i)<(?:form|a)\\b[^>]*(?:action|href)\\s*=\\s*[\"']?/?fight\\.php(?:[?\"'\\s>]|$)",lastPage);
+	return fightLink.find();
 }
 
 
@@ -3104,7 +3144,10 @@ boolean wantsToEquip(string maxString, slot checkSlot) {
 // i.e. we're not already equipping an item in the same slot
 boolean canEquipWithMaxString(string maxString, item anItem) {
 	string actualMaxString = expandOutfits(maxString);
-	return ((!actualMaxString.wantsToEquip(to_slot(anItem))) && (!actualMaxString.wantsToNotEquip(anItem)));
+	if (anItem.to_slot()==$slot[none] || actualMaxString.wantsToNotEquip(anItem)) return false;
+	if (actualMaxString.wantsToEquip(anItem)) return true;
+	if (anItem.to_slot()==$slot[weapon] && weapon_hands(anItem)+countHandsUsed(actualMaxString)>2) return false;
+	return !actualMaxString.wantsToEquip(to_slot(anItem));
 }
 
 // returns true if the current automated dressup string allows equipping the given item
@@ -3116,6 +3159,7 @@ boolean canEquipWithExistingAutomatedDressup(item anItem) {
 
 
 string maxStringAppendIfPossibleToEquip(string maxString, item itemToEquip) {
+	if (wantsToEquip(maxString,itemToEquip)) return maxString;
 	if (canEquipWithMaxString(maxString, itemToEquip))
 		return maxStringAppend(maxString, "equip " + itemToEquip);
 	else
@@ -3210,6 +3254,7 @@ string equipStringForAction(ActionRecord theAction) {
 void printPSR(PrioritySkillRecord toPrint) {
 	print("[" + toPrint.priority + "]" + toPrint.theSkill
 		+ " with item " + toPrint.theItem + "@" + toPrint.meatCost
+		+ (toPrint.theFamiliar==$familiar[none] ? "" : " from familiar "+toPrint.theFamiliar)
 		+ ", " + toPrint.usesAvailable
 		+ " uses, available now: " + toPrint.isAvailableNow);
 }
@@ -3224,6 +3269,7 @@ void printPSRArray(PrioritySkillRecord [] arrayToPrint) {
 boolean isEmpty(PrioritySkillRecord psr) {
 	if (psr.theSkill != $skill[none]) return false;
 	if (psr.theItem != $item[none]) return false;
+	if (psr.theFamiliar != $familiar[none]) return false;
 	if (psr.mpCost != 0) return false;
 	if (psr.meatCost != 0) return false;
 	if (psr.priority != 0.0) return false;
@@ -3248,7 +3294,13 @@ PrioritySkillRecord skillToUse(PrioritySkillRecord [] skillData, location aLocat
 	foreach idx in skillData {
 		psr = skillData[idx];
 		psr = new PrioritySkillRecord(psr.theSkill, psr.theItem, psr.mpCost, psr.meatCost,
-			psr.priority, smmRPAllowedSkillUses(psr.theSkill, psr.usesAvailable), psr.isAvailableNow);
+			psr.priority, smmRPAllowedSkillUses(psr.theSkill, psr.usesAvailable), psr.isAvailableNow,psr.theFamiliar);
+		if (psr.theFamiliar!=$familiar[none] && psr.theFamiliar!=my_familiar()) continue;
+		// Reject unusable enabling gear before ranking, so a blocked top choice
+		// cannot hide a lower-priority skill that can actually be used.
+		if (psr.theSkill!=$skill[none] && psr.theItem!=$item[none] && equipped_amount(psr.theItem)<1
+			&& (isInCombat || available_amount(psr.theItem)<1 || !can_equip(psr.theItem)
+				|| !canEquipWithExistingAutomatedDressup(psr.theItem))) continue;
 		if (arrayContains(excludedSkills, psr)) {
 			print("excluding " + psr.theSkill);
 			continue;
@@ -3331,6 +3383,7 @@ PrioritySkillRecord skillToUse(PrioritySkillRecord [] skillData, location aLocat
 int skillsAvailable(PrioritySkillRecord [] priorityData, int maxCost) {
 	int rval;
 	foreach idx, psr in priorityData {
+		if (psr.theFamiliar!=$familiar[none] && psr.theFamiliar!=my_familiar()) continue;
 		int allowedUses = smmRPAllowedSkillUses(psr.theSkill, psr.usesAvailable);
 		if (psr.isAvailableNow && (maxCost >= psr.meatCost)) {
 			// some records use kMaxInt rather than kUnlimitedUses for "unlimited": count either as one
@@ -4446,25 +4499,6 @@ float itemDropBonusNeededToGuarantee(item wantedItem, monster fromMonster) {
 
 
 
-int perAdventureCost(location aLoc) {
-	float perAdventureCost = 0.0;
-	//perAdventureCost += (mall_price($item[Crimbo fudge]) + mall_price($item[Swizzler])) / 50; // Sweet Synthesis Collection (item)
-	if (isAsdonWorkshed()) {
-		perAdventureCost += (329 + 462) / 30.0; // Spring-loaded Front Bumper (banish)
-		perAdventureCost += (329 + 462) / 30.0; // Driving somethingly
-	}
-
-	// 1 turn out of every 6 is wasted in the oasis
-	if (aLoc == $location[The Oasis]) {
-		perAdventureCost += (kTurnValue / 5);
-	}
-
-	//perAdventureCost += 0 / 50; // Items are Forever (KGB) can't guarantee each time
-	return perAdventureCost;
-}
-
-
-
 // returns true if we're an accordion thief with an accordion equipped
 boolean atAccordionEquipped() {
 	return my_class() == $class[accordion thief] && item_type(equipped_item($slot[weapon])) == "accordion";
@@ -5087,20 +5121,27 @@ int [item] craftingEconomics(boolean onlyTurnCostingCrafts, boolean haveMatsOnly
 
 
 
-// returns 0 if the item gives no MP as recorded in the mafia database
-float costPerMPGained(item anItem) {
-	int bestPrice = cheapest_price(anItem);
+// Nominal recovery before the MP cap or wasted regeneration between fights.
+float itemMPGained(item anItem) {
+	float recovered=max(0,(anItem.minmp+anItem.maxmp)/2.0);
 	effect anEffect = effect_modifier(anItem, "Effect");
 	if (anEffect != $effect[none]) {
-		float mpPerTurn = (numeric_modifier(anEffect, "MP Regen Min") + numeric_modifier(anEffect, "MP Regen Max")) / 2;
-		int effectTurns = numeric_modifier(anItem, "Effect Duration");
-		return bestPrice/(mpPerTurn * effectTurns);
-	} else {
-		float avgMP = (anItem.minmp + anItem.maxmp) / 2;
-		if (avgMP == 0)
-			return 0;
-		return bestPrice/avgMP;
+		float mpPerTurn=max(0,(numeric_modifier(anEffect,"MP Regen Min")+numeric_modifier(anEffect,"MP Regen Max"))/2.0);
+		recovered+=mpPerTurn*max(0,numeric_modifier(anItem,"Effect Duration"));
 	}
+	return recovered;
+}
+
+// Preserve 0 for non-restoratives; an unknown price is not a free source.
+float costPerMPGained(item anItem, int price) {
+	float recovered=itemMPGained(anItem);
+	if (recovered<=0) return 0;
+	return price>0 ? price/recovered : kMaxInt;
+}
+
+float costPerMPGained(item anItem) {
+	if (itemMPGained(anItem)<=0) return 0;
+	return costPerMPGained(anItem,cheapest_price(anItem));
 }
 
 void printItemRange(int start, int end) {
@@ -5151,6 +5192,7 @@ int monsterItemMeatValue(monster mob, boolean conditionalDrops, float bonusItemD
 
 	float totalMeatValue = 0;
 	foreach index, data in item_drops_array(mob) {
+		if (data.type == "p") continue; // pickpocket-only loot is not a normal combat drop
 		if (data.type == "c" && !conditionalDrops) continue;
 
 		float dropRate = min(1.0, (data.rate * bonusItem) / 100.0);
@@ -5326,15 +5368,65 @@ void locationPPDetails(location aloc) {
 
 
 
-// returns the meat value dropped by the given mob at the given item and meat drop level
+// Mafia's MonsterData.doneWithItems integrates over random item-check order.
+// The probability for item i is p_i * integral_0^1 product(j!=i)(1-p_j*x) dx.
+// This handles the one-item limit without preferring whichever drop is listed
+// first. Unknown conditional/accordion/bounty mechanics are not priced here.
+float [int] smmPickpocketProbabilities(ItemDropRecord [int] drops,float bonus) {
+	float [int] chances;
+	float [int] result;
+	foreach i, drop in drops {
+		float chance;
+		if (drop.type=="" || drop.type=="p") {
+			float rate=drop.type=="p" && drop.rate==0 ? 5 : drop.rate;
+			chance=min(1.0,max(0.0,rate*(1.0+bonus/100.0)/100.0));
+		}
+		chances[i]=chance;
+	}
+	foreach i, chance in chances {
+		if (chance<=0) { result[i]=0; continue; }
+		float [int] coefficients;
+		coefficients[0]=chance;
+		int degree;
+		foreach j, other in chances if (j!=i && other>0) {
+			degree+=1;
+			for k from degree downto 1 coefficients[k]-=other*coefficients[k-1];
+		}
+		float probability;
+		foreach k, coefficient in coefficients probability+=coefficient/(k+1.0);
+		result[i]=min(1.0,max(0.0,probability));
+	}
+	return result;
+}
+
+float smmPickpocketIncrement(float stealChance,float normalDropChance,float price) {
+	return min(1.0,max(0.0,stealChance))*(1.0-min(1.0,max(0.0,normalDropChance)))*max(0.0,price);
+}
+
+int monsterPickpocketIncrement(monster mob,float itemBonus,float pocketBonus) {
+	ItemDropRecord [int] drops=normalized_item_drops_array(mob);
+	float [int] chances=smmPickpocketProbabilities(drops,pocketBonus);
+	float result;
+	foreach i, drop in drops if (chances[i]>0) {
+		float normal=drop.type=="p" ? 0 : drop.rate*(1.0+itemBonus/100.0)/100.0;
+		result+=smmPickpocketIncrement(chances[i],normal,historical_price(drop.drop));
+	}
+	return result;
+}
+
+int monsterTotalMeatValue(monster mob, boolean conditionalDrops, float bonusItemDrop, float bonusMeatDrop,boolean pickpocket,float pocketBonus) {
+	return monsterItemMeatValue(mob, conditionalDrops, bonusItemDrop) + monsterMeatDropValue(mob, bonusMeatDrop)
+		+ (pickpocket ? monsterPickpocketIncrement(mob,bonusItemDrop,pocketBonus) : 0);
+}
+
+// Include the extra expected loot from a steal only when our current class or
+// equipment can pickpocket. A stolen ordinary item cannot also drop on death.
 int monsterTotalMeatValue(monster mob, boolean conditionalDrops, float bonusItemDrop, float bonusMeatDrop) {
-// 	float meatDrop = meat_drop(mob) * (1 + bonusMeatDrop/100);
-// 	meatDrop += monsterItemMeatValue(mob, bonusItemDrop);
-	return monsterItemMeatValue(mob, conditionalDrops, bonusItemDrop) + monsterMeatDropValue(mob, bonusMeatDrop);
+	return monsterTotalMeatValue(mob,conditionalDrops,bonusItemDrop,bonusMeatDrop,canPickpocket(),numeric_modifier("Pickpocket Chance"));
 }
 
 int monsterBaseTotalMeatValue(monster mob, boolean conditionalDrops) {
-	return monsterTotalMeatValue(mob, conditionalDrops, 0.0, 0.0);
+	return monsterTotalMeatValue(mob, conditionalDrops, 0.0, 0.0,false,0.0);
 }
 
 int monsterCurrentTotalMeatValue(monster mob, boolean conditionalDrops) {
@@ -5653,12 +5745,18 @@ location mysterious_island_camp(string camp) {
 
 
 
+boolean freeGoofballsOffered(string page) {
+	return page.contains_text("Take some goofballs (for free!)");
+}
+
 void getFreeGoofballs() {
-	buffer goofballVendorString = visit_url("/tavern.php?place=susguy", true, false);
-	matcher freeGoofballMatcher = create_matcher("(for free!)", goofballVendorString);
-	if (find(freeGoofballMatcher)) {
-		// get those free goofballs
-	}
+	if (inCombat() || handling_choice()) return;
+	string page=visit_url("tavern.php?place=susguy",false,false);
+	if (!freeGoofballsOffered(page)) return;
+	int before=item_amount($item[bottle of goofballs]);
+	visit_url("tavern.php?action=buygoofballs",true,false);
+	if (item_amount($item[bottle of goofballs])<=before)
+		print("The free goofballs offer did not add goofballs; not retrying.","orange");
 }
 
 
@@ -5749,13 +5847,21 @@ void list_grindable_items() {
 }
 
 
-boolean setBoombox(string boom) {
-	string [string] kBoomboxCommandToSongMap = {"giger": "", "spooky": "", "food": "Food Vibrations", "alive": "", "dr": "", "fists": "", "damage": "", "meat": ""};
+string boomboxSong(string command) {
+	string [string] songs = {"giger":"Eye of the Giger", "spooky":"Eye of the Giger",
+		"food":"Food Vibrations", "alive":"Remainin' Alive", "dr":"Remainin' Alive",
+		"fists":"These Fists Were Made for Punchin'", "damage":"These Fists Were Made for Punchin'",
+		"meat":"Total Eclipse of Your Meat", "silent":"", "off":""};
+	return songs contains command ? songs[command] : "unknown";
+}
 
-	if (get_property("_boomBoxSongsLeft").to_int() > 0 && !get_property("boomBoxSong").contains_text(kBoomboxCommandToSongMap[boom]))
-		return cli_execute("boombox " + boom);
-	else
-		return get_property("boomBoxSong").contains_text(boom);
+boolean setBoombox(string boom) {
+	boom=boom.to_lower_case();
+	string wanted=boomboxSong(boom);
+	if (wanted=="unknown") return false;
+	if (get_property("boomBoxSong")==wanted) return true;
+	if (!have_item($item[SongBoom&trade; BoomBox]) || get_property("_boomBoxSongsLeft").to_int()<=0) return false;
+	return cli_execute("boombox "+boom) && get_property("boomBoxSong")==wanted;
 }
 
 void setDefaultBoombox() {
@@ -5764,12 +5870,89 @@ void setDefaultBoombox() {
 
 
 
+record SmmUtilsState {
+	string player;
+	int ascension;
+	familiar companion;
+	item [slot] gear;
+	string [int] goals;
+	string mood;
+	string boombox;
+	string ccs;
+	string battleAction;
+	int autoattack;
+};
+SmmUtilsState [int] smmSavedStates;
+
+boolean smmSameGoals(string [int] one,string [int] two) {
+	if (count(one)!=count(two)) return false;
+	foreach i, goal in one if (!(two contains i) || two[i]!=goal) return false;
+	return true;
+}
+
+// Scoped to this interpreter. A stack lets library callers nest save/restore
+// pairs without overwriting an outer caller's state.
 boolean saveState() {
+	if (inCombat() || handling_choice()) return false;
+	SmmUtilsState state;
+	state.player=my_id(); state.ascension=my_ascensions();
+	state.companion=my_familiar();
+	foreach sl in $slots[hat,weapon,off-hand,shirt,pants,back,acc1,acc2,acc3,familiar]
+		state.gear[sl]=equipped_item(sl);
+	state.goals=get_goals();
+	state.mood=get_property("currentMood"); state.boombox=get_property("boomBoxSong");
+	state.ccs=get_property("customCombatScript"); state.battleAction=get_property("battleAction");
+	state.autoattack=get_auto_attack();
+	smmSavedStates[count(smmSavedStates)]=state;
 	return true;
 }
 
 boolean restoreState() {
-	return true;
+	if (count(smmSavedStates)==0 || inCombat() || handling_choice()) return false;
+	int index=count(smmSavedStates)-1;
+	SmmUtilsState state=smmSavedStates[index];
+	if (state.player!=my_id() || state.ascension!=my_ascensions()) return false;
+	int [item] needed;
+	foreach sl, gear in state.gear if (gear!=$item[none]) needed[gear]+=1;
+	foreach gear, amount in needed if (available_amount(gear)<amount) return false;
+	boolean ok=true;
+	string [string] acquisition;
+	foreach i, prop in split_string("autoSatisfyWithMall|autoSatisfyWithNPCs|autoSatisfyWithCoinmasters|autoSatisfyWithStash|autoSatisfyWithShop","\\|") {
+		acquisition[prop]=get_property(prop); set_property(prop,false);
+	}
+	try {
+		if (my_familiar()!=state.companion) ok=use_familiar(state.companion) && ok;
+		// Remove a conflicting offhand before restoring a two-handed weapon.
+		if (equipped_item($slot[weapon])!=state.gear[$slot[weapon]]) {
+			if (equipped_item($slot[off-hand])!=$item[none]) ok=equip($slot[off-hand],$item[none]) && ok;
+			ok=equip($slot[weapon],state.gear[$slot[weapon]]) && ok;
+		}
+		foreach sl, gear in state.gear
+			if (equipped_item(sl)!=gear) ok=equip(sl,gear) && ok;
+		if (get_property("currentMood")!=state.mood) ok=cli_execute("mood "+state.mood) && ok;
+		if (get_property("boomBoxSong")!=state.boombox) {
+			string command="unknown";
+			foreach i, candidate in split_string("giger|food|alive|fists|meat|off","\\|")
+				if (boomboxSong(candidate)==state.boombox) command=candidate;
+			ok=setBoombox(command) && ok;
+		}
+		if (get_property("customCombatScript")!=state.ccs) set_property("customCombatScript",state.ccs);
+		if (get_property("battleAction")!=state.battleAction) set_property("battleAction",state.battleAction);
+		if (get_auto_attack()!=state.autoattack) set_auto_attack(state.autoattack);
+		if (!smmSameGoals(get_goals(),state.goals)) {
+			clearGoals();
+			foreach i, goal in state.goals ok=cli_execute("goal add "+goal) && ok;
+		}
+		foreach sl, gear in state.gear if (equipped_item(sl)!=gear) ok=false;
+		if (my_familiar()!=state.companion || get_property("currentMood")!=state.mood
+			|| get_property("boomBoxSong")!=state.boombox || !smmSameGoals(get_goals(),state.goals)
+			|| get_property("customCombatScript")!=state.ccs || get_property("battleAction")!=state.battleAction
+			|| get_auto_attack()!=state.autoattack) ok=false;
+	} finally {
+		foreach prop, value in acquisition set_property(prop,value);
+	}
+	if (ok) remove smmSavedStates[index];
+	return ok;
 }
 
 
@@ -5794,12 +5977,9 @@ void checkIfRunningOut(item anItem, int runningOutThreshold) {
 
 
 boolean useMoMifNeeded() {
-	checkIfRunningOut($item[milk of magnesium], 30);
+	if (get_property("_milkOfMagnesiumUsed").to_boolean()) return true;
 	fullAcquire($item[milk of magnesium]);
-
-	if (!to_boolean(get_property("_milkOfMagnesiumUsed")))
-		return museumSafeUse(1, $item[milk of magnesium]);
-	return true;
+	return museumSafeUse(1, $item[milk of magnesium]);
 }
 
 
@@ -7142,10 +7322,10 @@ location [] luckyEconomics() {
 
 
 
-// returns meat gain info at CURRENT bonus drop. only returns copyable monsters
+// returns meat gain info at CURRENT bonus drop for owned copies or reachable fights
 // only returns monsters with values over a threshold (currently kTurnValue) OR with pp-only items
 // #pickpocketEconomics #pickpocket economics #ppEconomics #pp economics
-int [monster] pickpocketonomics(boolean doPrint) {
+int [monster] pickpocketonomics(boolean doPrint, boolean [monster] reachable) {
 	int [monster] rval;
 	monster [int] allMons;
 	int idx;
@@ -7159,7 +7339,7 @@ int [monster] pickpocketonomics(boolean doPrint) {
 	foreach i, amon in allMons {
 		boolean hasPPOnly = hasPPOnly(amon);
 		int ppVal = monsterPPMeatValue(amon, numeric_modifier("Pickpocket Chance"), false);
-		if (isCopyable(amon) && (ppVal > kTurnValue || hasPPOnly)) {
+		if ((isCopyable(amon) || reachable[amon]) && (ppVal > kTurnValue || hasPPOnly)) {
 			cprint(doPrint && ppVal > 0, amon + " @ "  + ppVal, hasPPOnly ? "green" : "");
 			//cprint(doPrint, amon + " @ "  + ppVal, hasPPOnly ? (isCopyable ? "green" : "orange") : (isCopyable ? "" : "red")); // printing non-copyable monsters makes the list too long
 			rval[amon] = ppVal;
@@ -7167,6 +7347,30 @@ int [monster] pickpocketonomics(boolean doPrint) {
 	}
 
 	return rval;
+}
+
+// Check access only for zones containing a relevant non-copyable target.
+// can_adventure may refresh quest state; this report never prepares access,
+// consumes an unlock item or starts an adventure.
+boolean [monster] reachablePickpocketTargets() {
+	boolean [monster] candidates;
+	boolean [monster] reachable;
+	foreach foe in $monsters[]
+		if (!isCopyable(foe) && (hasPPOnly(foe) || monsterPPMeatValue(foe,numeric_modifier("Pickpocket Chance"),false)>kTurnValue)) candidates[foe]=true;
+	foreach zone in $locations[] {
+		boolean relevant;
+		float [monster] appearances=appearance_rates(zone);
+		foreach foe, rate in appearances
+			if (rate>0 && candidates[foe]) relevant=true;
+		if (!relevant || !can_adventure(zone)) continue;
+		foreach foe, rate in appearances
+			if (rate>0 && candidates[foe]) reachable[foe]=true;
+	}
+	return reachable;
+}
+
+int [monster] pickpocketonomics(boolean doPrint) {
+	return pickpocketonomics(doPrint,reachablePickpocketTargets());
 }
 
 int [monster] pickpocketonomics() {
@@ -7203,8 +7407,8 @@ int [monster] hugpocketenomics() {
 
 
 int familiarMeatValue(familiar afam, item famEq, monster amon, boolean conditionalDrops) {
-	int famItemBonus = numeric_modifier(afam, "Item Drop", familarWeight(afam), famEq);
-	int famMeatBonus = numeric_modifier(afam, "Meat Drop", familarWeight(afam), famEq);
+	int famItemBonus = numeric_modifier(afam, "Item Drop", familiarWeight(afam), famEq);
+	int famMeatBonus = numeric_modifier(afam, "Meat Drop", familiarWeight(afam), famEq);
 
 	return amon.monsterTotalMeatValue(conditionalDrops, famItemBonus, famMeatBonus) - amon.monsterBaseTotalMeatValue(conditionalDrops);
 }
@@ -7291,24 +7495,52 @@ monster zoneMonster(location aloc) {
 
 
 
-int frHoursNeeded(string [] locStrings) {
-	int hoursNeeded = count(locStrings) + 1;
-	int hoursLeft = get_property("_frHoursLeft") == "" ? 5 : get_property("_frHoursLeft").to_int();
-	string unlockString;
+boolean frAreaAvailable(location zone,string unlocked) {
+	foreach i, name in split_string(unlocked,",")
+		if (name!="" && name.to_location()==zone) return true;
+	return false;
+}
 
-	foreach idx, aloc in locStrings {
-		unlockString += aloc;
-		if (get_property("_frAreasUnlocked").contains_text(aloc))
-			hoursNeeded--;
+// Five kills alone leave the final choice outstanding. Mafia removes the
+// area only when that choice is submitted. Both facts are needed for a skip.
+boolean frZoneFinished(location zone,string unlocked,int [monster] killed) {
+	if (zone==$location[none] || frAreaAvailable(zone,unlocked)) return false;
+	monster [int] foes=get_monsters(zone);
+	if (count(foes)==0) return false;
+	foreach i, foe in foes if (foe==$monster[none] || killed[foe]<5) return false;
+	return true;
+}
+
+boolean frZoneFinished(location zone) {
+	return frZoneFinished(zone,get_property("_frAreasUnlocked"),parseFantasyRealmMonstersKilled());
+}
+
+int frHoursNeeded(string [] locStrings,string unlocked,int [monster] killed) {
+	int hoursNeeded;
+	boolean needsCrossroads;
+	boolean [location] seen;
+	foreach idx, name in locStrings {
+		location zone=name.to_location();
+		assert(zone!=$location[none],"FantasyRealm: unknown route area "+name);
+		if ((seen contains zone) || frZoneFinished(zone,unlocked,killed)) continue;
+		seen[zone]=true;
+		hoursNeeded+=1;
+		if (($locations[The Towering Mountains,The Mystic Wood,The Putrid Swamp,The Cursed Village,The Sprawling Cemetery] contains zone)
+			&& !frAreaAvailable(zone,unlocked)) needsCrossroads=true;
 	}
-
+	if (needsCrossroads && frAreaAvailable($location[The Bandit Crossroads],unlocked)
+		&& !(seen contains $location[The Bandit Crossroads])) hoursNeeded+=1;
 	return hoursNeeded;
 }
 
+int frHoursNeeded(string [] locStrings) {
+	return frHoursNeeded(locStrings,get_property("_frAreasUnlocked"),parseFantasyRealmMonstersKilled());
+}
+
 void frEnsureHoursNeeded(string [] locStrings) {
-	return;
-// 	int hoursLeft = get_property("_frHoursLeft") == "" ? 5 : get_property("_frHoursLeft").to_int();
-// 	assert(hoursLeft >= frHoursNeeded(locStrings), "FantasyRealm: not enough HOURS left");
+	int hoursLeft = get_property("_frHoursLeft") == "" ? 5 : get_property("_frHoursLeft").to_int();
+	int needed=frHoursNeeded(locStrings);
+	assert(hoursLeft>=needed,"FantasyRealm: need "+needed+" HOURS for the remaining route, have "+hoursLeft);
 }
 
 
@@ -7392,7 +7624,7 @@ item [] asdonFuel() {
 	int filteredIndex;
 	foreach idx, it in fuelItems {
 		int nutrition = nutrition(it); // number of adventures
-		if (historical_price(it) / nutrition < expensiveValue)
+		if (nutrition>0 && historical_price(it)>0 && historical_price(it) / nutrition < expensiveValue)
 			filteredItems[filteredIndex++] = it;
 	}
 
@@ -7451,7 +7683,9 @@ void fuelAsdonMartin(int moreFuel) {
 
 
 int costOfAsdonMartinFuel(int fuelLevel) {
+	if (fuelLevel<=0) return 0;
 	item bestFuel = bestAsdonFuel();
+	if (bestFuel==$item[none] || nutrition(bestFuel)<=0) return kMaxInt;
 	int amtFuelToAcquire = ceil(fuelLevel.to_float() / nutrition(bestFuel).to_float());
 	return historical_price(bestFuel) * amtFuelToAcquire;
 }
@@ -7834,11 +8068,15 @@ void summon_pants(string element_string, string sacrifice1, string sacrifice2, s
 
 
 // is it safe to switch the january garbage tote to a different item without losing champagne charges
+boolean isToteSwitchSafe(boolean changed,int champagne,int tree,int shirt) {
+	return changed || max(champagne,tree,shirt)<=0;
+}
+
 boolean isToteSwitchSafe() {
-// 	return "_garbageItemChanged".get_property().to_boolean();
-	boolean haveChampagneBottleCharges = have_item($item[broken champagne bottle]) && to_int(get_property("garbageChampagneCharge")) > 0;
-	boolean changingWillEraseCharges = !to_boolean(get_property("_garbageItemChanged"));
-	return !(haveChampagneBottleCharges && changingWillEraseCharges);
+	return isToteSwitchSafe(get_property("_garbageItemChanged").to_boolean(),
+		have_item($item[broken champagne bottle]) ? get_property("garbageChampagneCharge").to_int() : 0,
+		have_item($item[deceased crimbo tree]) ? get_property("garbageTreeCharge").to_int() : 0,
+		have_item($item[makeshift garbage shirt]) ? get_property("garbageShirtCharge").to_int() : 0);
 }
 
 
@@ -7972,7 +8210,7 @@ int pocketProfessorLectures(int weight) {
 }
 
 int pocketProfessorLectures() {
-	return pocketProfessorLectures(familarWeight($familiar[Pocket Professor]));
+	return pocketProfessorLectures(familiarWeight($familiar[Pocket Professor]));
 }
 
 int pocketProfessorLecturesAvailable() {
@@ -9274,6 +9512,7 @@ int [skill] banishSkillMapData() {
 		$skill[KGB tranquilizer dart] : 20,
 		$skill[Throw Latte on Opponent] : 30,
 		$skill[Reflex Hammer] : 30,
+		$skill[Show Your Boring Familiar Pictures] : 100,
 		$skill[Show them your ring] : 60,
 		$skill[Asdon Martin: Spring-Loaded Front Bumper] : 30,
 		$skill[Snokebomb] : 30,
@@ -9282,6 +9521,7 @@ int [skill] banishSkillMapData() {
 		$skill[Bowl a Curveball] : cosmicBowlingBallDuration(),
 		$skill[%fn\, Release the Patriotic Screech!] : 100,
 		$skill[Spring Kick] : kIndefiniteBanish,
+		$skill[licorice rope] : kIndefiniteBanish,
 	};
 
 	return banishSkillMap;
@@ -9295,47 +9535,80 @@ int banishedTurnsPerCast(skill banish_skill) {
 }
 
 
-BanishTrackRecord [] parseBanishedMonsters() {
-	string [int, int] parser = group_string(get_property("banishedMonsters"), "([^:]+):([^:]+):(\\d+)");
+// Some native banisher names are item names or shortened skill names.
+skill smmBanishSkill(string source) {
+	switch (to_lower_case(source)) {
+	case "mafia middle finger ring": return $skill[Show them your ring];
+	case "spring-loaded front bumper": return $skill[Asdon Martin: Spring-Loaded Front Bumper];
+	case "patriotic screech": return $skill[%fn\, Release the Patriotic Screech!];
+	}
+	return to_skill(source);
+}
+
+BanishTrackRecord [] parseBanishedMonsters(string banishes) {
+	string [int, int] parser = group_string(banishes, "([^:]+):([^:]+):(\\d+)");
 	BanishTrackRecord [int] rval;
 	int rvalIndex = 0;
 	foreach i in parser {
 		rval[rvalIndex].targettedMonster = to_monster(parser[i][1]);
-		rval[rvalIndex].skillUsed = to_skill(parser[i][2]);
+		rval[rvalIndex].skillUsed = smmBanishSkill(parser[i][2]);
 		rval[rvalIndex].turnUsed = to_int(parser[i][3]);
 		rvalIndex++;
 	}
 	return rval;
 }
 
+BanishTrackRecord [] parseBanishedMonsters() {
+	return parseBanishedMonsters(get_property("banishedMonsters"));
+}
 
-BanishTrackRecord [] parseBanishedPhyla() {
-	string [int, int] parser = group_string(get_property("banishedPhyla"), "([^:]+):([^:]+):(\\d+)");
+BanishTrackRecord [] parseBanishedPhyla(string banishes) {
+	string [int, int] parser = group_string(banishes, "([^:]+):([^:]+):(\\d+)");
 	BanishTrackRecord [int] rval;
 	int rvalIndex = 0;
 	foreach i in parser {
 		rval[rvalIndex].targettedPhylum = to_phylum(parser[i][1]);
-		rval[rvalIndex].skillUsed = to_skill(parser[i][2]);
+		rval[rvalIndex].skillUsed = smmBanishSkill(parser[i][2]);
 		rval[rvalIndex].turnUsed = to_int(parser[i][3]);
 		rvalIndex++;
 	}
 	return rval;
 }
 
+BanishTrackRecord [] parseBanishedPhyla() {
+	return parseBanishedPhyla(get_property("banishedPhyla"));
+}
+
+int smmBanishRemaining(BanishTrackRecord br, int turn) {
+	int duration=banishedTurnsPerCast(br.skillUsed);
+	if (br.skillUsed==$skill[none] || duration<=0) return -1;
+	// Rollover clears these native records; do not expire them after 500 turns.
+	if (duration==kIndefiniteBanish) return kIndefiniteBanish;
+	return max(-1,br.turnUsed+duration-turn);
+}
+
+boolean smmBanishAffectsLocation(BanishTrackRecord br, location zone) {
+	if (zone==$location[none]) return true;
+	if (br.targettedMonster!=$monster[none]) return contains_monster(zone,br.targettedMonster);
+	foreach i, foe in get_monsters(zone)
+		if (foe.phylum==br.targettedPhylum) return true;
+	return false;
+}
 
 // returns the number of turns remaining in the banish, or -1 if it is not in effect
 // based on the property "banishedMonsters" and "banishedPhyla"
 int turnsRemainingInBanish(skill aBanisher, location aLocation) {
+	if (aBanisher==$skill[none]) return -1;
 	BanishTrackRecord [] banishedMonsters = parseBanishedMonsters();
 	foreach i, br in banishedMonsters {
-		if (br.skillUsed == aBanisher)
-			return (br.turnUsed + banishedTurnsPerCast(br.skillUsed)) - my_turncount();
+		if (br.skillUsed == aBanisher && smmBanishAffectsLocation(br,aLocation))
+			return smmBanishRemaining(br,my_turncount());
 	}
 
 	BanishTrackRecord [] banishedPhyla = parseBanishedPhyla();
 	foreach i, br in banishedPhyla {
-		if (br.skillUsed == aBanisher)
-			return (br.turnUsed + banishedTurnsPerCast(br.skillUsed)) - my_turncount();
+		if (br.skillUsed == aBanisher && smmBanishAffectsLocation(br,aLocation))
+			return smmBanishRemaining(br,my_turncount());
 	}
 
 	return -1;
@@ -9351,7 +9624,7 @@ skill monsterBanisherAtLocation(monster amon, location aLocation) {
 
 	foreach i, br in banishedPhyla {
 		int banishDuration = turnsRemainingInBanish(br.skillUsed, aLocation);
-		if (br.targettedPhylum == amon.phylum && br.turnUsed + banishedTurnsPerCast(br.skillUsed) >= my_turncount() && banishDuration > longestBanish) {
+		if (br.targettedPhylum == amon.phylum && banishDuration > longestBanish) {
 			rval = br.skillUsed;
 			longestBanish = banishDuration;
 		}
@@ -9359,7 +9632,7 @@ skill monsterBanisherAtLocation(monster amon, location aLocation) {
 
 	foreach i, br in banishedMonsters {
 		int banishDuration = turnsRemainingInBanish(br.skillUsed, aLocation);
-		if (br.targettedMonster == amon && br.turnUsed + banishedTurnsPerCast(br.skillUsed) >= my_turncount() && banishDuration > longestBanish) {
+		if (br.targettedMonster == amon && banishDuration > longestBanish) {
 			rval = br.skillUsed;
 			longestBanish = banishDuration;
 		}
@@ -9406,13 +9679,7 @@ int banishesInEffect() {
 
 // true if using the given banisher at the given location (or anywhere if aLocation is none)
 boolean using_banish(skill aBanisher, location aLocation) {
-	BanishTrackRecord [] banishedMonsters = parseBanishedMonsters();
-	for i from 0 to count(banishedMonsters) {
-		//print("skill: " + banishedMonsters[i].skillUsed + ", banished: " + banishedMonsters[i].monsterBanished + ", turn used: " + banishedMonsters[i].turnUsed);
-		if ((banishedMonsters[i].skillUsed == aBanisher) && ((aLocation == $location[none] || contains_monster(aLocation, banishedMonsters[i].targettedMonster)) && (banishedMonsters[i].turnUsed + banishedTurnsPerCast(banishedMonsters[i].skillUsed) > my_turncount())))
-			return true;
-	}
-	return false;
+	return turnsRemainingInBanish(aBanisher,aLocation)>0;
 }
 
 // is the banisher being used anywhere?
@@ -9420,6 +9687,14 @@ boolean using_banish(skill aBanisher) {
 	return using_banish(aBanisher, $location[none]);
 }
 
+// This item banish lasts until rollover; Mafia removes its record then.
+boolean smmGingerbreadOrderInUse(string banishes, location zone) {
+	string [int,int] entries=group_string(banishes,"([^:]+):([^:]+):(\\d+)");
+	foreach i in entries
+		if (to_lower_case(entries[i][2])=="gingerbread restraining order"
+			&& (zone==$location[none] || contains_monster(zone,to_monster(entries[i][1])))) return true;
+	return false;
+}
 
 int unbanished(location aLocation) {
 // 	print("number of monsters: " + number_monsters(aLocation, false) + ", banishes in effect: " + banishesInEffect(aLocation));
@@ -9471,7 +9746,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 
 	// Asdon Martin: Spring-Loaded Front Bumper
 	tempBSR = new PrioritySkillRecord($skill[Asdon Martin: Spring-Loaded Front Bumper], $item[none]);
-	tempBSR.meatCost = costOfAsdonMartinBuff();
+	tempBSR.meatCost = costOfAsdonMartinFuel(50);
 	costIsGood = maxPerTurnCost >= (tempBSR.meatCost / banishedTurnsPerCast($skill[Asdon Martin: Spring-Loaded Front Bumper]));
 	tempBSR.priority = (costIsGood ? lowCostPriority : highCostPriority) + 0.1;
 	tempBSR.usesAvailable = kUnlimitedUses;
@@ -9501,15 +9776,15 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.isAvailableNow = costIsGood && have_skill($skill[Breathe Out]) && (availableWhenInUse || !using_banish($skill[Breathe Out], aLocation)) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
-	// Patriotic Eagle: this is a skill added by a familiar, so it doesn't fit in .theItem
+	// Patriotic Eagle grants this skill while it is the active familiar.
 	tempBSR = new PrioritySkillRecord();
 	tempBSR.theSkill = $skill[%fn\, Release the Patriotic Screech!];
-	tempBSR.theItem = $item[none]; // eww this is a familiar skill
+	tempBSR.theFamiliar = $familiar[Patriotic Eagle];
 	tempBSR.meatCost = kTurnValue;
 	costIsGood = maxPerTurnCost >= (tempBSR.meatCost / banishedTurnsPerCast($skill[%fn\, Release the Patriotic Screech!]));
 	tempBSR.priority = (costIsGood ? lowCostPriority : highCostPriority) + 0.3; // lower priority because it takes a bit to recharge and we don't generally want to use it unless we call for it explicitly
 	tempBSR.usesAvailable = "screechCombats".get_property().to_int() == 0 ? 1 : 0;
-	tempBSR.isAvailableNow = costIsGood && have_skill($skill[%fn\, Release the Patriotic Screech!]) && (availableWhenInUse || !using_banish($skill[Breathe Out], aLocation)) && !isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = costIsGood && have_skill($skill[%fn\, Release the Patriotic Screech!]) && (availableWhenInUse || !using_banish($skill[%fn\, Release the Patriotic Screech!], aLocation)) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// Show them your ring
@@ -9518,7 +9793,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.theItem = $item[mafia middle finger ring];
 	tempBSR.priority = basePriority + 0.1;
 	tempBSR.usesAvailable = to_boolean(get_property("_mafiaMiddleFingerRingUsed")) ? 0 : 1;
-	tempBSR.isAvailableNow = equipped_amount($item[mafia middle finger ring]) > 0 || (!isInCombat && canEquipWithExistingAutomatedDressup($item[mafia middle finger ring])) && !isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (equipped_amount($item[mafia middle finger ring]) > 0 || (!isInCombat && canEquipWithExistingAutomatedDressup($item[mafia middle finger ring]))) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// Throw Latte on Opponent
@@ -9583,7 +9858,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.theItem = $item[none];
 	tempBSR.priority = basePriority + 0.4;
 	tempBSR.usesAvailable = 3 - to_int(get_property("_snokebombUsed"));
-	tempBSR.isAvailableNow = availableWhenInUse || !using_banish($skill[Snokebomb], aLocation) && !isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (availableWhenInUse || !using_banish($skill[Snokebomb], aLocation)) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// Feel Hatred
@@ -9592,7 +9867,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.theItem = $item[none];
 	tempBSR.priority = basePriority + 0.4;
 	tempBSR.usesAvailable = 3 - to_int(get_property("_feelHatredUsed"));
-	tempBSR.isAvailableNow = availableWhenInUse || !using_banish($skill[Feel Hatred], aLocation) && !isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (availableWhenInUse || !using_banish($skill[Feel Hatred], aLocation)) && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// Spring Kick
@@ -9615,7 +9890,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.theItem = $item[none];
 	tempBSR.priority = basePriority + 0.1;
 	tempBSR.usesAvailable = kUnlimitedUses;
-	tempBSR.isAvailableNow = !using_banish($skill[licorice rope], aLocation) && isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (availableWhenInUse || !using_banish($skill[licorice rope], aLocation)) && isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// gingerbread restraining order
@@ -9625,7 +9900,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	tempBSR.meatCost = current_price($item[gingerbread restraining order]);
 	tempBSR.priority = basePriority + 0.2; // could be the same as snoke and feel hatred, since it checks uses first, and this will always have more uses than those
 	tempBSR.usesAvailable = item_amount($item[gingerbread restraining order]);
-	tempBSR.isAvailableNow = !using_banish($skill[licorice rope], aLocation) && isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = (availableWhenInUse || !smmGingerbreadOrderInUse(get_property("banishedMonsters"),aLocation)) && isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	return bsrArray;
@@ -9633,6 +9908,26 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 
 PrioritySkillRecord [int] banishSkillData(location aLocation, int maxPerTurnCost) {
 	return banishSkillData(false, aLocation, maxPerTurnCost);
+}
+
+// Sustained costs per productive combat, not a complete daily spending model.
+// Explicit named rates let a caller add its own measured recurring sources.
+int perAdventureCost(location zone, float [string] perTurnCosts) {
+	float total;
+	foreach source, rate in perTurnCosts total+=max(0,rate);
+	// Ultrahydrated lasts five productive turns after one refresh adventure.
+	if (zone==$location[The Oasis]) total+=max(0,kTurnValue)/5.0;
+	return total>=kMaxInt ? kMaxInt : ceil(total).to_int();
+}
+
+int perAdventureCost(location zone) {
+	float [string] sources;
+	if (isAsdonWorkshed()) {
+		if (drivingAsdonMartin()) sources["Asdon driving"]=costOfAsdonMartinFuel(37)/30.0;
+		if (using_banish($skill[Asdon Martin: Spring-Loaded Front Bumper],zone))
+			sources["Asdon bumper"]=costOfAsdonMartinFuel(50)/30.0;
+	}
+	return perAdventureCost(zone,sources);
 }
 
 
@@ -9736,18 +10031,29 @@ PriorityRecord chooseFreeRunawaySkill() {
 
 
 
-// might return a blank record if there are no free runaways to be had
+PrioritySkillRecord [int] freeRunawayItemData(int fishCount,int fishPrice,boolean accordionThief,int parasolCount,int parasolPrice,int parasolUses,int maxCost) {
+	PrioritySkillRecord [int] choices;
+	int smokeCost=max(0,fishPrice);
+	int parasolCost=ceil(max(0,parasolPrice)/10.0);
+	choices[0]=new PrioritySkillRecord($skill[none],$item[fish-oil smoke bomb],0,smokeCost,1,max(0,fishCount),
+		accordionThief && fishCount>0 && smokeCost<=maxCost);
+	choices[1]=new PrioritySkillRecord($skill[none],$item[peppermint parasol],0,parasolCost,2,max(0,3-parasolUses),
+		parasolCount>0 && parasolUses>=0 && parasolUses<3 && parasolCost<=maxCost);
+	return choices;
+}
+
+PrioritySkillRecord [int] freeRunawayItemData(int maxCost) {
+	return freeRunawayItemData(item_amount($item[fish-oil smoke bomb]),historical_price($item[fish-oil smoke bomb]),
+		my_class()==$class[Accordion Thief],item_amount($item[peppermint parasol]),
+		have_item($item[peppermint parasol]) ? mall_price($item[peppermint parasol]) : 0,
+		get_property("parasolUsed").to_int(),maxCost);
+}
+
+// Preserve the ActionRecord API while using the shared priority selector.
 ActionRecord chooseFreeRunaway(int maxPerRunawayCost) {
-	ActionRecord theAction;
-
-	if (my_class() == $class[Accordion Thief] && have_item($item[fish-oil smoke bomb]))
-		theAction.itemToUse = $item[fish-oil smoke bomb];
-	else if (have_item($item[peppermint parasol])
-		&& maxPerRunawayCost >= (mall_price($item[peppermint parasol]) / 10)
-		&& to_int(get_property("parasolUsed")) < 3) // after 3, less than 100% chance
-		theAction.itemToUse = $item[peppermint parasol];
-
-	return theAction;
+	PrioritySkillRecord [int] excluded;
+	PrioritySkillRecord chosen=skillToUse(freeRunawayItemData(maxPerRunawayCost),$location[none],maxPerRunawayCost,excluded);
+	return new ActionRecord(false,false,chosen.theSkill,chosen.theItem);
 }
 
 boolean canFreeRunaway(int maxPerRunawayCost) {
@@ -9775,7 +10081,7 @@ PrioritySkillRecord [int] replaceMonsterSkillData() {
 	tempPSR.theItem = $item[none];
 	tempPSR.priority = basePriority;
 	tempPSR.usesAvailable = 10 - to_int(get_property("_macrometeoriteUses"));
-	tempPSR.isAvailableNow = true;
+	tempPSR.isAvailableNow = have_skill($skill[Macrometeorite]);
 	psrArray[i++] = tempPSR;
 
 	// Powerful Glove
@@ -10042,17 +10348,25 @@ PrioritySkillRecord [int] yellowRaySkillData() {
 }
 
 
-// get mana and other resources to allow YR
-void prepForYellowRay() {
-	restore_mp(150);
-	if (isAsdonWorkshed() && !to_boolean(get_property("_missileLauncherUsed")))
+// Prepare only the recommendation. An item or zero-MP skill never requires
+// the old blanket 150-MP restore or unrelated Asdon fuel.
+void prepForYellowRay(PrioritySkillRecord selected) {
+	if (inCombat() || isEmpty(selected)) return;
+	int needed=selected.theSkill==$skill[none] ? 0 : max(selected.mpCost,mp_cost(selected.theSkill));
+	if (my_mp()<needed) restore_mp(needed);
+	if (selected.theSkill==$skill[Asdon Martin: Missile Launcher] && isAsdonWorkshed())
 		ensureAsdonMartinFuel(100);
 }
 
+void prepForYellowRay() {
+	PrioritySkillRecord [int] excluded;
+	prepForYellowRay(skillToUse(yellowRaySkillData(),$location[none],kMaxInt,excluded));
+}
+
 PrioritySkillRecord chooseYellowRaySkill(PrioritySkillRecord [] excludedSkills) {
-	if (!inCombat())
-		prepForYellowRay();
-	return skillToUse(yellowRaySkillData(), $location[none], kMaxInt, excludedSkills);
+	PrioritySkillRecord selected=skillToUse(yellowRaySkillData(), $location[none], kMaxInt, excludedSkills);
+	prepForYellowRay(selected);
+	return selected;
 }
 
 PrioritySkillRecord chooseYellowRaySkill() {
@@ -10237,6 +10551,39 @@ void stowItems() {
 
 
 
+// Leave an already equipped suit alone, and never displace familiar gear or
+// switch the active familiar (switching can change its equipment and weight).
+familiar stillsuitRecipient(familiar current, item [familiar] equipment) {
+	foreach fam, gear in equipment
+		if (gear==$item[tiny stillsuit]) return $familiar[none];
+	foreach fam in $familiars[Pocket Professor,Grey Goose,Cookbookbat]
+		if (fam!=current && (equipment contains fam) && equipment[fam]==$item[none]) return fam;
+	foreach fam, gear in equipment
+		if (fam!=current && gear==$item[none]) return fam;
+	return $familiar[none];
+}
+
+void ensureStillsuitEquipped() {
+	if (item_amount($item[tiny stillsuit])<1) return;
+	familiar recipient=stillsuitRecipient(my_familiar(),my_familiars());
+	if (recipient!=$familiar[none] && !equip(recipient,$item[tiny stillsuit]))
+		print("Could not put the tiny stillsuit on "+recipient+"; leaving the active familiar alone.","orange");
+}
+
+int numberologyUsesRemaining(int learned,int used) {
+	return max(0,learned-max(0,used));
+}
+
+void collectNumberologyAdventures() {
+	if (!have_skill($skill[Calculate the Universe]) || inCombat() || handling_choice()) return;
+	int tries=numberologyUsesRemaining(get_property("skillLevel144").to_int(),get_property("_universeCalculated").to_int());
+	while (tries>0 && my_adventures()>0 && my_mp()>=max(1,mp_cost($skill[Calculate the Universe])) && (reverse_numberology() contains 69)) {
+		int before=get_property("_universeCalculated").to_int();
+		if (!cli_execute("numberology 69") || get_property("_universeCalculated").to_int()<=before) return;
+		tries-=1;
+	}
+}
+
 void preAdventureChecks(int checkTurns) {
 	assert(!inCombat(), "preAdventureChecks: called while we're in combat");
 	assert(my_adventures() > 0, "preAdventureChecks: called with no adventures");
@@ -10266,22 +10613,7 @@ void preAdventureChecks(int checkTurns) {
 	}
 
 	// TINY STILLSUIT make sure it's equipped somewhere
-	item currentFamEquipment = equipped_item($slot[familiar]);
-	if (currentFamEquipment != $item[tiny stillsuit]) {
-		familiar currentFamiliar = my_familiar();
-		item [familiar] allFamEE = all_familiar_equipped_equipment();
-		familiar roninFam = currentFamiliar == $familiar[Grey Goose] ? $familiar[Cookbookbat] : $familiar[Grey Goose]; // the familiar that will wear the stillsuit if our current fam isn't wearing it
-		familiar aftercoreFam = currentFamiliar == $familiar[Pocket Professor] ? $familiar[Grey Goose] : $familiar[Pocket Professor]; // the familiar that will wear the stillsuit if our current fam isn't wearing it
-		familiar backupFam = inRonin() ? roninFam : aftercoreFam;
-
-		if (allFamEE[backupFam] != $item[tiny stillsuit]) {
-			use_familiar(backupFam);
-			equip($item[tiny stillsuit]);
-			use_familiar(currentFamiliar);
-			if (equipped_item($slot[familiar]) != currentFamEquipment)
-				equip(currentFamEquipment);
-		}
-	}
+	ensureStillsuitEquipped();
 
 	// TELEPORTITIS -- since we have a ring that gets us this debuff whenever we want, we generally want to ensure we don't have it
 	if (have_effect($effect[Teleportitis]) > 0 && user_confirm("Uneffect Teleportitis?", 12000, true))
@@ -10379,12 +10711,7 @@ boolean postAdventure() {
         stowItems();
 
 		// NUMBEROLOGY -- get +3 adv
-		if ("_universeCalculated".get_property().to_int() < 1) {
-			string numOut = cli_execute_output("numberology help");
-			matcher numMatcher = create_matcher("Calculate the Universe with [0-9]+ to get: 3 Adventures", numOut);
-			if (find(numMatcher))
-				cli_execute("numberology 69");
-		}
+		collectNumberologyAdventures();
 
 		// GUZZLR -- make sure we have a gold quest open at all times if possible
 		// use the cancel on the platinum quest
