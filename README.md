@@ -60,7 +60,7 @@ checks hatchling classification against Mafia data, positive combat-page
 recognition, and skill selection when the highest-priority enabling gear cannot
 be used, plus acquisition limits, scoped restoration, daily counters,
 FantasyRealm progress, banishes, outfit constraints and loot estimates. The
-2026-12-03 suite passes 121 checks against r29462. Test output and runtime files
+2026-12-03 suite passes 129 checks against r29462. Test output and runtime files
 are ignored by Git. These checks do not establish live daily acceptance.
 
 `isFightPage` requires a combat form or continuation link; ordinary noncombats
@@ -71,6 +71,16 @@ ranking, so a blocked recommendation does not hide a usable fallback.
 acquires the required copy once and uses it through the Museum guard.
 
 A very incomplete list of useful functions in this project.
+
+`endGameTurnsSpent(page)` parses a supplied raid-log snapshot without a request;
+the no-argument form fetches it once. Hobopolis headings and logs are walked
+together, so a missing log cannot shift another area's turns. Empty and unknown
+headings are ignored and comma-separated counts are accepted. This intentionally
+combines XPath section selection with text matching: Mafia's HtmlCleaner XPath
+does not support sibling axes, and the turn counts are embedded in prose.
+`isErrorPage` retains its short-circuit literal checks; replacing these few
+native substring searches with a regex would add complexity without addressing
+a demonstrated performance problem.
 
 ## Acquisition and daily resources
 

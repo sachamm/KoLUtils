@@ -6,6 +6,21 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	string raid = "<div id='Dreadsylvania'>Your clan has defeated <b>1,234</b> monster(s) in the Forest. Your clan has defeated <b>27</b> monster(s) in the Village.</div>"
+		+ "<div id='Hobopolis'><p><b>Town Square:</b></p><blockquote>A (1 turn) B (1,000 turns)</blockquote><p><b>The Heap:</b></p><blockquote>C (12 turns)</blockquote></div>"
+		+ "<div id='SlimeTube'><center><center><b>432</b></center></center></div>";
+	int [location] totals = endGameTurnsSpent(raid);
+	check(totals[$location[Dreadsylvanian Woods]]==1234,"Dread forest aliases and thousands separators are parsed");
+	check(totals[$location[Dreadsylvanian Village]]==27,"Dread areas retain separate totals");
+	check(totals[$location[Hobopolis Town Square]]==1001,"Hobopolis sums singular and comma-separated turn entries");
+	check(totals[$location[The Heap]]==12,"Hobopolis totals stay with their own heading");
+	check(totals[$location[The Slime Tube]]==432,"Slime Tube progress remains readable");
+	totals = endGameTurnsSpent("<div id='Hobopolis'><p><b>Town Square:</b></p><p><b>The Heap:</b></p><blockquote>C (12 turns)</blockquote></div>");
+	check(!(totals contains $location[Hobopolis Town Square]) && totals[$location[The Heap]]==12,"an absent section cannot shift another area's turns");
+	totals = endGameTurnsSpent("<div id='Hobopolis'><p><b></b></p><blockquote>(4 turns)</blockquote><p><b>Unknown:</b></p><blockquote>(8 turns)</blockquote></div>");
+	check(!(totals contains $location[none]),"empty and unknown headings do not create a none location or substring failure");
+	totals = endGameTurnsSpent("");
+	check(count(totals)==1 && totals[$location[The Slime Tube]]==0,"an unavailable log preserves the legacy zero Slime Tube default");
 	check(shouldUseZeroLovePotion("0",1,0,false),"a known zero-code owned potion can fill an absent beneficial effect");
 	check(shouldUseZeroLovePotion("000",1,0,false),"zero-padded potion codes still identify zero");
 	check(!shouldUseZeroLovePotion("",1,0,false),"an unknown potion code is not assumed to be zero");

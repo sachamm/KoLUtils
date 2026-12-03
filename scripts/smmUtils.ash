@@ -6753,11 +6753,9 @@ int infernalSealFights() {
 // END GAME UTILITIES
 // -------------------------------------
 
-// return an array of locations and turns spent for all end game locations
-// only hits the server once
-int [location] endGameTurnsSpent() {
+// Parse a single raid-log snapshot. Unknown or incomplete sections are omitted.
+int [location] endGameTurnsSpent(string aPage) {
 	int [location] rval;
-	string aPage = visit_url("clan_raidlogs.php");
 
 	// dreadsylvania
 	matcher m = create_matcher("Your clan has defeated <b>([\\d,]*)</b> monster\\\(s\\\) in the ([\\w]+)", aPage);
@@ -6765,27 +6763,31 @@ int [location] endGameTurnsSpent() {
 		int killCount = m.group(1).to_int();
 		string locString = m.group(2);
 		location killLoc = to_location("dreadsylvanian " + (locString == "Forest" ? "Woods" : locString));
-		rval[killLoc] = killCount;
+		if (killLoc != $location[none]) rval[killLoc] = killCount;
 	}
 
 	// hobopolis
-	string [int] hobopolisNames = xpath(aPage, "//div[@id='Hobopolis']//p/b/text()");
-	string [int] hobopolisCompletion = xpath(aPage, '//div[@id="Hobopolis"]//blockquote'
-	                                         );
-	foreach idx, aString in hobopolisCompletion {
+	location hoboLocation = $location[none];
+	foreach idx, section in xpath(aPage, "//div[@id='Hobopolis']/*") {
+		// HtmlCleaner's XPath does not support sibling axes. Walk the sibling
+		// nodes in order so a missing blockquote cannot shift parallel arrays.
+		if (section.starts_with("<p>")) {
+			string heading = entity_decode(replace_all(create_matcher("(?s)<[^>]*>", section), ""));
+			heading = replace_all(create_matcher("^\\s+|\\s+$", heading), "");
+			hoboLocation = $location[none];
+			if (heading.length() > 1 && heading.ends_with(":"))
+				hoboLocation = kEndGameNameToLocationMap[substring(heading, 0, heading.length() - 1)];
+			continue;
+		}
+		if (!section.starts_with("<blockquote>") || hoboLocation == $location[none]) continue;
 		int turnsTaken = 0;
-		matcher hoboMatcher = create_matcher("\\(([0-9]+) turns?\\)", aString);
-		string hoboName;
+		matcher hoboMatcher = create_matcher("\\(([0-9,]+) turns?\\)", section);
 		while (find(hoboMatcher)) {
-			hoboName = hoboMatcher.group(1);
-			turnsTaken += hoboName.to_int();
+			turnsTaken += hoboMatcher.group(1).to_int();
 		}
 
-		hoboName = hobopolisNames[idx];
-		string aloc = substring(hoboName, 0, length(hoboName) - 1);
-		location theLocation = kEndGameNameToLocationMap[aloc];
-		if (theLocation != $location[none])
-			rval[theLocation] = turnsTaken;
+		rval[hoboLocation] = turnsTaken;
+		hoboLocation = $location[none];
 	}
 
 	// slimetube
@@ -6797,6 +6799,11 @@ int [location] endGameTurnsSpent() {
 		rval[$location[The Slime Tube]] = slimetubeCompletion[0].to_int();
 
 	return rval;
+}
+
+// One server request for all three dungeons.
+int [location] endGameTurnsSpent() {
+	return endGameTurnsSpent(visit_url("clan_raidlogs.php"));
 }
 
 
