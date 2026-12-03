@@ -5894,7 +5894,7 @@ boolean useZeroLovePotionIfNeeded() {
 	boolean constrained=my_buffedstat($stat[muscle])<=100 || my_buffedstat($stat[mysticality])<=100 || my_buffedstat($stat[moxie])<=100;
 	int before=item_amount(potion);
 	if (!shouldUseZeroLovePotion(get_property("lovePotion"),before,have_effect(buff),constrained)) return true;
-	return use(1,potion) && item_amount(potion)<before && have_effect(buff)>0;
+	return museumSafeUse(1,potion) && item_amount(potion)<before && have_effect(buff)>0;
 }
 
 
