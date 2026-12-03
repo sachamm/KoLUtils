@@ -12,6 +12,7 @@ void main() {
 	check(is_skillbook($item[the Crymbich Manuscript]),"the previous skillbooks are recognised");
 	check(is_skillbook($item[tome of snowcone summoning]),"Mafia metadata recognises books outside the old list");
 	check(!is_skillbook($item[none]) && !is_skillbook($item[seal tooth]),"nonbooks do not teach skills");
+	check(chooseReplaceMonsterSkill().theSkill==$skill[none],"an account without a replacement skill or its enabling gear has no recommendation");
 	check(freeGoofballsOffered("<a href='tavern.php?action=buygoofballs'>Take some goofballs (for free!)</a>"),"the actual free goofball offer is recognised");
 	check(!freeGoofballsOffered("Buy some goofballs (1,000 Meat)"),"paid goofballs are refused");
 	check(!freeGoofballsOffered("Get something else for free!"),"unrelated free offers do not trigger a purchase");

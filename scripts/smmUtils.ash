@@ -9907,7 +9907,7 @@ PrioritySkillRecord [int] replaceMonsterSkillData() {
 	tempPSR.theItem = $item[none];
 	tempPSR.priority = basePriority;
 	tempPSR.usesAvailable = 10 - to_int(get_property("_macrometeoriteUses"));
-	tempPSR.isAvailableNow = true;
+	tempPSR.isAvailableNow = have_skill($skill[Macrometeorite]);
 	psrArray[i++] = tempPSR;
 
 	// Powerful Glove
