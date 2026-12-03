@@ -60,7 +60,7 @@ checks hatchling classification against Mafia data, positive combat-page
 recognition, and skill selection when the highest-priority enabling gear cannot
 be used, plus acquisition limits, scoped restoration, daily counters,
 FantasyRealm progress, banishes, outfit constraints and loot estimates. The
-2026-12-02 suite passes 94 checks against r29462. Test output and runtime files
+2026-12-03 suite passes 101 checks against r29462. Test output and runtime files
 are ignored by Git. These checks do not establish live daily acceptance.
 
 `isFightPage` requires a combat form or continuation link; ordinary noncombats
@@ -133,6 +133,13 @@ banishes with current priced fuel, plus the Oasis hydration overhead. Its
 `float[string]` overload takes explicit named recurring rates. It is a sustained
 combat estimate, not a complete daily spending forecast. Missing eligible fuel
 returns an unavailable quote (`kMaxInt`) instead of a free cost.
+
+`itemMPGained(item)` adds the native mean immediate recovery and mean effect
+regeneration over its duration, preserving fractional averages. It is nominal
+MP before caps, wasted regeneration or unmodelled restorative effects.
+`costPerMPGained(item, price)` accepts a quoted price; it returns 0 for a
+non-restorative and `kMaxInt` for a restorative with an unknown/nonpositive quote.
+The existing one-argument form retains its best-estimate pricing behavior.
 
 
 

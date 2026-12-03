@@ -6,6 +6,13 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	check(itemMPGained($item[mangled finger])==100,"regeneration items include their full native effect duration");
+	check(itemMPGained($item[irradiated turtle])==67.5,"half-point mean regeneration is not truncated");
+	check(itemMPGained($item[carbonated water lily])==65,"immediate restores use the native minimum and maximum");
+	check(itemMPGained($item[magical mystery juice])==floor(my_level()*1.5)+5,"level-dependent restores use Mafia's evaluated data");
+	check(costPerMPGained($item[philter of phorce],100)==0,"non-MP effects do not divide by zero");
+	check(costPerMPGained($item[carbonated water lily],130)==2,"quoted prices use nominal recovered MP");
+	check(costPerMPGained($item[carbonated water lily],0)==kMaxInt,"an unknown restore quote cannot rank as free");
 	float [monster] appearances;
 	appearances[$monster[fluffy bunny]]=100;
 	check(!isPPOnlyUseful(appearances),"ordinary stealable loot does not require special pickpocket gear");

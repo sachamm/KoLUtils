@@ -5121,20 +5121,27 @@ int [item] craftingEconomics(boolean onlyTurnCostingCrafts, boolean haveMatsOnly
 
 
 
-// returns 0 if the item gives no MP as recorded in the mafia database
-float costPerMPGained(item anItem) {
-	int bestPrice = cheapest_price(anItem);
+// Nominal recovery before the MP cap or wasted regeneration between fights.
+float itemMPGained(item anItem) {
+	float recovered=max(0,(anItem.minmp+anItem.maxmp)/2.0);
 	effect anEffect = effect_modifier(anItem, "Effect");
 	if (anEffect != $effect[none]) {
-		float mpPerTurn = (numeric_modifier(anEffect, "MP Regen Min") + numeric_modifier(anEffect, "MP Regen Max")) / 2;
-		int effectTurns = numeric_modifier(anItem, "Effect Duration");
-		return bestPrice/(mpPerTurn * effectTurns);
-	} else {
-		float avgMP = (anItem.minmp + anItem.maxmp) / 2;
-		if (avgMP == 0)
-			return 0;
-		return bestPrice/avgMP;
+		float mpPerTurn=max(0,(numeric_modifier(anEffect,"MP Regen Min")+numeric_modifier(anEffect,"MP Regen Max"))/2.0);
+		recovered+=mpPerTurn*max(0,numeric_modifier(anItem,"Effect Duration"));
 	}
+	return recovered;
+}
+
+// Preserve 0 for non-restoratives; an unknown price is not a free source.
+float costPerMPGained(item anItem, int price) {
+	float recovered=itemMPGained(anItem);
+	if (recovered<=0) return 0;
+	return price>0 ? price/recovered : kMaxInt;
+}
+
+float costPerMPGained(item anItem) {
+	if (itemMPGained(anItem)<=0) return 0;
+	return costPerMPGained(anItem,cheapest_price(anItem));
 }
 
 void printItemRange(int start, int end) {
