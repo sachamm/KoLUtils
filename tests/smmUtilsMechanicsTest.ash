@@ -6,6 +6,20 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	check(smmMonodentLightningUses(0)==11 && smmMonodentLightningUses(10)==1,"lightning has eleven native daily charges");
+	check(smmMonodentLightningUses(11)==0 && smmMonodentLightningUses(12)==0 && smmMonodentLightningUses(-1)==0,"exhausted and invalid lightning counters grant no charges");
+	check(smmBanishSkill("Sea *dent")==$skill[Sea *dent: Throw a Lightning Bolt],"native Monodent banish records resolve their abbreviated source");
+	BanishTrackRecord [int] lightning=parseBanishedMonsters("blur:Sea *dent:1");
+	check(smmBanishRemaining(lightning[0],1000)==kIndefiniteBanish,"the single lightning slot lasts until rollover, not an assumed number of turns");
+	check(smmBanishAffectsLocation(lightning[0],$location[The Oasis]) && !smmBanishAffectsLocation(lightning[0],$location[The Dire Warren]),"a lightning slot used elsewhere remains distinguishable from one protecting this zone");
+	boolean foundLightning;
+	foreach i, source in banishSkillData(true,$location[none],10000) if (source.theSkill==$skill[Sea *dent: Throw a Lightning Bolt]) {
+	 foundLightning=true;
+	 check(source.theItem==$item[Monodent of the Sea] && !source.isAvailableNow,"missing Monodent ownership cannot trigger automatic equipment acquisition");
+	 check(source.meatCost==max(1,kTurnValue) && source.priority>4,"lightning is priced as a paid turn and follows free banishes");
+	}
+	check(foundLightning,"the shared banish selector exposes the charged source");
+	check(smmRPSkillResource($skill[Sea *dent: Throw a Lightning Bolt])=="monodent.lightning","explicit reservations use the native lightning pool");
 	check(smmListedSkillMPCost("skill Saucestorm;skill Saucegeyser;")==mp_cost($skill[Saucestorm])+mp_cost($skill[Saucegeyser]),"setup MP includes every explicit cast");
 	check(smmListedSkillMPCost("SKILL "+$skill[Saucestorm].to_int()+";skill "+$skill[Saucestorm].to_int()+";")==2*mp_cost($skill[Saucestorm]),"numeric commands, mixed case and repeated casts are counted");
 	check(count(smmListedMacroSkills("if hasskill Saucegeyser;attack;endif;abort Saucegeyser;"))==0,"conditions and text do not create cast commands");

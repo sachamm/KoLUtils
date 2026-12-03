@@ -9601,6 +9601,7 @@ int [skill] banishSkillMapData() {
 		$skill[%fn\, Release the Patriotic Screech!] : 100,
 		$skill[Spring Kick] : kIndefiniteBanish,
 		$skill[licorice rope] : kIndefiniteBanish,
+		$skill[Sea *dent: Throw a Lightning Bolt] : kIndefiniteBanish,
 	};
 
 	return banishSkillMap;
@@ -9620,6 +9621,7 @@ skill smmBanishSkill(string source) {
 	case "mafia middle finger ring": return $skill[Show them your ring];
 	case "spring-loaded front bumper": return $skill[Asdon Martin: Spring-Loaded Front Bumper];
 	case "patriotic screech": return $skill[%fn\, Release the Patriotic Screech!];
+	case "sea *dent": return $skill[Sea *dent: Throw a Lightning Bolt];
 	}
 	return to_skill(source);
 }
@@ -9809,6 +9811,8 @@ int unbanishedNonTargets(location aLocation, monster [] someTargets) {
 // currently being used in the given location (or in any location if location is 'none')
 // set availableWhenInUse to false when you want to ensure your banishes are not overwritten
 // set availableWhenInUse to true when you are changing locations and all banishes are available to use even if they are being used elsewhere
+int smmMonodentLightningUses(int used) { return used<0 ? 0 : max(0,11-used); }
+
 PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location aLocation, int maxPerTurnCost) {
 	PrioritySkillRecord tempBSR;
 	boolean isInCombat = inCombat();
@@ -9822,6 +9826,18 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	// only the Licorice Rope and Restraining Order will banish in the Gingerbread City
 	boolean isGingerbreadCityLoc = aLocation == $location[Gingerbread Train Station] || aLocation == $location[Gingerbread Civic Center] || aLocation == $location[Gingerbread Industrial Zone]
 		|| aLocation == $location[Gingerbread Upscale Retail District] || aLocation == $location[Gingerbread Sewers];
+
+	// Lightning consumes a paid turn and replaces one persistent banish slot.
+	// Charge the whole turn, rather than spreading it across unmeasured future
+	// encounters; keep this behind the ordinary free banish priorities.
+	tempBSR = new PrioritySkillRecord($skill[Sea *dent: Throw a Lightning Bolt],$item[Monodent of the Sea]);
+	tempBSR.meatCost = max(1,kTurnValue);
+	tempBSR.priority = highCostPriority+0.5;
+	tempBSR.usesAvailable = smmMonodentLightningUses(get_property("_seadentLightningUsed").to_int());
+	tempBSR.isAvailableNow = available_amount(tempBSR.theItem)>0 && maxPerTurnCost>=tempBSR.meatCost
+		&& (equipped_amount(tempBSR.theItem)>0 || (!isInCombat && can_equip(tempBSR.theItem) && canEquipWithExistingAutomatedDressup(tempBSR.theItem)))
+		&& (availableWhenInUse || !using_banish(tempBSR.theSkill,aLocation)) && !isGingerbreadCityLoc;
+	bsrArray[i++] = tempBSR;
 
 	// Asdon Martin: Spring-Loaded Front Bumper
 	tempBSR = new PrioritySkillRecord($skill[Asdon Martin: Spring-Loaded Front Bumper], $item[none]);

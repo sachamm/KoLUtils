@@ -343,3 +343,15 @@ count each explicit skill command once (including numeric IDs and conditional
 casts). They do not interpret loops or predict how often a branch executes.
 Use them for straight-line setup budgets; repeating combat needs a separate
 round budget.
+
+The shared banish selector includes Monodent lightning: eleven daily charges,
+one replaceable monster slot lasting until rollover, and the owned weapon
+required. It charges the full configured turn value (at least one Meat of
+modeled cost), follows ordinary free banishes, respects explicit lightning
+reservations and excludes Gingerbread City. It does not count lightning as a
+free runaway or assume eleven simultaneously active banishes. The native
+`Sea *dent` source name is recognized when reading active banishes.
+The guarded December 3 live inspection confirmed the owned weapon, eleven
+remaining charges and a 4,500-Meat modeled paid-turn cost. A zero spending
+budget refused the source without changing turns, adventures, Meat, MP,
+weapon, familiar or lightning usage. No lightning was cast.
