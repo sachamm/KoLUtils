@@ -2247,20 +2247,59 @@ string getMood() {
 }
 
 
-void moodExecute() {
-	string currentMood = get_property("currentMood");
-	boolean sexy = cli_execute("mood execute");
+record SmmMoodCast {
+	boolean valid;
+	skill cast;
+	effect expected;
+	int quantity;
+};
+
+SmmMoodCast smmMoodCast(string row) {
+	SmmMoodCast result;
+	matcher action=create_matcher("(?i)^\\s*lose_effect\\s*\\|\\s*([^|]+?)\\s*\\|\\s*(?:cast|skill)\\s+(?:(\\d{1,4})\\s+)?([^|;^]+?)(?:\\s+\\^\\s+([^|;^]+?))?\\s*$",row);
+	if (!action.find()) return result;
+	result.quantity=action.group(2)=="" ? 1 : action.group(2).to_int();
+	if (result.quantity<1 || result.quantity>1000) return result;
+	result.cast=action.group(3).to_skill(); result.expected=action.group(1).to_effect();
+	// Native mood_list() appends a target effect to normalized cast commands.
+	if (action.group(4)!="" && action.group(4).to_effect()!=result.expected) return result;
+	result.valid=result.cast!=$skill[none] && !result.cast.combat && result.expected!=$effect[none] && result.cast.to_effect()==result.expected;
+	return result;
+}
+
+boolean smmMoodCanCast(int mp,int reserve,int quantity,int cost) {
+	return reserve>=0 && mp>=reserve && quantity>0 && cost>=0 && quantity*to_float(cost)<=mp-reserve;
+}
+
+void smmMoodExecute(int reserve,boolean bounded) {
+	if (!bounded) {
+		if (!cli_execute("mood execute")) print("moodExecute: the native mood did not finish; continuing after its reported failure.","orange");
+	} else {
+		int unsupported;
+		foreach i, row in mood_list() {
+			SmmMoodCast action=smmMoodCast(row);
+			if (!action.valid) { unsupported+=1; continue; }
+			if (have_effect(action.expected)>0 || !have_skill(action.cast)) continue;
+			if (!smmMoodCanCast(my_mp(),reserve,action.quantity,mp_cost(action.cast))) {
+				print("moodExecute: preserving "+reserve+" MP; cannot afford "+action.cast,"orange");
+				continue;
+			}
+			if (!use_skill(action.quantity,action.cast)) print("moodExecute: could not cast "+action.cast,"orange");
+		}
+		if (unsupported>0) print("moodExecute: left "+unsupported+" nonstandard mood actions to ordinary mood processing; they have no bounded MP model.","gray");
+	}
 
 	// auto-fill songs and facial expression with something
 	if (!inRonin() && count(my_effects()) > 0) { // don't auto-fill in ronin
 		// EXPRESSION
 		// A cast that fails here (usually for want of MP) is reported and the day
 		// goes on: the next moodExecute tries again.
-		if (activeFacialExpression() == $skill[none]) {
-			if (my_mp() < mp_cost(defaultFacialExpression()))
-				print("moodExecute: not enough mp to fill facial expression with " + defaultFacialExpression(), "red");
-			else if (!use_skill(1, defaultFacialExpression()))
-				print("moodExecute: could not fill facial expression with " + defaultFacialExpression(), "red");
+		skill expression=defaultFacialExpression();
+		if (activeFacialExpression() == $skill[none] && expression!=$skill[none] && have_skill(expression)) {
+			if (!smmMoodCanCast(my_mp(),reserve,1,mp_cost(expression)))
+				print("moodExecute: not enough unreserved MP to fill facial expression with " + expression, "red");
+			else if (!use_skill(1, expression))
+				print("moodExecute: could not fill facial expression with " + expression, "red");
 		}
 
 		// SONGS
@@ -2269,7 +2308,7 @@ void moodExecute() {
 			if (songSpace <= 0) break;
 			if (!have_skill(buffSkill)) continue;
 			if (have_effect(buffSkill.to_effect()) == 0) {
-				if (my_mp() < mp_cost(buffSkill)) {
+				if (!smmMoodCanCast(my_mp(),reserve,1,mp_cost(buffSkill))) {
 					print("moodExecute: not enough mp to fill song space with " + buffSkill, "red");
 					continue;
 				}
@@ -2282,11 +2321,13 @@ void moodExecute() {
 
 		// SOUL SAUCE
 		if (my_soulsauce() >= 95) {
-			sexy = use_skill(1, defaultSoulsauce());
-			if (!sexy) print("moodExecute: could not spend soul sauce on " + defaultSoulsauce(), "red");
+			if (!use_skill(1, defaultSoulsauce())) print("moodExecute: could not spend soul sauce on " + defaultSoulsauce(), "red");
 		}
 	}
 }
+
+void moodExecute() { smmMoodExecute(0,false); }
+void moodExecute(int reserve) { smmMoodExecute(max(0,reserve),true); }
 
 
 void setMoodRaw(string moodString) {
@@ -2489,7 +2530,9 @@ void hpMood() {
 
 
 // Similar to the CLI command "burn" with these exceptions:
-// 1) does a "mood execute" first, which ensures all in-mood effects are active, unless a reserve was asked for and mp is already at or under it.
+// 1) activates missing mood effects first. With an MP limit, only explicit
+// noncombat buff casts that fit above the reserve run; arbitrary mood commands
+// wait for ordinary mood processing. At or below a reserve, nothing runs.
 // 2) then resets the mood to the default mood -- this causes spare mp to be spent on the main buffs first
 // and then, once those are max'ed out, the rest of the mp amount will be spent on the rest of the actual current mood.
 // 3) once all buffs in the mood have been max'ed (more than ~1000 turns), will pick the buff in the default mood with
@@ -2530,10 +2573,9 @@ void burnMP(int burnAmount) {
 
 	// then spend mp to ensure all in-mood effects are active
 	int mpBefore = my_mp();
-	moodExecute();
+	if (burnAmount==0) moodExecute(); else moodExecute(targetMP);
 
-	// the mood may have taken us to the reserve: stop before switching moods,
-	// since switching back runs the mood again
+	// The mood may have taken us to the reserve: there is no MP left to burn.
 	if (burnMPHoldsReserve(burnAmount, my_mp())) {
 		print("burnMP done, mp: " + my_mp(), "blue");
 		return;
@@ -2553,6 +2595,7 @@ void burnMP(int burnAmount) {
 		// if we have Gygaxian Libram set to be cast, it will drain all our mp without leaving anything for anything else
 		saveAndSetProperty("libramSkillsHardcore", "none");
 		saveAndSetProperty("libramSkillsSoftcore", "none");
+		if (burnAmount!=0) saveAndSetProperty("lastChanceBurn", "");
 
 		setDefaultMoodRaw(); // we don't want any extraneous stuff that setDefaultMood might do
 		defaultMoodSkills = moodSkills();
@@ -2562,15 +2605,16 @@ void burnMP(int burnAmount) {
 		else
 			cli_execute("burn " + burnAmount);
 	} finally {
-		setMoodRaw(currentMood); // also does a mood execute, so might burn more mp...
+		setMoodRaw(currentMood); // native mood switching does not execute triggers
 
 		restoreSavedProperty("libramSkillsSoftcore");
 		restoreSavedProperty("libramSkillsHardcore");
+		if (burnAmount!=0) restoreSavedProperty("lastChanceBurn");
 		restoreSavedProperty("logPreferenceChange");
 	}
 
 	// burn as much of the rest as we can on Gygaxian Libram
-	while ((my_mp() - mp_cost($skill[Summon Dice])) > targetMP && use_skill(1, $skill[Summon Dice]));
+	while (have_skill($skill[Summon Dice]) && (my_mp() - mp_cost($skill[Summon Dice])) > targetMP && use_skill(1, $skill[Summon Dice]));
 
 	// if we still have mp to burn here, dump it all on one buff to avoid wasting it -- this also makes future burning quicker since it will have 1 less buff to top up
 // 	if (targetMP == 0 || my_mp() > smm_abs(targetMP)) {

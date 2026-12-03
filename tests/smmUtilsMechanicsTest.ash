@@ -6,6 +6,46 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	string leash=$skill[Leash of Linguini].to_effect().to_string();
+	SmmMoodCast cast=smmMoodCast("lose_effect | "+leash+" | cast 1 Leash of Linguini");
+	check(cast.valid && cast.cast==$skill[Leash of Linguini] && cast.quantity==1,"a standard missing-effect mood cast has a concrete skill and quantity");
+	cast=smmMoodCast("lose_effect | "+leash+" | skill Leash of Linguini");
+	check(cast.valid && cast.quantity==1,"a plain skill command defaults to one cast");
+	cast=smmMoodCast("lose_effect | "+leash+" | cast 2 Leash of Linguini");
+	check(cast.valid && cast.quantity==2,"explicit multi-cast mood actions retain their full cost");
+	cast=smmMoodCast("lose_effect | "+leash+" | cast 1 Leash of Linguini ^ "+leash);
+	check(cast.valid && cast.quantity==1,"normalized native mood casts include the target-effect suffix");
+	check(!smmMoodCast("lose_effect | "+leash+" | cast Leash of Linguini ^ Empathy").valid,"the native target suffix must match the trigger effect");
+	string originalMood=getMoodRaw();
+	try {
+		cli_execute("mood zz_utils_reserve_fixture");
+		cli_execute("trigger lose_effect, "+leash+", cast 1 Leash of Linguini");
+		boolean nativeCast;
+		foreach i, row in mood_list() {
+			SmmMoodCast parsed=smmMoodCast(row);
+			if (parsed.valid && parsed.cast==$skill[Leash of Linguini] && parsed.quantity==1) nativeCast=true;
+		}
+		check(nativeCast,"the native mood engine's actual serialized trigger is understood");
+	} finally {
+		cli_execute("mood clear");
+		cli_execute("mood "+(originalMood=="" ? "apathetic" : originalMood));
+		set_property("currentMood",originalMood);
+	}
+	check(!smmMoodCast("gain_effect | "+leash+" | cast Leash of Linguini").valid,"gain-effect actions are not interpreted as missing-buff casts");
+	check(!smmMoodCast("lose_effect | "+leash+" | use 1 potion").valid,"item and arbitrary CLI actions do not bypass the bounded model");
+	check(!smmMoodCast("lose_effect | "+leash+" | cast Saucestorm").valid,"a combat skill cannot satisfy a noncombat buff trigger");
+	check(!smmMoodCast("lose_effect | "+leash+" | cast Empathy of the Newt").valid,"a mismatched skill/effect pair is not silently substituted");
+	check(!smmMoodCast("lose_effect | "+leash+" | cast 0 Leash of Linguini").valid && !smmMoodCast("lose_effect | "+leash+" | cast 1001 Leash of Linguini").valid,"empty and excessive cast batches are left unexecuted");
+	check(!smmMoodCast("lose_effect | "+leash+" | cast Leash of Linguini; echo done").valid,"compound commands cannot smuggle an unpriced second action");
+	check(smmMoodCanCast(46,45,1,1),"the exact one-MP surplus can be spent");
+	check(!smmMoodCanCast(46,45,1,5),"being above a reserve does not permit a cast that crosses it");
+	check(smmMoodCanCast(55,45,2,5) && !smmMoodCanCast(55,45,3,5),"the entire requested cast quantity must fit the surplus");
+	check(!smmMoodCanCast(44,45,1,0),"an already breached reserve does not authorize a new cast");
+	check(!smmMoodCanCast(100,-1,1,5) && !smmMoodCanCast(100,0,0,5) && !smmMoodCanCast(100,0,1,-5),"invalid reserve, quantity and cost inputs are refused");
+	check(!smmMoodCanCast(2000000000,0,2000000000,2000000000),"large cast costs cannot overflow into an affordable batch");
+	int moodMP=my_mp(); int moodTurns=total_turns_played(); int moodMeat=my_meat(); string moodName=getMoodRaw();
+	moodExecute(1000000);
+	check(my_mp()==moodMP && total_turns_played()==moodTurns && my_meat()==moodMeat && getMoodRaw()==moodName,"an unaffordable logged-out mood preserves MP, resources and selected mood");
 	check(smmMonodentLightningUses(0)==11 && smmMonodentLightningUses(10)==1,"lightning has eleven native daily charges");
 	check(smmMonodentLightningUses(11)==0 && smmMonodentLightningUses(12)==0 && smmMonodentLightningUses(-1)==0,"exhausted and invalid lightning counters grant no charges");
 	check(smmBanishSkill("Sea *dent")==$skill[Sea *dent: Throw a Lightning Bolt],"native Monodent banish records resolve their abbreviated source");

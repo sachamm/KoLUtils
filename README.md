@@ -355,3 +355,13 @@ The guarded December 3 live inspection confirmed the owned weapon, eleven
 remaining charges and a 4,500-Meat modeled paid-turn cost. A zero spending
 budget refused the source without changing turns, adventures, Meat, MP,
 weapon, familiar or lightning usage. No lightning was cast.
+
+`burnMP` applies its MP limit to missing mood buffs as well as native burning.
+With a limit it runs only explicit noncombat buff casts whose whole quantity
+fits the surplus; other mood commands wait for ordinary mood processing.
+`moodExecute(reserve)` exposes the same bounded behavior. The no-argument
+`moodExecute()` and unlimited `burnMP(0)` retain native mood execution.
+Bounded native burns temporarily clear and restore `lastChanceBurn`, whose
+arbitrary CLI action could otherwise spend past the reserve. Native mood
+switching itself does not execute triggers. The offline suite covers native
+serialized triggers, quantities, unsafe commands and exact MP boundaries.
