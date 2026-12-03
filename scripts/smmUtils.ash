@@ -5867,6 +5867,20 @@ void setDefaultBoombox() {
 	setBoombox("food");
 }
 
+// Keep unknown/custom moods and an explicitly silent box unchanged.
+string boomboxMoodChange(string mood,string currentSong,int changesLeft,boolean owned,boolean enabled) {
+	if (!enabled || !owned || changesLeft<=0 || currentSong=="") return "";
+	mood=mood.to_lower_case();
+	string command=mood.contains_text("meat") ? "meat" : (mood.contains_text("item") ? "food" : "");
+	return command!="" && boomboxSong(command)!=currentSong ? command : "";
+}
+
+boolean followMoodBoombox() {
+	string configured=get_property("smm.boombox.followMood");
+	string command=boomboxMoodChange(getMoodRaw(),get_property("boomBoxSong"),get_property("_boomBoxSongsLeft").to_int(),
+		have_item($item[SongBoom&trade; BoomBox]),configured=="" || configured.to_boolean());
+	return command=="" || setBoombox(command);
+}
 
 
 record SmmUtilsState {
@@ -10695,6 +10709,7 @@ boolean postAdventure() {
 
 	// AFTERCORE
 	if (!inRonin() && !inCombat() && !handling_choice()) {
+		if (!followMoodBoombox()) print("Boombox did not confirm the farming mood's song; leaving the day running.","orange");
 		cli_execute("dreadstopper");
 
 		// Agora progress

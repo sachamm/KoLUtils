@@ -6,6 +6,16 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	check(boomboxMoodChange("meat, default2song","Food Vibrations",11,true,true)=="meat","a Meat mood requests the Meat track");
+	check(boomboxMoodChange("ITEM","Total Eclipse of Your Meat",10,true,true)=="food","an item mood requests Food Vibrations case-insensitively");
+	check(boomboxMoodChange("item, meat","Food Vibrations",10,true,true)=="meat","mixed farming moods have a stable Meat-first preference");
+	check(boomboxMoodChange("meat","Total Eclipse of Your Meat",11,true,true)=="","the correct track does not consume a switch");
+	check(boomboxMoodChange("meat","Food Vibrations",0,true,true)=="","an exhausted native counter never submits another switch");
+	check(boomboxMoodChange("meat","Food Vibrations",11,false,true)=="","no boombox is acquired implicitly");
+	check(boomboxMoodChange("meat","Food Vibrations",11,true,false)=="","manual song management can disable automatic changes");
+	check(boomboxMoodChange("exp, default2song","Food Vibrations",11,true,true)=="","unpriced non-farming moods retain the player's song");
+	check(boomboxMoodChange("meat","",11,true,true)=="","an explicitly silent box stays silent");
+	check(followMoodBoombox(),"a logged-out account without a boombox needs no request");
 	check(itemMPGained($item[mangled finger])==100,"regeneration items include their full native effect duration");
 	check(itemMPGained($item[irradiated turtle])==67.5,"half-point mean regeneration is not truncated");
 	check(itemMPGained($item[carbonated water lily])==65,"immediate restores use the native minimum and maximum");

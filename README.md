@@ -146,6 +146,11 @@ scarce cleanses. It casts Tongue of the Walrus only when learned and affordable
 with MP on hand, without triggering recovery purchases. `ensureNotBeatenUp`
 returns whether the effect was actually removed; callers must check that result.
 
+After an aftercore adventure, `followMoodBoombox` follows explicit Meat/item
+moods with the corresponding track, respecting `_boomBoxSongsLeft` and skipping
+an already-correct song. Unknown moods and an explicitly silent box stay as
+they are. Set `smm.boombox.followMood=false` for manual track management.
+
 
 
 ## Code Utils
