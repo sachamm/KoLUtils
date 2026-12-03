@@ -126,6 +126,13 @@ Tries Hganks, the closet, folding it, creating it, and finally buying. Similar t
 with slightly different semantics around equipped items (fullAcquire won't unequip items and put them into your inventory
 for example), and the buying.
 
+`smm.fullAcquire.unitLimit` (default 500 Meat) and `smm.fullAcquire.totalLimit`
+(default 10,000 Meat) control purchases that do not ask for confirmation. Both
+costs must be strictly below their limits. The total covers only missing copies.
+Set either limit to 0 to require confirmation unless the caller supplies an
+explicit `maxAcquireCost`. Declining confirmation stops acquisition, including
+the final `retrieve_item` fallback.
+
 
 ### accordionSongsActive
 

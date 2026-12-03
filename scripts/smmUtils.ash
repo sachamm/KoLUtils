@@ -1268,6 +1268,17 @@ int newAcquire(item anItem, int target, int priceLimit) {
 // differs from retrieve_item in that it crafts or buys depending on price
 
 // returns the number of acquired target items
+boolean fullAcquireWithoutConfirmation(int unitCost, int needed, int maxAcquireCost, int unitLimit, int totalLimit) {
+	return unitCost>0 && needed>0 && ((unitCost<unitLimit && unitCost.to_float()*needed<totalLimit)
+		|| (maxAcquireCost>0 && unitCost<maxAcquireCost));
+}
+
+boolean fullAcquireWithoutConfirmation(int unitCost, int needed, int maxAcquireCost) {
+	int unitLimit = get_property("smm.fullAcquire.unitLimit")=="" ? 500 : max(0,get_property("smm.fullAcquire.unitLimit").to_int());
+	int totalLimit = get_property("smm.fullAcquire.totalLimit")=="" ? 10000 : max(0,get_property("smm.fullAcquire.totalLimit").to_int());
+	return fullAcquireWithoutConfirmation(unitCost,needed,maxAcquireCost,unitLimit,totalLimit);
+}
+
 int fullAcquire(item anItem, int target, int maxAcquireCost) {
 	float kSlop = 1.05;
 	int equippedAmount = equipped_amount(anItem);
@@ -1317,9 +1328,9 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 
 	// CRAFT OR PURCHASE
 	if (needed > 0 && acquireCost > 0) {
-		boolean doit = (acquireCost < 500 && target * acquireCost < 10000) // MAGIC NUMBERS: below this single acquire cost and full acquire cost, we don't ask the user
-			|| (maxAcquireCost > 0 && acquireCost < maxAcquireCost)
+		boolean doit = fullAcquireWithoutConfirmation(acquireCost,needed,maxAcquireCost)
 			|| user_confirm("Craft or purchase the " + needed + "X " + anItem + " @ " + acquireCost + ", total cost with 5% slop: " + (acquireCost * needed * kSlop) + "?", 60000, true);
+		if (!doit) return item_amount(anItem);
 		int acquireCostToUse = max(maxAcquireCost, acquireCost * kSlop); // if the actual cost is higher than maxAcquireCost, we'll get a warning, but if accepted we must use the higher meat cost to actually acquire it!
 		if (doit)
 			newAcquire(anItem, needed, acquireCostToUse);
@@ -1985,15 +1996,8 @@ boolean is_tattookit(item anItem) {
 }
 
 
-int [item] gSkillbooks = {
-	$item[the Crymbich Manuscript] :					available_amount($item[the Crymbich Manuscript]),
-	$item[Island Drinkin', a Tiki Mixology Odyssey] :	available_amount($item[Island Drinkin', a Tiki Mixology Odyssey]),
-	$item[My Life of Crime, a Memoir] :					available_amount($item[My Life of Crime, a Memoir]),
-	$item[Never Don't Stop Not Striving] :				available_amount($item[Never Don't Stop Not Striving]),
-	$item[Illustrated Mating Rituals of the Gallapagos]:available_amount($item[Illustrated Mating Rituals of the Gallapagos]),
-};
 boolean is_skillbook(item anItem) {
-	return gSkillbooks contains anItem;
+	return anItem!=$item[none] && anItem.skill!=$skill[none];
 }
 
 
@@ -5661,12 +5665,18 @@ location mysterious_island_camp(string camp) {
 
 
 
+boolean freeGoofballsOffered(string page) {
+	return page.contains_text("Take some goofballs (for free!)");
+}
+
 void getFreeGoofballs() {
-	buffer goofballVendorString = visit_url("/tavern.php?place=susguy", true, false);
-	matcher freeGoofballMatcher = create_matcher("(for free!)", goofballVendorString);
-	if (find(freeGoofballMatcher)) {
-		// get those free goofballs
-	}
+	if (inCombat() || handling_choice()) return;
+	string page=visit_url("tavern.php?place=susguy",false,false);
+	if (!freeGoofballsOffered(page)) return;
+	int before=item_amount($item[bottle of goofballs]);
+	visit_url("tavern.php?action=buygoofballs",true,false);
+	if (item_amount($item[bottle of goofballs])<=before)
+		print("The free goofballs offer did not add goofballs; not retrying.","orange");
 }
 
 
@@ -5757,13 +5767,21 @@ void list_grindable_items() {
 }
 
 
-boolean setBoombox(string boom) {
-	string [string] kBoomboxCommandToSongMap = {"giger": "", "spooky": "", "food": "Food Vibrations", "alive": "", "dr": "", "fists": "", "damage": "", "meat": ""};
+string boomboxSong(string command) {
+	string [string] songs = {"giger":"Eye of the Giger", "spooky":"Eye of the Giger",
+		"food":"Food Vibrations", "alive":"Remainin' Alive", "dr":"Remainin' Alive",
+		"fists":"These Fists Were Made for Punchin'", "damage":"These Fists Were Made for Punchin'",
+		"meat":"Total Eclipse of Your Meat", "silent":"", "off":""};
+	return songs contains command ? songs[command] : "unknown";
+}
 
-	if (get_property("_boomBoxSongsLeft").to_int() > 0 && !get_property("boomBoxSong").contains_text(kBoomboxCommandToSongMap[boom]))
-		return cli_execute("boombox " + boom);
-	else
-		return get_property("boomBoxSong").contains_text(boom);
+boolean setBoombox(string boom) {
+	boom=boom.to_lower_case();
+	string wanted=boomboxSong(boom);
+	if (wanted=="unknown") return false;
+	if (get_property("boomBoxSong")==wanted) return true;
+	if (!have_item($item[SongBoom&trade; BoomBox]) || get_property("_boomBoxSongsLeft").to_int()<=0) return false;
+	return cli_execute("boombox "+boom) && get_property("boomBoxSong")==wanted;
 }
 
 void setDefaultBoombox() {
@@ -7839,11 +7857,15 @@ void summon_pants(string element_string, string sacrifice1, string sacrifice2, s
 
 
 // is it safe to switch the january garbage tote to a different item without losing champagne charges
+boolean isToteSwitchSafe(boolean changed,int champagne,int tree,int shirt) {
+	return changed || max(champagne,tree,shirt)<=0;
+}
+
 boolean isToteSwitchSafe() {
-// 	return "_garbageItemChanged".get_property().to_boolean();
-	boolean haveChampagneBottleCharges = have_item($item[broken champagne bottle]) && to_int(get_property("garbageChampagneCharge")) > 0;
-	boolean changingWillEraseCharges = !to_boolean(get_property("_garbageItemChanged"));
-	return !(haveChampagneBottleCharges && changingWillEraseCharges);
+	return isToteSwitchSafe(get_property("_garbageItemChanged").to_boolean(),
+		have_item($item[broken champagne bottle]) ? get_property("garbageChampagneCharge").to_int() : 0,
+		have_item($item[deceased crimbo tree]) ? get_property("garbageTreeCharge").to_int() : 0,
+		have_item($item[makeshift garbage shirt]) ? get_property("garbageShirtCharge").to_int() : 0);
 }
 
 
@@ -10242,6 +10264,39 @@ void stowItems() {
 
 
 
+// Leave an already equipped suit alone, and never displace familiar gear or
+// switch the active familiar (switching can change its equipment and weight).
+familiar stillsuitRecipient(familiar current, item [familiar] equipment) {
+	foreach fam, gear in equipment
+		if (gear==$item[tiny stillsuit]) return $familiar[none];
+	foreach fam in $familiars[Pocket Professor,Grey Goose,Cookbookbat]
+		if (fam!=current && (equipment contains fam) && equipment[fam]==$item[none]) return fam;
+	foreach fam, gear in equipment
+		if (fam!=current && gear==$item[none]) return fam;
+	return $familiar[none];
+}
+
+void ensureStillsuitEquipped() {
+	if (item_amount($item[tiny stillsuit])<1) return;
+	familiar recipient=stillsuitRecipient(my_familiar(),my_familiars());
+	if (recipient!=$familiar[none] && !equip(recipient,$item[tiny stillsuit]))
+		print("Could not put the tiny stillsuit on "+recipient+"; leaving the active familiar alone.","orange");
+}
+
+int numberologyUsesRemaining(int learned,int used) {
+	return max(0,min(5,learned)-max(0,used));
+}
+
+void collectNumberologyAdventures() {
+	if (!have_skill($skill[Calculate the Universe]) || inCombat() || handling_choice()) return;
+	int tries=numberologyUsesRemaining(get_property("skillLevel144").to_int(),get_property("_universeCalculated").to_int());
+	while (tries>0 && my_mp()>=mp_cost($skill[Calculate the Universe]) && (reverse_numberology() contains 69)) {
+		int before=get_property("_universeCalculated").to_int();
+		if (!cli_execute("numberology 69") || get_property("_universeCalculated").to_int()<=before) return;
+		tries-=1;
+	}
+}
+
 void preAdventureChecks(int checkTurns) {
 	assert(!inCombat(), "preAdventureChecks: called while we're in combat");
 	assert(my_adventures() > 0, "preAdventureChecks: called with no adventures");
@@ -10271,22 +10326,7 @@ void preAdventureChecks(int checkTurns) {
 	}
 
 	// TINY STILLSUIT make sure it's equipped somewhere
-	item currentFamEquipment = equipped_item($slot[familiar]);
-	if (currentFamEquipment != $item[tiny stillsuit]) {
-		familiar currentFamiliar = my_familiar();
-		item [familiar] allFamEE = all_familiar_equipped_equipment();
-		familiar roninFam = currentFamiliar == $familiar[Grey Goose] ? $familiar[Cookbookbat] : $familiar[Grey Goose]; // the familiar that will wear the stillsuit if our current fam isn't wearing it
-		familiar aftercoreFam = currentFamiliar == $familiar[Pocket Professor] ? $familiar[Grey Goose] : $familiar[Pocket Professor]; // the familiar that will wear the stillsuit if our current fam isn't wearing it
-		familiar backupFam = inRonin() ? roninFam : aftercoreFam;
-
-		if (allFamEE[backupFam] != $item[tiny stillsuit]) {
-			use_familiar(backupFam);
-			equip($item[tiny stillsuit]);
-			use_familiar(currentFamiliar);
-			if (equipped_item($slot[familiar]) != currentFamEquipment)
-				equip(currentFamEquipment);
-		}
-	}
+	ensureStillsuitEquipped();
 
 	// TELEPORTITIS -- since we have a ring that gets us this debuff whenever we want, we generally want to ensure we don't have it
 	if (have_effect($effect[Teleportitis]) > 0 && user_confirm("Uneffect Teleportitis?", 12000, true))
@@ -10384,12 +10424,7 @@ boolean postAdventure() {
         stowItems();
 
 		// NUMBEROLOGY -- get +3 adv
-		if ("_universeCalculated".get_property().to_int() < 1) {
-			string numOut = cli_execute_output("numberology help");
-			matcher numMatcher = create_matcher("Calculate the Universe with [0-9]+ to get: 3 Adventures", numOut);
-			if (find(numMatcher))
-				cli_execute("numberology 69");
-		}
+		collectNumberologyAdventures();
 
 		// GUZZLR -- make sure we have a gold quest open at all times if possible
 		// use the cancel on the platinum quest
