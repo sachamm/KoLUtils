@@ -182,6 +182,21 @@ string kSavedOutfitKeyPrefix = "_smm.SavedOutfit";
 string kSavedFamiliarKeyPrefix = "_smm.SavedFamiliar";
 string kSavedFamiliarEquipKeyPrefix = "_smm.SavedFamiliarEquipment";
 string kDefaultOutfit = "base";
+
+// Count each explicit skill command once. This is a conservative setup budget
+// for straight-line macros, not an interpreter for repeat/goto control flow.
+skill [int] smmListedMacroSkills(string macro) {
+	skill [int] result;
+	matcher commands=create_matcher("(?i)(?:^|;)\\s*skill\\s+([^;]+)",macro);
+	while (commands.find()) result[count(result)]=commands.group(1).to_skill();
+	return result;
+}
+
+int smmListedSkillMPCost(string macro) {
+	int result;
+	foreach i, cast in smmListedMacroSkills(macro) if (cast!=$skill[none]) result+=mp_cost(cast);
+	return result;
+}
 string kForceDressupKey = "_smm.DressupForce";
 string kDressupLocationKey = "_smm.DressupLocation";
 string kDressupSelectorKey = "_smm.DressupSelector";

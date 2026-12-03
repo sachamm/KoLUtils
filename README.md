@@ -337,3 +337,9 @@ Do not install this same repository through KoLmafia Git or SVN on that Mac:
 the updater can replace the development links. Other scripts can still update
 normally. Commit and push here to publish changes; other installations can
 install this repository with the Git command above.
+
+The shared macro helpers, `smmListedMacroSkills` and `smmListedSkillMPCost`,
+count each explicit skill command once (including numeric IDs and conditional
+casts). They do not interpret loops or predict how often a branch executes.
+Use them for straight-line setup budgets; repeating combat needs a separate
+round budget.

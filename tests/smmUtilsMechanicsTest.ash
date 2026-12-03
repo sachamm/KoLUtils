@@ -6,6 +6,11 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	check(smmListedSkillMPCost("skill Saucestorm;skill Saucegeyser;")==mp_cost($skill[Saucestorm])+mp_cost($skill[Saucegeyser]),"setup MP includes every explicit cast");
+	check(smmListedSkillMPCost("SKILL "+$skill[Saucestorm].to_int()+";skill "+$skill[Saucestorm].to_int()+";")==2*mp_cost($skill[Saucestorm]),"numeric commands, mixed case and repeated casts are counted");
+	check(count(smmListedMacroSkills("if hasskill Saucegeyser;attack;endif;abort Saucegeyser;"))==0,"conditions and text do not create cast commands");
+	check(smmListedSkillMPCost("if hasskill Saucegeyser;skill Saucegeyser;endif;")==mp_cost($skill[Saucegeyser]),"a conditional cast is reserved conservatively");
+	check(smmListedSkillMPCost("")==0 && smmListedSkillMPCost("attack;use seal tooth;")==0,"item and weapon actions have no listed skill cost");
 	string flags=" > junk\nseal tooth\n\n > singleton\nmosquito larva\nseal tooth\nmosquito larva\nunknown future item\n > mementos\nspooky mushroom\n > profitable\n42 carbonated water lily\n";
 	boolean [item] kept=smmKeepOneItems(flags);
 	check(count(kept)==2 && (kept contains $item[mosquito larva]) && (kept contains $item[seal tooth]),"native Keep One sections resolve known item names and deduplicate them");
