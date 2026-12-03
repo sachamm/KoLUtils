@@ -58,7 +58,10 @@ Run `tests/run-tests.ps1 -MafiaJar <path-to-KoLmafia.jar>` with Java 21 or newer
 The suite uses a separate, logged-out `tests/.runtime` and never logs in. It
 checks hatchling classification against Mafia data, positive combat-page
 recognition, and skill selection when the highest-priority enabling gear cannot
-be used. Test output and runtime files are ignored by Git.
+be used, plus acquisition limits, scoped restoration, daily counters,
+FantasyRealm progress, banishes, outfit constraints and loot estimates. The
+2026-12-02 suite passes 94 checks against r29462. Test output and runtime files
+are ignored by Git. These checks do not establish live daily acceptance.
 
 `isFightPage` requires a combat form or continuation link; ordinary noncombats
 and access errors are false. `is_hatchling` rejects `none` and uses the current
@@ -68,6 +71,68 @@ ranking, so a blocked recommendation does not hide a usable fallback.
 acquires the required copy once and uses it through the Museum guard.
 
 A very incomplete list of useful functions in this project.
+
+## Acquisition and daily resources
+
+`fullAcquire` asks before expensive unbounded retrievals. The default implicit
+allowance is strictly below 500 Meat per copy and 10,000 Meat for the missing
+batch. Configure `smm.fullAcquire.unitLimit` and `.totalLimit`; zero disables
+that allowance. An explicit caller ceiling keeps its existing meaning. Declining
+the question stops before the retrieval fallback.
+
+`collectNumberologyAdventures` uses the learned `skillLevel144` limit and
+rechecks the recorded use after each successful result. `prepForYellowRay(psr)`
+prepares only the selected source; the no-argument form selects one first.
+`setBoombox` maps command names to actual songs and verifies the final song.
+`ensureStillsuitEquipped` leaves an equipped suit alone and uses only an empty
+slot on an owned inactive familiar, without switching the active familiar.
+`isToteSwitchSafe` protects remaining tree, shirt and champagne charges.
+
+## Scoped state restoration
+
+`saveState()` / `restoreState()` form a nested stack within one ASH interpreter.
+They cover equipment (including empty slots), active familiar, goals, mood,
+boombox, CCS, battle action and autoattack. A restore refuses an active encounter,
+missing gear, or another account/ascension; automatic purchasing is disabled
+during restoration. Failure retains the snapshot for retry. Successful restores
+pop only the innermost snapshot.
+
+This does not persist across scripts, undo spending or turns, or restore gear on
+inactive familiars. Check the boolean result instead of assuming restoration
+succeeded.
+
+## Combat and value helpers
+
+`PrioritySkillRecord.theFamiliar` is an optional required active familiar.
+Selectors reject an inactive granting familiar and do not switch it implicitly.
+The field follows the existing fields so shorter record constructors still work.
+Native banish aliases, phylum records and requested locations are recognised;
+rollover-only records do not expire at an assumed 500-turn day.
+
+`monsterTotalMeatValue` includes incremental pickpocket value only when the
+current character can steal. The six-argument overload accepts explicit stealing
+eligibility and its bonus. Guaranteed ordinary loot is not counted twice;
+exclusive steals are separate from normal drops. `smmPickpocketProbabilities`
+uses Mafia's random check-order model. Conditional, accordion and bounty
+mechanics are excluded, and legacy standalone pickpocket/hug reports retain
+their approximate model.
+
+`isPPOnlyUseful` tests actually appearing exclusive-steal targets. The
+`pickpocketonomics` report includes owned locket copies and currently reachable
+targets; its reachable-map overload avoids access checks for offline callers.
+Native `can_adventure` can refresh quest state but this report never prepares a
+zone or starts a fight.
+
+`familiarBaseWeight` is XP weight; `familiarWeight` adds the current weight
+adjustment as an estimate. Historical `my_familiar_weight` and `familarWeight`
+remain compatible. `defaultSongs(context)` prioritises Meat in Meat moods,
+experience in stat moods and items otherwise.
+
+`perAdventureCost(location)` estimates active Asdon driving and relevant bumper
+banishes with current priced fuel, plus the Oasis hydration overhead. Its
+`float[string]` overload takes explicit named recurring rates. It is a sustained
+combat estimate, not a complete daily spending forecast. Missing eligible fuel
+returns an unavailable quote (`kMaxInt`) instead of a free cost.
 
 
 
