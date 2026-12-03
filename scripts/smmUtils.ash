@@ -4842,10 +4842,33 @@ boolean smmMuseumMaySpendIngredients(item product, int quantity) {
 	return true;
 }
 
-boolean museumSafeEat(int quantity, item it) { return smmMuseumMaySpend(it, quantity) && eat(quantity, it); }
-boolean museumSafeDrink(int quantity, item it) { return smmMuseumMaySpend(it, quantity) && drink(quantity, it); }
+// Organ space another owner holds in the shared resource planner
+// (resources reserve organ.liver quest 2) is not filled here. The current
+// owner is smmPlanner.owner, "legacy" when unset; its own holds do not count.
+boolean smmOrganFits(int free, int reservedForOthers, int need) {
+	return need <= 0 || need <= free - max(0, reservedForOthers);
+}
+
+boolean smmOrganMaySpend(string pool, int free, int need) {
+	string owner = get_property("smmPlanner.owner");
+	if (owner == "") owner = "legacy";
+	int held = smmRPReservedForOthers(pool, owner, smmRPReservations());
+	if (smmOrganFits(free, held, need)) return true;
+	print("Not consuming: " + need + " " + pool + " wanted, " + free + " free, " + held + " reserved for other work (resources status).", "orange");
+	return false;
+}
+
+boolean museumSafeEat(int quantity, item it) {
+	return smmMuseumMaySpend(it, quantity) && smmOrganMaySpend("organ.stomach", fullness_limit() - my_fullness(), quantity * it.fullness) && eat(quantity, it);
+}
+boolean museumSafeDrink(int quantity, item it) {
+	return smmMuseumMaySpend(it, quantity) && smmOrganMaySpend("organ.liver", inebriety_limit() - my_inebriety(), quantity * it.inebriety) && drink(quantity, it);
+}
+// Overdrinking goes past the liver on purpose: there is no space to hold.
 boolean museumSafeOverdrink(int quantity, item it) { return smmMuseumMaySpend(it, quantity) && overdrink(quantity, it); }
-boolean museumSafeChew(int quantity, item it) { return smmMuseumMaySpend(it, quantity) && chew(quantity, it); }
+boolean museumSafeChew(int quantity, item it) {
+	return smmMuseumMaySpend(it, quantity) && smmOrganMaySpend("organ.spleen", spleen_limit() - my_spleen_use(), quantity * it.spleen) && chew(quantity, it);
+}
 // Reusable items (tools, eternal batteries, ...) are not spent by using them.
 boolean museumSafeUse(int quantity, item it) { return (it.reusable || smmMuseumMaySpend(it, quantity)) && use(quantity, it); }
 boolean museumSafeCreate(int quantity, item it) { return smmMuseumMaySpendIngredients(it, quantity) && create(quantity, it); }
