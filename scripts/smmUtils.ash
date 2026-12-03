@@ -764,14 +764,18 @@ float hitPercent(int attack, int defense) {
 
 
 
-int my_familiar_weight() {
-	return familiar_weight(my_familiar());
+int familiarBaseWeight(familiar fam) {
+	return fam==$familiar[none] ? 0 : familiar_weight(fam);
 }
 
-int familarWeight(familiar fam) {
-	return familiar_weight(fam) + weight_adjustment();
+int familiarWeight(familiar fam) {
+	return fam==$familiar[none] ? 0 : familiarBaseWeight(fam)+weight_adjustment();
 }
 
+// Compatibility aliases: the first deliberately measures XP weight, while
+// the misspelled historical function estimates weight with current modifiers.
+int my_familiar_weight() { return familiarBaseWeight(my_familiar()); }
+int familarWeight(familiar fam) { return familiarWeight(fam); }
 
 
 // returns the largest familiar weight adjustment we could get by dressing in the right clothes
@@ -1988,11 +1992,11 @@ boolean is_gift(item anItem) {
 }
 
 
-int [item] gkTattooKits = {
-	$item[Red Roger tattoo kit] :					available_amount($item[Red Roger tattoo kit]),
-};
 boolean is_tattookit(item anItem) {
-	return gkTattooKits contains anItem;
+	// Permanent tattoo consumables are ordinary usable items. Temporary
+	// tattoos are potions or avatar changes; no description request is needed.
+	return anItem!=$item[none] && anItem.usable && !anItem.potion && !anItem.reusable
+		&& !anItem.combat && anItem.to_slot()==$slot[none] && anItem.name.to_lower_case().contains_text("tattoo");
 }
 
 
@@ -7319,8 +7323,8 @@ int [monster] hugpocketenomics() {
 
 
 int familiarMeatValue(familiar afam, item famEq, monster amon, boolean conditionalDrops) {
-	int famItemBonus = numeric_modifier(afam, "Item Drop", familarWeight(afam), famEq);
-	int famMeatBonus = numeric_modifier(afam, "Meat Drop", familarWeight(afam), famEq);
+	int famItemBonus = numeric_modifier(afam, "Item Drop", familiarWeight(afam), famEq);
+	int famMeatBonus = numeric_modifier(afam, "Meat Drop", familiarWeight(afam), famEq);
 
 	return amon.monsterTotalMeatValue(conditionalDrops, famItemBonus, famMeatBonus) - amon.monsterBaseTotalMeatValue(conditionalDrops);
 }
@@ -8120,7 +8124,7 @@ int pocketProfessorLectures(int weight) {
 }
 
 int pocketProfessorLectures() {
-	return pocketProfessorLectures(familarWeight($familiar[Pocket Professor]));
+	return pocketProfessorLectures(familiarWeight($familiar[Pocket Professor]));
 }
 
 int pocketProfessorLecturesAvailable() {

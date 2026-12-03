@@ -9,6 +9,13 @@ void main() {
 	check(!is_hatchling($item[none]),"none is never a hatchling");
 	check(is_hatchling($item[mosquito larva]),"hatchlings come from Mafia's familiar data");
 	check(!is_hatchling($item[seal tooth]),"ordinary items are not hatchlings");
+	check(is_tattookit($item[Red Roger tattoo kit]) && is_tattookit($item[FantasyRealm tattoo kit]),"tattoo kits outside the former one-item list are recognised");
+	check(is_tattookit($item[Spacegate Initiative tattoo unit]),"permanent tattoo units need not be named kits");
+	check(!is_tattookit($item[temporary X tattoos]) && !is_tattookit($item[piggy tattoo]),"potions and avatar tattoos are excluded");
+	check(!is_tattookit($item[none]) && !is_tattookit($item[seal tooth]),"unrelated items are not tattoo consumables");
+	check(familiarBaseWeight($familiar[none])==0 && familiarWeight($familiar[none])==0,"no familiar has no base or adjusted weight");
+	check(is_equipment($item[seal-clubbing club]) && is_equipment($item[tiny stillsuit]) && is_equipment($item[buddy bjorn]),"weapons, familiar equipment and containers use native slots");
+	check(!is_equipment($item[seal tooth]) && !is_equipment($item[none]),"ordinary consumables and none have no equipment slot");
 	check(is_skillbook($item[the Crymbich Manuscript]),"the previous skillbooks are recognised");
 	check(is_skillbook($item[tome of snowcone summoning]),"Mafia metadata recognises books outside the old list");
 	check(!is_skillbook($item[none]) && !is_skillbook($item[seal tooth]),"nonbooks do not teach skills");

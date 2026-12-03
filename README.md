@@ -148,6 +148,14 @@ purchases while restoring. A changed boombox song may need a remaining daily
 switch. This cannot undo turns, spending, consumption or effect changes, and
 does not save inactive familiars' equipment or arbitrary preferences.
 
+### Familiar weight
+
+`familiarBaseWeight(familiar)` reads XP weight; `familiarWeight(familiar)` adds
+the current weight adjustment as an estimate for drop calculations. The old
+`my_familiar_weight()` and misspelled `familarWeight(familiar)` remain compatible
+aliases for base and adjusted weight respectively. Stat/equipment adjustments
+belong in drop estimates and must not count toward XP training thresholds.
+
 ### accordionSongsActive
 
 <pre>
