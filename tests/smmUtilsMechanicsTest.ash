@@ -6,6 +6,42 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	SmmRPResource [string] body=smmRPLiveResources();
+	foreach id in $strings[mp.current,turns.paid,organ.stomach,organ.liver,organ.spleen] {
+		check((body contains id) && !body[id].known && body[id].remaining==0,"logged-out body capacity is unavailable: "+id);
+	}
+	SmmRPAction [string] bodyActions;
+	bodyActions["buff"]=smmRPNewAction("use five MP",2,50); bodyActions["buff"].costs["mp.current"]=5;
+	bodyActions["fight"]=smmRPNewAction("paid fight using MP",1,80); bodyActions["fight"].costs["mp.current"]=5; bodyActions["fight"].costs["turns.paid"]=1;
+	body["mp.current"]=new SmmRPResource("MP",10,true,""); body["turns.paid"]=new SmmRPResource("turns",1,true,"");
+	SmmRPReservation [int] bodyReservations;
+	SmmRPContext bodyContext=new SmmRPContext("body.test",0,false,0,1000);
+	SmmRPPlan bodyPlan=smmRPSolve(bodyActions,body,bodyReservations,bodyContext);
+	check(bodyPlan.valid && bodyPlan.quantity["buff"]==1 && bodyPlan.quantity["fight"]==1,"buffs and fights compete for the same actual MP");
+	bodyReservations[0]=new SmmRPReservation("mp.current","other.task",5);
+	bodyPlan=smmRPSolve(bodyActions,body,bodyReservations,bodyContext);
+	check(bodyPlan.quantity["buff"]==0 && bodyPlan.quantity["fight"]==1,"another task's MP reservation cannot be oversubscribed");
+	bodyReservations[1]=new SmmRPReservation("turns.paid","other.task",1);
+	bodyPlan=smmRPSolve(bodyActions,body,bodyReservations,bodyContext);
+	check(bodyPlan.quantity["buff"]==1 && bodyPlan.quantity["fight"]==0,"a reserved adventure blocks the fight without blocking a buff");
+	clear(bodyActions); clear(bodyReservations);
+	foreach id in $strings[organ.stomach,organ.liver,organ.spleen] {
+		bodyActions[id]=smmRPNewAction(id,2,10); bodyActions[id].costs[id]=1;
+		body[id]=new SmmRPResource(id,1,true,"");
+	}
+	bodyPlan=smmRPSolve(bodyActions,body,bodyReservations,bodyContext);
+	check(bodyPlan.valid && bodyPlan.quantity["organ.stomach"]==1 && bodyPlan.quantity["organ.liver"]==1 && bodyPlan.quantity["organ.spleen"]==1,"organ capacities are separate and none can be oversubscribed");
+	clear(bodyReservations);
+	body["mp.current"]=new SmmRPResource("MP",50,true,"");
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"body.test",body,bodyReservations)==3,"without explicit holds selector eligibility is unchanged");
+	bodyReservations[0]=new SmmRPReservation("mp.current","other.task",50);
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"body.test",body,bodyReservations)==0,"a reserved MP wallet can fence a mapped banisher");
+	check(smmRPAllowedSkillUses($skill[Leash of Linguini],3,"body.test",body,bodyReservations)==0,"MP holds also govern skills without a daily-charge pool");
+	check(smmRPAllowedSkillUses($skill[Chest X-Ray],3,"body.test",body,bodyReservations)==3,"MP holds leave zero-MP alternatives available");
+	body["mp.current"].remaining=100;
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"body.test",body,bodyReservations)==1,"only the affordable whole number of casts fits the unreserved MP");
+	bodyReservations[0].owner="body.test";
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"body.test",body,bodyReservations)==3,"an owner's own MP hold is not subtracted again");
 	string leash=$skill[Leash of Linguini].to_effect().to_string();
 	SmmMoodCast cast=smmMoodCast("lose_effect | "+leash+" | cast 1 Leash of Linguini");
 	check(cast.valid && cast.cast==$skill[Leash of Linguini] && cast.quantity==1,"a standard missing-effect mood cast has a concrete skill and quantity");

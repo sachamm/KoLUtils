@@ -365,3 +365,17 @@ Bounded native burns temporarily clear and restore `lastChanceBurn`, whose
 arbitrary CLI action could otherwise spend past the reserve. Native mood
 switching itself does not execute triggers. The offline suite covers native
 serialized triggers, quantities, unsafe commands and exact MP boundaries.
+
+The resource planner also exposes `mp.current`, `turns.paid`, `organ.stomach`,
+`organ.liver` and `organ.spleen` from current native character state. They are
+unknown with zero capacity while logged out. These are current balances,
+not promises of later recovery, turn generation or organ clearing. Workers
+must declare costs and enforce reservations; registering a pool alone does
+not intercept an arbitrary script or native consumption method. Observation
+records net capacity changes, which can include changes to an organ limit.
+Shared skill selectors honor explicit MP reservations, including skills with
+no mapped daily-charge pool, and leave zero-MP alternatives available. Without
+an active MP reservation they retain their existing eligibility behavior.
+The guarded December 3 live check confirmed all five native balances and
+temporary MP/adventure holds, including a blocked affordable buff. It
+restored the ledger and owner without spending any gameplay resources.
