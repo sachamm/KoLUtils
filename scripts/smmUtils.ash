@@ -9,7 +9,18 @@ string __smm_utils_version = "1.0";
 // Interpreter-local cooperative boundary. The caller installs and restores
 // its typed callback; an empty adapter preserves standalone native behavior.
 string smmAcquisitionBuyAdapter;
+string smmAcquisitionCraftAdapter;
 boolean smmAcquisitionBuying;
+boolean smmAcquisitionCrafting;
+boolean smmAcquisitionMayCreate(int quantity,item product) {
+ if (quantity<1 || product==$item[none] || smmAcquisitionCrafting) return false;
+ if (smmAcquisitionCraftAdapter=="") return true;
+ try {
+  smmAcquisitionCrafting=true;
+  string adapter=smmAcquisitionCraftAdapter;
+  return call boolean adapter(quantity,product);
+ } finally { smmAcquisitionCrafting=false; }
+}
 int smmAcquisitionBuy(int quantity,item it,int limit) {
  if (quantity<1 || it==$item[none] || limit<0 || smmAcquisitionBuying) return 0;
  if (smmAcquisitionBuyAdapter=="") return buy(quantity,it,limit);
@@ -5003,6 +5014,7 @@ boolean museumSafeUse(item it,int quantity) { return museumSafeUse(quantity,it);
 // retrieval choose a hidden recipe or spend a protected intermediate for us.
 boolean smmMuseumCreateOwned(int quantity,item product,string ancestors,int depth) {
  if (quantity<=0 || product==$item[none] || depth>20 || ancestors.contains_text("|"+product.to_int()+"|")) return false;
+ if (!smmAcquisitionMayCreate(quantity,product)) return false;
  int [item] ingredients=get_ingredients(product);
  if (count(ingredients)==0) return false;
  ancestors+="|"+product.to_int()+"|";
@@ -5016,7 +5028,7 @@ boolean smmMuseumCreateOwned(int quantity,item product,string ancestors,int dept
  // preparation; new intermediate copies can themselves be Museum stock.
  foreach ingredient, amount in ingredients
   if (item_amount(ingredient)<amount*quantity || smmMuseumOwnedCopies(ingredient)-smmMuseumReservedCopies(ingredient)<amount*quantity) return false;
- return create(quantity,product);
+ return smmAcquisitionMayCreate(quantity,product) && create(quantity,product);
 }
 
 boolean smmMuseumCraftTestMode;
@@ -5029,7 +5041,7 @@ void smmMuseumCraftSetProperty(string pref,string value) {
 boolean museumSafeCreate(int quantity, item it) {
  if (quantity<=0 || it==$item[none]) return false;
  string [string] saved;
- foreach pref in $strings[autoSatisfyWithMall,autoSatisfyWithNPCs,autoSatisfyWithCoinmasters,autoSatisfyWithCloset,autoSatisfyWithStorage,autoSatisfyWithStash,autoSatisfyWithShop,buyScript]
+ foreach pref in $strings[autoSatisfyWithMall,autoSatisfyWithNPCs,autoSatisfyWithCoinmasters,autoSatisfyWithCloset,autoSatisfyWithStorage,autoSatisfyWithStash,autoSatisfyWithShop,autoRepairBoxServants,buyScript]
   saved[pref]=smmMuseumCraftProperty(pref);
  boolean created;
  try {

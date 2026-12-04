@@ -16,7 +16,16 @@ int acquisitionReentry(int quantity,item it,int limit) {
  acquisitionCalls+=1;
  return smmAcquisitionBuy(quantity,it,limit)+quantity+1;
 }
+int craftCalls;
+boolean craftRefusal(int quantity,item product) { craftCalls+=1; return false; }
+boolean craftReentry(int quantity,item product) { craftCalls+=1; return smmAcquisitionMayCreate(quantity,product); }
 void main() {
+ smmAcquisitionCraftAdapter="craftRefusal";
+ check(!museumSafeCreate(1,$item[meat paste]) && craftCalls==1,"a cooperative craft refusal happens before ingredients or a native fee can be spent");
+ craftCalls=0; smmAcquisitionCraftAdapter="craftReentry";
+ check(!smmAcquisitionMayCreate(1,$item[meat paste]) && craftCalls==1 && !smmAcquisitionCrafting,"craft callbacks cannot reenter native creation and their guard restores");
+ smmAcquisitionCraftAdapter="";
+ check(smmAcquisitionMayCreate(1,$item[meat paste]) && !smmAcquisitionMayCreate(0,$item[meat paste]),"empty cooperative adapters preserve valid standalone method decisions");
  float [location] luckyValues; boolean [location] luckyAccess;
  luckyAccess[$location[The Oasis]]=true; luckyAccess[$location[The Hidden Temple]]=true; luckyAccess[$location[The Black Forest]]=true;
  luckyValues[$location[The Hidden Temple]]=300; luckyValues[$location[The Black Forest]]=400;

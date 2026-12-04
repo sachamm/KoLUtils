@@ -523,3 +523,11 @@ quantities. Selection excludes locked/unsupported zones and preserves explicit
 Oasis hydration work. The main route and incidental redirects share this table;
 no arbitrary historical quest values become automatic destinations. The current
 mechanics fixture passes 285 offline checks.
+
+`smmAcquisitionCraftAdapter` is an interpreter-local `(quantity,item)->boolean`
+preflight for owned-input crafting. It runs before ingredient preparation and
+immediately before native creation, rejects callback reentry, and restores its
+guard on exit. Empty adapters preserve standalone behavior. Scoped crafting
+also disables automatic box-servant repair alongside sourcing preferences.
+The main daily interpreter installs a known-free-method policy; plain garbo
+clears both cooperative adapters. The mechanics fixture passes 288 checks.
