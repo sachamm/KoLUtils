@@ -2554,7 +2554,30 @@ boolean burnMPHoldsReserve(int burnAmount, int mp) {
 	return burnAmount < 0 && mp <= burnMPTarget(burnAmount, mp);
 }
 
+// MP another owner holds in the shared resource planner (resources reserve
+// mp.current quest 200) is never burned: a reserve becomes at least the hold,
+// and a positive amount is cut to what lies above it.
+int burnMPHonorHold(int burnAmount, int mp, int held) {
+	if (held <= 0) return burnAmount;
+	if (burnAmount <= 0) return -max(held, -burnAmount);
+	if (mp - held <= 0) return -held;
+	return min(burnAmount, mp - held);
+}
+
+int burnMPHeldForOthers() {
+	if (get_property("smmPlanner.reservations") == "") return 0;
+	string owner = get_property("smmPlanner.owner");
+	if (owner == "") owner = "legacy";
+	return smmRPReservedForOthers("mp.current", owner, smmRPReservations());
+}
+
 void burnMP(int burnAmount) {
+	int held = burnMPHeldForOthers();
+	if (held > 0) {
+		int honored = burnMPHonorHold(burnAmount, my_mp(), held);
+		if (honored != burnAmount) print("burnMP: keeping " + held + " mp held for other work (resources status)", "blue");
+		burnAmount = honored;
+	}
 	print("burnMP burning " + burnAmount + " mp with current mood: " + getMood() + " (raw: " + getMoodRaw() + ")", "blue");
 
 	string currentMood = getMoodRaw();

@@ -6,6 +6,11 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	check(burnMPHonorHold(0,500,0)==0 && burnMPHonorHold(-50,500,0)==-50 && burnMPHonorHold(100,500,0)==100,"no MP hold: burnMP unchanged");
+	check(burnMPHonorHold(0,500,200)==-200,"burn everything keeps another owner's 200 MP");
+	check(burnMPHonorHold(-300,500,200)==-300 && burnMPHonorHold(-100,500,200)==-200,"a reserve is at least the hold");
+	check(burnMPHonorHold(400,500,200)==300 && burnMPHonorHold(100,500,200)==100,"a positive burn is cut to what lies above the hold");
+	check(burnMPHonorHold(100,150,200)==-200,"MP under the hold: nothing is burned");
 	foreach name, pool in kSmmRPBanishPools {
 		check(to_skill(name)!=$skill[none],"banish slot source resolves to a skill: "+name);
 		check(smmRPBanishPool(to_skill(name))==pool && smmRPIdentifier(pool),"banish slot pool for "+name);
