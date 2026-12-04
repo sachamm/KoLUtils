@@ -259,6 +259,10 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"bat.cauldron","Bat damage skills","_batWingsCauldronUsed",11,"used","item","bat wings");
     smmRPPool(p,"bat.savings","Bat turn savings","_batWingsFreeFights",5,"used","item","bat wings");
     smmRPPool(p,"skateboard.duplicate","Skateboard item duplicate","_epicMcTwistUsed",1,"boolean","item","pro skateboard");
+    string mayamUsed=","+get_property("_mayamSymbolsUsed")+",";
+    boolean mayamOwned=active && available_amount($item[Mayam Calendar])>0;
+    foreach symbol in $strings[yam1,sword,vessel,fur,chair,eye,yam2,lightning,bottle,wood,meat,yam3,eyepatch,cheese,wall,yam4,clock,explosion]
+        p["mayam."+symbol]=new SmmRPResource("Mayam "+symbol,mayamOwned && !mayamUsed.contains_text(","+symbol+",") ? 1 : 0,active,active ? "" : "no active character");
     smmRPPool(p,"camera.copies","Camera replacements","_backUpUses",11,"used","item","backup camera");
     smmRPPool(p,"mimic.eggs","Mimic egg creations","_mimicEggsObtained",11,"used","familiar","Chest Mimic");
     smmRPPool(p,"beret.busking","Beret busking","_beretBuskingUses",5,"used","item","prismatic beret");

@@ -82,7 +82,7 @@ SmmRPPreparedPlan smmRPSolvePrepared(SmmRPAction [string] actions,SmmRPPreparati
    invalid.error="Incomplete or invalid preparation forecast"; return invalid;
   }
   foreach pool, units in preparation.costs if (!(resources contains pool) || !resources[pool].known || units<1 || units>1000000
-      || pool=="turns.paid" || pool=="route.paid" || pool.contains_text("meat") || pool=="budget.collection") {
+      || pool=="turns.paid" || pool=="route.paid" || pool=="meat.current" || pool=="meat.cash" || pool=="route.meat" || pool=="budget.collection") {
    invalid.error="Unknown, paid or cash preparation inputs require a separate model"; return invalid;
   }
   foreach pool, units in preparation.gains if (!(resources contains pool) || !resources[pool].known || units<1 || units>1000000

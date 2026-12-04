@@ -40,6 +40,14 @@ void main() {
  preparations["restore"].known=true; preparedContext.node_limit=1;
  prepared=smmRPSolvePrepared(preparedActions,preparations,preparedPools,preparedHolds,preparedContext);
  check(prepared.valid && !prepared.optimal,"preparation and downstream allocation share one bounded search budget");
+ preparedContext.node_limit=1000; preparations["restore"].caps["mp.current"]=10;
+ preparedPools["mayam.meat"]=new SmmRPResource("calendar symbol",1,true,""); preparations["restore"].costs["mayam.meat"]=1;
+ prepared=smmRPSolvePrepared(preparedActions,preparations,preparedPools,preparedHolds,preparedContext);
+ check(prepared.valid && prepared.economic==100,"a named calendar symbol is a free input, not a hidden cash payment");
+ preparedPools["meat.current"]=new SmmRPResource("cash",1,true,""); preparations["restore"].costs["meat.current"]=1;
+ check(!smmRPSolvePrepared(preparedActions,preparations,preparedPools,preparedHolds,preparedContext).valid,"actual cash preparation inputs still require a separate spending model");
+ SmmRPResource [string] nativeSymbols=smmRPLiveResources();
+ check((nativeSymbols contains "mayam.yam1") && (nativeSymbols contains "mayam.yam4") && (nativeSymbols contains "mayam.clock"),"native calendar yam positions and the clock are distinct shared pools");
  check(smmRPSkillCosts($skill[Do an epic McTwist!])["skateboard.duplicate"]==1,"the one-use skateboard duplicate has a shared native counter cost");
  SmmRPAction [string] marginalActions;
  marginalActions["best"]=smmRPNewAction("best single use",1,100); marginalActions["best"].costs["shared"]=1;
