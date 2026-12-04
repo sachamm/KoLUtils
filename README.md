@@ -472,3 +472,16 @@ The underwater helper now exposes `familiarBreatheWaterTurns(familiar)` so a
 planner can distinguish an intrinsically aquatic familiar from a short-lived
 breathing effect. The legacy boolean helper keeps the same semantics. The
 utility suite passes 239 checks, including full-horizon intrinsic breathing.
+
+Callers can install the interpreter-local `smmAcquisitionBuyAdapter` typed
+callback `(int quantity, item it, int limit) -> int purchased` for cooperative
+purchase enforcement. `newAcquire`, `fullAcquire`, finished-item retrieval,
+Museum replenishment, store deficits, specials and Asdon fuel purchases then
+use explicit policy buys without an implicit sourcing fallback. Owned moves
+remain allowed; the callback handles the exact remaining deficit and may refuse
+or partially fill it. Install/restore it in `try/finally`; nested callback
+reentry refuses. Empty adapters preserve standalone behavior. The main daily
+runner supplies a shared-budget/average-price policy and clears it for plain
+garbo. Asdon fueling now retains the purchased item's identity through the
+request, protects Museum stock and stops on no fuel progress. The mechanics
+fixture passes 244 offline checks.

@@ -4,6 +4,34 @@ import <smmValue.ash>
 
 string __smm_utils_version = "1.0";
 
+// Interpreter-local cooperative boundary. The caller installs and restores
+// its typed callback; an empty adapter preserves standalone native behavior.
+string smmAcquisitionBuyAdapter;
+boolean smmAcquisitionBuying;
+int smmAcquisitionBuy(int quantity,item it,int limit) {
+ if (quantity<1 || it==$item[none] || limit<0 || smmAcquisitionBuying) return 0;
+ if (smmAcquisitionBuyAdapter=="") return buy(quantity,it,limit);
+ int acquired;
+ try {
+  smmAcquisitionBuying=true;
+  string adapter=smmAcquisitionBuyAdapter;
+  acquired=call int adapter(quantity,it,limit);
+ } finally { smmAcquisitionBuying=false; }
+ return max(0,min(quantity,acquired));
+}
+
+boolean smmAcquisitionRetrieve(int quantity,item it) {
+ if (quantity<1 || it==$item[none]) return false;
+ if (smmAcquisitionBuyAdapter=="") return retrieve_item(quantity,it);
+ int missing=max(0,quantity-item_amount(it));
+ if (missing>0 && closet_amount(it)>0) take_closet(min(missing,closet_amount(it)),it);
+ missing=max(0,quantity-item_amount(it));
+ if (missing>0 && can_interact() && storage_amount(it)>0) take_storage(min(missing,storage_amount(it)),it);
+ missing=max(0,quantity-item_amount(it));
+ if (missing>0 && it.tradeable) smmAcquisitionBuy(missing,it,0);
+ return item_amount(it)>=quantity;
+}
+
 // Museum guards, defined with smmMuseumSaleQuantity below
 boolean museumSafeCreate(int quantity, item it);
 boolean museumSafeUse(int quantity, item it);
@@ -1249,6 +1277,9 @@ int historicalArbitrageProfit(item it) {
 int newAcquire(item anItem, int target, int priceLimit) {
 	assert(anItem != $item[none], "newAcquire: invalid item: " + anItem);
 	assert(target > 0, "newAcquire: invalid target number: " + target + " for item " + anItem);
+	// The cooperative policy permits an explicit finished-item purchase only;
+	// recursive sourcing, recipe fees and paid creation need separate models.
+	if (smmAcquisitionBuyAdapter!="") return smmAcquisitionBuy(target,anItem,max(0,priceLimit));
 	print("newly acquire " + target + "X " + anItem + " @ not more than " + priceLimit, "green");
 
 	float kSlop = 1.05;
@@ -1324,7 +1355,7 @@ int newAcquire(item anItem, int target, int priceLimit) {
 			//print("trying to buy remaining " + needed + " @ " + buyPrice + ", already considered crafting @ " + acquireCost);
 			// BUY
 			if (needed > 0)
-				buy(anItem, needed, priceLimit * kSlop);
+				smmAcquisitionBuy(needed, anItem, priceLimit * kSlop);
 
 			invAmount = item_amount(anItem);
 			acquiredThisPass = invAmount - startAmount;
@@ -1373,6 +1404,18 @@ boolean fullAcquireWithoutConfirmation(int unitCost, int needed, int maxAcquireC
 }
 
 int fullAcquire(item anItem, int target, int maxAcquireCost) {
+	if (smmAcquisitionBuyAdapter!="") {
+		if (item_amount(anItem)+equipped_amount(anItem)+familiar_equipped_amount(anItem)>=target) return target;
+		// Owned moves and an explicit deficit buy, with no native fallback.
+		int before=item_amount(anItem);
+		int needed=max(0,target-before);
+		if (needed>0 && closet_amount(anItem)>0) take_closet(min(needed,closet_amount(anItem)),anItem);
+		needed=max(0,target-item_amount(anItem));
+		if (needed>0 && can_interact() && storage_amount(anItem)>0) take_storage(min(needed,storage_amount(anItem)),anItem);
+		needed=max(0,target-item_amount(anItem));
+		if (needed>0 && anItem.tradeable) smmAcquisitionBuy(needed,anItem,max(0,maxAcquireCost));
+		return min(target,item_amount(anItem));
+	}
 	float kSlop = 1.05;
 	int equippedAmount = equipped_amount(anItem);
 	int familiarEquippedAmount = familiar_equipped_amount(anItem); // familiars holding the equipment but NOT our current familiar, which will be caught by equippedAmount
@@ -1434,7 +1477,7 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 	// try the built-in retrieve_item LAST, as this doesn't check for the cheapest way to acquire before doing it
 	// but will buy from coinmasters correctly
 	if (needed > 0) {
-		retrieve_item(target, anItem);
+		smmAcquisitionRetrieve(target, anItem);
 		invAmount = item_amount(anItem);
 		needed = target - invAmount;
 	}
@@ -1476,7 +1519,7 @@ int preferNewAcquire(item acquireItem, int targetAmt, int maxCost) {
 int preferExistingAcquire(item acquireItem, int targetAmt, int maxCost) {
 	int startingInv = item_amount(acquireItem);
 
-	if (retrieve_item(acquireItem, targetAmt))
+	if (smmAcquisitionRetrieve(targetAmt, acquireItem))
 		return targetAmt;
 
 	return item_amount(acquireItem) - startingInv;
@@ -4932,7 +4975,7 @@ boolean smmMuseumMaySpend(item it, int quantity) {
 	int reserved = smmMuseumReservedCopies(it);
 	if (reserved <= 0) return true;
 	if (it.tradeable && smmMuseumOwnedCopies(it) - reserved < quantity)
-		retrieve_item(quantity + reserved, it);
+		smmAcquisitionRetrieve(quantity + reserved, it);
 	if (smmMuseumOwnedCopies(it) - reserved >= quantity) return true;
 	print("Museum: keeping " + reserved + " " + it + " for the Display Case (#1 target), so not spending " + quantity
 		+ ". Set smm.IR.museumSpend." + it.to_int() + "=true to allow it.", "orange");
@@ -5040,7 +5083,7 @@ boolean stockItem(int minPrice, int limit, int stockAmount, int saveAmount, item
 
 	if (delta > 0) {
 		print("adding " + delta + " of " + theItem + "@" + price, "blue");
-		if (!retrieve_item(delta, theItem))
+		if (!smmAcquisitionRetrieve(delta, theItem))
 			abort("could not retrieve " + delta + " of " + theItem + " for store stocking");
 		return put_shop(price, limit, delta, theItem);
 	}
@@ -5080,7 +5123,7 @@ boolean stockItem(int minPrice, int limit, int stockAmount, item theItem) {
 
 	if (delta > 0) {
 		print("adding " + delta + " of " + theItem + "@" + price, "blue");
-		if (!retrieve_item(delta, theItem))
+		if (!smmAcquisitionRetrieve(delta, theItem))
 			abort("could not retrieve " + delta + " of " + theItem + " for store stocking");
 		return put_shop(price, limit, delta, theItem);
 	}
@@ -5121,19 +5164,20 @@ void buySpecials(int [item, int] buyMap) {
 	int startingMeat = my_meat();
 	int [item] receipt;
 
-	batch_open();
+	boolean batched=smmAcquisitionBuyAdapter=="";
+	if (batched) batch_open();
 	foreach buyItem, price, amount in buyMap {
 		int itemsBought;
 		print("buying " + amount + "x " + buyItem + "@" + price);
 		if (!inRonin())
-			itemsBought = buy(amount, buyItem, price);
-		else
+			itemsBought = smmAcquisitionBuy(amount, buyItem, price);
+		else if (batched)
 			itemsBought = buy_using_storage(amount, buyItem, price);
 
 		if (itemsBought > 0)
 			receipt[buyItem] = itemsBought;
 	}
-	boolean success = batch_close();
+	boolean success = !batched || batch_close();
 	if (!success) abort("buy batch wasn't successful!");
 
 	print("buySpecials receipt:");
@@ -7936,15 +7980,21 @@ void fuelAsdonMartin(int moreFuel) {
 		int amtFuelToUse;
 		int tries = 3;
 		while (amtFuelToUse == 0 && tries > 0) {
-			amtFuelBought = bestFuel.buy(amtFuelToAcquire, bestFuel.historical_price() * 1.05);
-			amtFuelToUse = min(amtFuelBought, available_amount(bestFuel));
-
-			bestFuel = bestAsdonFuel();
-			amtFuelToAcquire = ceil(neededFuel / nutrition(bestFuel));
+			amtFuelBought = smmAcquisitionBuy(amtFuelToAcquire,bestFuel,bestFuel.historical_price() * 1.05);
+			amtFuelToUse = min(amtFuelBought, item_amount(bestFuel));
+			// Preserve the purchased item's identity through the receipt and
+			// fuel request. Repricing must not substitute another stack.
+			if (amtFuelToUse==0) {
+				bestFuel = bestAsdonFuel();
+				amtFuelToAcquire = ceil(neededFuel.to_float() / nutrition(bestFuel));
+			}
 			tries--;
 		}
 		assert(amtFuelToUse > 0, "fuelAsdonMartin: we should have fuel at this point");
-		cli_execute("asdonmartin fuel " + amtFuelToUse + " " + bestFuel);
+		if (!smmMuseumMaySpend(bestFuel,amtFuelToUse)) abort("Asdon fuel would consume protected Museum stock; hold the purchase for review.");
+		int beforeFuel=get_fuel();
+		if (!cli_execute("asdonmartin fuel " + amtFuelToUse + " " + bestFuel) || get_fuel()<=beforeFuel)
+			abort("Asdon fuel request made no progress; stopped without retrying purchases.");
 
 		neededFuel = goalFuel - get_fuel();
 		bestFuel = bestAsdonFuel();

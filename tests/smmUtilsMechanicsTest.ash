@@ -5,7 +5,29 @@ void check(boolean ok,string why) {
 	checks+=1;
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
+int acquisitionCalls;
+int acquisitionQuantity;
+int acquisitionLimit;
+int acquisitionFixture(int quantity,item it,int limit) {
+ acquisitionCalls+=1; acquisitionQuantity=quantity; acquisitionLimit=limit;
+ return 0;
+}
+int acquisitionReentry(int quantity,item it,int limit) {
+ acquisitionCalls+=1;
+ return smmAcquisitionBuy(quantity,it,limit)+quantity+1;
+}
 void main() {
+ smmAcquisitionBuyAdapter="acquisitionFixture";
+ check(newAcquire($item[seal tooth],2,100)==0 && acquisitionCalls==1 && acquisitionQuantity==2 && acquisitionLimit==100,"new acquisition uses one explicit policy buy and never falls through to native retrieval");
+ acquisitionCalls=0;
+ check(fullAcquire($item[seal tooth],2,100)==0 && acquisitionCalls==1,"full acquisition cannot bypass a refusal with native implicit sourcing");
+ acquisitionCalls=0;
+ check(!smmAcquisitionRetrieve(2,$item[seal tooth]) && acquisitionCalls==1 && acquisitionLimit==0,"retrieval reports its exact finished-item deficit to the policy");
+ acquisitionCalls=0;
+ check(smmAcquisitionBuy(0,$item[seal tooth],1)==0 && smmAcquisitionBuy(1,$item[none],1)==0 && acquisitionCalls==0,"invalid purchases refuse before invoking the policy");
+ smmAcquisitionBuyAdapter="acquisitionReentry";
+ check(smmAcquisitionBuy(2,$item[seal tooth],10)==2 && acquisitionCalls==1 && !smmAcquisitionBuying,"a reentrant policy cannot recurse through native buying and its receipt is bounded");
+ smmAcquisitionBuyAdapter="";
  check(familiarBreatheWaterTurns($familiar[Robortender])==kMaxInt && familiarBreatheWaterTurns($familiar[Barrrnacle])==kMaxInt,"intrinsic underwater familiars retain a full-horizon breathing guarantee");
  SmmRPBanishNeed [string] needs;
  needs["long"]=new SmmRPBanishNeed($monster[fluffy bunny],20,100,true);
