@@ -512,3 +512,8 @@ remaining uses and maximum MP, requiring an explicit known opportunity price.
 The main `resources setup-plan` command is read-only and requires observation
 and replanning before future capacity can be spent. Paid or collection-financed
 setup needs a separate model. The utility fixture passes 268 offline checks.
+
+Spacegate energy reads require a native terminal energy count or the native
+undialed form. Unreadable/access-error pages remain unknown and abort rather
+than manufacturing 20 turns or exhaustion from cached coordinates. The current
+mechanics fixture passes 277 offline checks, including six terminal cases.

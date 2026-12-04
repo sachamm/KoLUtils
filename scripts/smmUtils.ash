@@ -8507,18 +8507,24 @@ void burnFreeCombs(int saveAmt) {
 
 
 
-// Spacegate energy left today, read from the terminal. The count is followed by "Adventures",
-// or possibly "Adventure" at one energy, so the match stops at the number. With no energy line, a gate not yet dialed
-// today has its full 20; a dialed gate has none left.
+// Unknown pages are not evidence of either a full or an exhausted battery.
+int smmSpacegateEnergyFromPage(string page) {
+ if (!page.contains_text("Spacegate Terminal")) return -1;
+ matcher energy=create_matcher("Spacegate Energy remaining: <b><font size=\\+2>([0-9]+) </font>",page);
+ if (energy.find()) {
+  string quantity=energy.group(1);
+  if (quantity.length()>2 || quantity.to_int()>20) return -1;
+  return quantity.to_int();
+ }
+ // Native choice 1235 offers the seven dials before the gate is activated.
+ if (page.contains_text("name=whichchoice value=1235") && page.contains_text("name=letter1") && page.contains_text("name=letter7")) return 20;
+ return -1;
+}
+
 int spacegateEnergy() {
 	string thePage = visit_url("/place.php?whichplace=spacegate&action=sg_Terminal");
-	matcher energyMatcher = create_matcher("Spacegate Energy remaining: <b><font size=\\+2>([0-9]+) </font>", thePage);
-	if (!find(energyMatcher)) {
-		int fallback = get_property("_spacegateCoordinates") == "" ? 20 : 0;
-		set_property("_spacegateTurnsLeft", fallback);
-		return fallback;
-	}
-	int energyLeft = group(energyMatcher, 1).to_int();
+	int energyLeft=smmSpacegateEnergyFromPage(thePage);
+	if (energyLeft<0) abort("Spacegate terminal did not confirm its remaining energy; cached coordinates cannot establish an endpoint.");
 	set_property("_spacegateTurnsLeft", energyLeft);
 	return energyLeft;
 }

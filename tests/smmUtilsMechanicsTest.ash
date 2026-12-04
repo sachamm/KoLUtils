@@ -17,6 +17,12 @@ int acquisitionReentry(int quantity,item it,int limit) {
  return smmAcquisitionBuy(quantity,it,limit)+quantity+1;
 }
 void main() {
+ check(smmSpacegateEnergyFromPage("Spacegate Terminal<p>Spacegate Energy remaining: <b><font size=+2>20 </font> Adventures")==20,"native terminal energy is read without depending on the plural suffix");
+ check(smmSpacegateEnergyFromPage("Spacegate Terminal<p>Spacegate Energy remaining: <b><font size=+2>1 </font> Adventure")==1,"one remaining Spacegate turn is not exhaustion");
+ check(smmSpacegateEnergyFromPage("Spacegate Terminal<p>Spacegate Energy remaining: <b><font size=+2>0 </font>")==0,"an explicit zero is a confirmed Spacegate endpoint");
+ check(smmSpacegateEnergyFromPage("Spacegate Terminal<input name=whichchoice value=1235><select name=letter1><select name=letter7>")==20,"native undialed controls confirm initial capacity");
+ check(smmSpacegateEnergyFromPage("You cannot go there")==-1 && smmSpacegateEnergyFromPage("Spacegate Terminal: truncated")==-1,"access failures and incomplete terminal pages remain unknown");
+ check(smmSpacegateEnergyFromPage("Spacegate Terminal<p>Spacegate Energy remaining: <b><font size=+2>999999999999 </font>")==-1,"invalid or overflowing energy does not authorize a run");
  SmmRPAction [string] preparedActions; preparedActions["cast"]=smmRPNewAction("enabled cast",1,100); preparedActions["cast"].costs["mp.current"]=10;
  SmmRPResource [string] preparedPools; preparedPools["mp.current"]=new SmmRPResource("MP",0,true,""); preparedPools["restore"]=new SmmRPResource("restore",1,true,"");
  SmmRPReservation [int] preparedHolds;
