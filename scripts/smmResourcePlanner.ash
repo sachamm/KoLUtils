@@ -57,6 +57,7 @@ record SmmRPPlan {
     boolean valid;
     string error;
     string fingerprint;
+    boolean feasible;
 };
 
 record SmmRPLease {
@@ -422,12 +423,17 @@ string [string] smmRPSearchChoices;
 SmmRPPlan smmRPSearchBest;
 int smmRPSearchLimit;
 boolean smmRPSearchStopped;
+boolean [string] smmRPSearchRequiredGoals;
+int [string] smmRPSearchGoalCounts;
 
 void smmRPSearch(int index, float value) {
     if (smmRPSearchBest.nodes >= smmRPSearchLimit) { smmRPSearchStopped = true; return; }
     smmRPSearchBest.nodes += 1;
     // Every prefix is a feasible plan (all later quantities may be zero).
-    if (value > smmRPSearchBest.objective_value) {
+    boolean goalsMet=true;
+    foreach goal, required in smmRPSearchRequiredGoals if (required && smmRPSearchGoalCounts[goal]<1) goalsMet=false;
+    if (goalsMet && (!smmRPSearchBest.feasible || value > smmRPSearchBest.objective_value)) {
+        smmRPSearchBest.feasible=true;
         smmRPSearchBest.objective_value = value;
         clear(smmRPSearchBest.quantity);
         foreach id, q in smmRPSearchPicked if (q > 0) smmRPSearchBest.quantity[id] = q;
@@ -444,22 +450,31 @@ void smmRPSearch(int index, float value) {
         smmRPSearchPicked[id] = q;
         foreach resource, cost in action.costs smmRPSearchRemaining[resource] -= q * cost;
         if (q > 0 && action.choice_group != "" && !has_choice) smmRPSearchChoices[action.choice_group] = action.choice;
+        if (action.goal!="") smmRPSearchGoalCounts[action.goal]+=q;
         smmRPSearch(index + 1, value + q * smmRPSearchValue[index]);
+        if (action.goal!="") smmRPSearchGoalCounts[action.goal]-=q;
         foreach resource, cost in action.costs smmRPSearchRemaining[resource] += q * cost;
         if (q > 0 && action.choice_group != "" && !has_choice) remove smmRPSearchChoices[action.choice_group];
     }
     remove smmRPSearchPicked[id];
 }
 
-SmmRPPlan smmRPSolve(SmmRPAction [string] actions, SmmRPResource [string] resources,
-                    SmmRPReservation [int] reservations, SmmRPContext context) {
+SmmRPPlan smmRPSolveRequiringGoals(SmmRPAction [string] actions, SmmRPResource [string] resources,
+                    SmmRPReservation [int] reservations, SmmRPContext context,boolean [string] requiredGoals) {
     clear(smmRPSearchActions); clear(smmRPSearchIDs); clear(smmRPSearchValue);
     clear(smmRPSearchUpper); clear(smmRPSearchRemaining); clear(smmRPSearchPicked);
     clear(smmRPSearchChoices);
+    clear(smmRPSearchGoalCounts); smmRPSearchRequiredGoals=requiredGoals;
     smmRPSearchBest = new SmmRPPlan(); smmRPSearchStopped = false;
     smmRPSearchLimit = min(1000000, max(1, context.node_limit));
     smmRPSearchBest.valid = true;
     smmRPSearchBest.fingerprint = smmRPFingerprint(resources, reservations, context) + smmRPModelFingerprint(actions);
+    foreach goal, required in requiredGoals if (required) {
+        if (!context.collection || !smmRPIdentifier(goal)) {
+            smmRPSearchBest.valid=false; smmRPSearchBest.error="Invalid required collection goal"; return smmRPSearchBest;
+        }
+        smmRPSearchBest.fingerprint+="|required-goal:"+goal;
+    }
     if (!smmRPIdentifier(context.owner) || !(context.turn_value >= 0 && context.turn_value <= 1000000000.0) || context.collection_budget < 0) {
         smmRPSearchBest.valid = false; smmRPSearchBest.error = "invalid planning context";
         return smmRPSearchBest;
@@ -528,6 +543,12 @@ SmmRPPlan smmRPSolve(SmmRPAction [string] actions, SmmRPResource [string] resour
         if (smmRPSearchBest.reason[id] == "") smmRPSearchBest.reason[id] = q > 0 ? "selected" : "better competing allocation";
     }
     return smmRPSearchBest;
+}
+
+SmmRPPlan smmRPSolve(SmmRPAction [string] actions,SmmRPResource [string] resources,
+                    SmmRPReservation [int] reservations,SmmRPContext context) {
+    boolean [string] none;
+    return smmRPSolveRequiringGoals(actions,resources,reservations,context,none);
 }
 
 boolean smmRPPlanIsCurrent(SmmRPPlan plan, SmmRPAction [string] actions, SmmRPResource [string] resources,
