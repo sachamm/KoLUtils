@@ -435,3 +435,10 @@ Cooler Yeti XP is now a shared `yeti.xp` pool. Owners can hold XP for another
 consumer; the diet's preparation checks that spendable balance before selecting
 a menu option. This pool is unknown while logged out, like other character
 resources.
+
+Nested lease settlement now excludes consumption already observed by child
+workers, including children with the same owner. Each lease snapshots a
+per-epoch observation counter; its final resource delta releases only the
+unattributed remainder. Refills and unknown states retain conservative holds
+rather than manufacturing negative use. Nested leases still finish in stack
+order. Four regression cases bring the utility fixture to 226 checks.

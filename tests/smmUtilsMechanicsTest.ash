@@ -16,6 +16,17 @@ void main() {
  check(smmMuseumCraftTestProperties["buyScript"]=="fixture-unreachable" && smmMuseumCraftTestProperties["autoSatisfyWithMall"]=="true","failed owned-input chain restores acquisition settings");
  smmMuseumCraftTestMode=false;
 	SmmRPResource [string] body=smmRPLiveResources();
+ SmmRPResource [string] pre; SmmRPResource [string] post;
+ pre["mp.current"]=new SmmRPResource("MP",20,true,""); post["mp.current"]=new SmmRPResource("MP",10,true,"");
+ int [string] seenBefore; int [string] seenNow;
+ seenBefore["mp.current"]=5; seenNow["mp.current"]=11;
+ check(smmRPUnattributed(pre,post,seenBefore,seenNow)["mp.current"]==4,"parent lease excludes a child's six observed MP from its own ten-MP delta");
+ seenNow["mp.current"]=15;
+ check(smmRPUnattributed(pre,post,seenBefore,seenNow)["mp.current"]==0,"same-owner nested consumption is not released twice");
+ seenNow["mp.current"]=30;
+ check(smmRPUnattributed(pre,post,seenBefore,seenNow)["mp.current"]==0,"refills cannot turn nested consumption into negative parent use");
+ post["mp.current"].known=false;
+ check(!(smmRPUnattributed(pre,post,seenBefore,seenNow) contains "mp.current"),"unknown after-state cannot release any hold");
 	foreach id in $strings[mp.current,turns.paid,organ.stomach,organ.liver,organ.spleen] {
 		check((body contains id) && !body[id].known && body[id].remaining==0,"logged-out body capacity is unavailable: "+id);
 	}

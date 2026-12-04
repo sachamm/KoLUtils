@@ -63,6 +63,7 @@ record SmmRPLease {
     string epoch;
     string previous_owner;
     SmmRPResource [string] before;
+    int [string] observed;
 };
 
 record SmmRPLootEstimate {
@@ -499,10 +500,32 @@ boolean smmRPReservePlan(SmmRPPlan plan, SmmRPAction [string] actions,
     return true;
 }
 
+int [string] smmRPObserved() {
+    int [string] observed;
+    if (get_property("smmPlanner.observationEpoch")!=smmRPEpoch()) return observed;
+    foreach i, pair in get_property("smmPlanner.observed").split_string(",") {
+        string [int] fields=pair.split_string("=");
+        if (count(fields)==2 && smmRPIdentifier(fields[0]) && fields[1].is_integer() && fields[1].to_int()>0)
+            observed[fields[0]]=fields[1].to_int();
+    }
+    return observed;
+}
+
+int [string] smmRPUnattributed(SmmRPResource [string] before,SmmRPResource [string] after,int [string] observedBefore,int [string] observedNow) {
+    int [string] spent;
+    foreach id, previous in before {
+        if (!(after contains id) || !previous.known || !after[id].known) continue;
+        int nested=max(0,observedNow[id]-observedBefore[id]);
+        spent[id]=max(0,previous.remaining-after[id].remaining-nested);
+    }
+    return spent;
+}
+
 SmmRPLease smmRPBegin(string owner) {
     if (!smmRPIdentifier(owner)) abort("Invalid resource planner owner.");
     SmmRPLease lease;
     lease.owner=owner; lease.epoch=smmRPEpoch(); lease.before=smmRPLiveResources();
+    lease.observed=smmRPObserved();
     lease.previous_owner=get_property("smmPlanner.owner");
     set_property("smmPlanner.owner",owner);
     return lease;
@@ -525,21 +548,30 @@ boolean smmRPReserve(string resource, string owner, int units) {
 
 // Commit only observed consumption. Call around the worker's action, not its macro submission.
 // Reservations are promises, never pretend-used Mafia counters.
-void smmRPObserve(string owner, SmmRPResource [string] before, SmmRPResource [string] after) {
+void smmRPCommitObserved(string owner,int [string] spent) {
     SmmRPReservation [int] entries = smmRPReservations();
     foreach i, entry in entries {
         string id = entry.resource;
-        if (entry.owner != owner || !(before contains id) || !(after contains id)
-            || !before[id].known || !after[id].known) continue;
-        int spent = max(0, before[id].remaining - after[id].remaining);
-        entries[i].units = max(0, entry.units - spent);
+        if (entry.owner != owner) continue;
+        entries[i].units = max(0, entry.units - spent[id]);
     }
     smmRPSaveReservations(entries);
+    int [string] observed=smmRPObserved();
+    foreach id, units in spent if (units>0) observed[id]+=units;
+    string packed;
+    foreach id, units in observed packed+=(packed=="" ? "" : ",")+id+"="+units;
+    set_property("smmPlanner.observationEpoch",smmRPEpoch());
+    set_property("smmPlanner.observed",packed);
+}
+
+void smmRPObserve(string owner, SmmRPResource [string] before, SmmRPResource [string] after) {
+    int [string] empty;
+    smmRPCommitObserved(owner,smmRPUnattributed(before,after,empty,empty));
 }
 
 void smmRPFinish(SmmRPLease lease) {
     try {
-        if (lease.epoch == smmRPEpoch()) smmRPObserve(lease.owner,lease.before,smmRPLiveResources());
+        if (lease.epoch == smmRPEpoch()) smmRPCommitObserved(lease.owner,smmRPUnattributed(lease.before,smmRPLiveResources(),lease.observed,smmRPObserved()));
     } finally {
         set_property("smmPlanner.owner",lease.previous_owner);
     }
