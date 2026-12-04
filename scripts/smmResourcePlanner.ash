@@ -1,6 +1,7 @@
 // Shared budgets and bounded optimal allocation. No imports or game actions.
 // Values are incremental to the caller's baseline, not gross monster income.
 string __smm_resource_planner_version = "1.0";
+string smmRPResourceKey(string resource);
 
 record SmmRPResource {
     string label;
@@ -139,8 +140,9 @@ void smmRPSaveReservations(SmmRPReservation [int] entries) {
 
 int smmRPReservedForOthers(string resource, string owner, SmmRPReservation [int] entries) {
     int result;
+    string key=smmRPResourceKey(resource);
     foreach i, entry in entries
-        if (entry.resource == resource && entry.owner != owner) {
+        if (smmRPResourceKey(entry.resource) == key && entry.owner != owner) {
             if (entry.units > 1000000000 - result) return 1000000000;
             result += entry.units;
         }
@@ -222,6 +224,64 @@ skill [int] smmRPBanisherSkills() {
 
 string smmRPBanishSlot(skill sk) {
     return banisher_queue_size(smmRPBanisherName(sk))>0 ? "banish.slot."+sk.to_int() : "";
+}
+
+// Compatibility names for the one reusable native-source overwrite permission.
+// Queue positions are not independent: a later cast can evict an earlier target.
+string [string] kSmmRPBanishPools = {
+    "Snokebomb": "banish.snokebomb",
+    "Feel Hatred": "banish.hatred",
+    "Reflex Hammer": "banish.hammer",
+    "KGB tranquilizer dart": "banish.kgb",
+    "Throw Latte on Opponent": "banish.latte",
+    "Breathe Out": "banish.breathe",
+    "Bowl a Curveball": "banish.curveball",
+    "Spring Kick": "banish.springkick",
+    "Batter Up!": "banish.batter",
+    "Asdon Martin: Spring-Loaded Front Bumper": "banish.bumper",
+    "Show Your Boring Familiar Pictures": "banish.scrapbook",
+    "Beancannon": "banish.beancannon",
+    "Banishing Shout": "banish.shout",
+    "Howl of the Alpha": "banish.howl",
+    "Monkey Slap": "banish.monkeyslap",
+    "Sea *dent: Throw a Lightning Bolt": "banish.lightning",
+    "Use the Force": "banish.saber",
+    "Punch Out your Foe": "banish.punchout",
+    "System Sweep": "banish.sweep",
+    "Baleful Howl": "banish.baleful"
+};
+int [string] kSmmRPBanishQueue = {"Beancannon": 5, "Banishing Shout": 3, "Howl of the Alpha": 3};
+
+string smmRPBanishPool(skill sk) {
+    if (sk == $skill[none]) return "";
+    if (sk.to_int() == 7587) return "banish.heartstone"; // its name follows the Heartstone words
+    foreach name, pool in kSmmRPBanishPools if (to_skill(name) == sk) return pool;
+    return "";
+}
+
+int smmRPBanishQueue(string name) { return (kSmmRPBanishQueue contains name) ? kSmmRPBanishQueue[name] : 1; }
+
+string smmRPResourceKey(string resource) {
+    if (!resource.starts_with("banish.") || resource.starts_with("banish.slot.")) return resource;
+    if (resource=="banish.heartstone") return "banish.slot.7587";
+    foreach name, pool in kSmmRPBanishPools if (resource==pool) {
+        string canonical=smmRPBanishSlot(to_skill(name));
+        return canonical=="" ? resource : canonical;
+    }
+    return resource;
+}
+
+void smmRPBanishSlots(SmmRPResource [string] p) {
+    foreach name, pool in kSmmRPBanishPools {
+        boolean owned = smmRPOwns("skill", name);
+        p[pool] = new SmmRPResource(name + " banish overwrite permission", owned ? 1 : 0, true,
+            owned ? "" : "source unavailable in unrestricted aftercore: " + name);
+        string canonical=smmRPBanishSlot(to_skill(name));
+        if (canonical!="") p[canonical]=new SmmRPResource(name+" banish overwrite permission",can_interact() ? 1 : 0,my_id()>0,"");
+    }
+    boolean heart = can_interact() && have_skill(to_skill(7587));
+    p["banish.heartstone"] = new SmmRPResource("Heartstone banish slots", heart ? 1 : 0, true,
+        heart ? "" : "source unavailable in unrestricted aftercore: Heartstone banish");
 }
 
 SmmRPResource [string] smmRPLiveResources() {
@@ -326,6 +386,7 @@ SmmRPResource [string] smmRPLiveResources() {
     }
     skill heart=to_skill(7587);
     if (smmRPBanishSlot(heart)!="") p[smmRPBanishSlot(heart)]=new SmmRPResource("Heartstone banish overwrite permission",active ? 1 : 0,active,active ? "" : "no active character");
+    smmRPBanishSlots(p);
     return p;
 }
 

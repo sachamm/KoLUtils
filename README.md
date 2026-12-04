@@ -60,7 +60,7 @@ checks hatchling classification against Mafia data, positive combat-page
 recognition, and skill selection when the highest-priority enabling gear cannot
 be used, plus acquisition limits, scoped restoration, daily counters,
 FantasyRealm progress, banishes, outfit constraints and loot estimates. The
-2026-12-03 suite passes 140 checks against r29462. Test output and runtime files
+2026-12-04 integrated suite passes 354 checks against r29462 and r29502. Test output and runtime files
 are ignored by Git. These checks do not establish live daily acceptance.
 
 `isFightPage` requires a combat form or continuation link; ordinary noncombats
@@ -536,3 +536,8 @@ checks native costume/familiar receipts and unchanged turns, adventures, cash
 and MP, and refuses unexpected encounter boundaries. The main breakfast
 wrapper restores its original familiar on every exit. The mechanics fixture
 passes 292 offline checks.
+The integrated planner accepts named banish hold pools as aliases of the native
+`banish.slot.<skill id>` overwrite permission. A hold through either API protects
+the entire source from another owner; native FIFO queue positions are not
+independent reservable objects. Skill costs use the canonical permission once.
+The integrated mechanics fixture passes 354 checks on both supported revisions.

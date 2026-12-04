@@ -20,6 +20,16 @@ int craftCalls;
 boolean craftRefusal(int quantity,item product) { craftCalls+=1; return false; }
 boolean craftReentry(int quantity,item product) { craftCalls+=1; return smmAcquisitionMayCreate(quantity,product); }
 void main() {
+ SmmRPResource [string] aliasPools;
+ string snoke=smmRPBanishSlot($skill[Snokebomb]);
+ aliasPools[snoke]=new SmmRPResource("native permission",1,true,"");
+ aliasPools["banish.snokebomb"]=new SmmRPResource("compatibility permission",1,true,"");
+ SmmRPReservation [int] aliasHolds; aliasHolds[0]=new SmmRPReservation("banish.snokebomb","bounty",1);
+ check(smmRPSpendable(snoke,"science",aliasPools,aliasHolds)==0,"a legacy named banish hold also protects the native permission API");
+ aliasHolds[0].resource=snoke;
+ check(smmRPSpendable("banish.snokebomb","science",aliasPools,aliasHolds)==0,"a native permission hold cannot be bypassed through its legacy alias");
+ check(smmRPSpendable("banish.snokebomb","bounty",aliasPools,aliasHolds)==1,"the owner retains access through either banish permission spelling");
+ check(!(smmRPSkillCosts($skill[Snokebomb]) contains "banish.snokebomb") && smmRPSkillCosts($skill[Snokebomb])[snoke]==1,"one cast books one canonical overwrite permission rather than two independent queues");
  check(smmMummingOption("meat")==1 && smmMummingOption("hp")==6 && smmMummingOption("myst")==5,"mumming aliases use the native seven costume numbers");
  check(smmMummingOption("meat; other command")==0,"unknown mumming commands cannot enter the CLI");
  check(smmMummingFamiliarHasBuff("Meat Drop: [30*fam(Robortender)],",$familiar[Robortender]),"native per-familiar modifier expressions confirm a mumming destination");
@@ -219,6 +229,34 @@ void main() {
  check(!museumSafeCreate(1,$item[seal tooth]),"a missing base input is not acquired or crafted from nothing");
  check(smmMuseumCraftTestProperties["buyScript"]=="fixture-unreachable" && smmMuseumCraftTestProperties["autoSatisfyWithMall"]=="true","failed owned-input chain restores acquisition settings");
  smmMuseumCraftTestMode=false;
+	check(burnMPHonorHold(0,500,0)==0 && burnMPHonorHold(-50,500,0)==-50 && burnMPHonorHold(100,500,0)==100,"no MP hold: burnMP unchanged");
+	check(burnMPHonorHold(0,500,200)==-200,"burn everything keeps another owner's 200 MP");
+	check(burnMPHonorHold(-300,500,200)==-300 && burnMPHonorHold(-100,500,200)==-200,"a reserve is at least the hold");
+	check(burnMPHonorHold(400,500,200)==300 && burnMPHonorHold(100,500,200)==100,"a positive burn is cut to what lies above the hold");
+	check(burnMPHonorHold(100,150,200)==-200,"MP under the hold: nothing is burned");
+	check(smmCastCount(5,5)==5 && smmCastCount(5,9)==5 && smmCastCount(5,2)==2 && smmCastCount(5,-3)==0,"smmCast: a hold cuts the casts, never below zero");
+	check(smmCast(0,$skill[none]),"smmCast: zero casts is a no-op");
+	foreach name, pool in kSmmRPBanishPools {
+		check(to_skill(name)!=$skill[none],"banish slot source resolves to a skill: "+name);
+		check(smmRPBanishPool(to_skill(name))==pool && smmRPIdentifier(pool),"banish slot pool for "+name);
+	}
+	check(smmRPBanishPool(to_skill(7587))=="banish.heartstone","Heartstone banish by skill id");
+	check(smmRPBanishPool($skill[Saucestorm])=="","not a banish: no slot pool");
+	check(smmRPBanishQueue("Beancannon")==5 && smmRPBanishQueue("Snokebomb")==1,"queue sizes");
+	SmmRPResource [string] slots;
+	slots["banish.snokebomb"]=new SmmRPResource("Snokebomb banish slots",1,true,"");
+	slots["emotion.hatred"]=new SmmRPResource("hatred",3,true,"");
+	SmmRPReservation [int] held;
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"science",slots,held)==3,"no slot hold: the source stays available");
+	held[0]=new SmmRPReservation("banish.snokebomb","bounty",1);
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"science",slots,held)==0,"another owner's slot hold keeps its banish from being replaced");
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"bounty",slots,held)==3,"the holder may still use its own slot");
+	check(smmOrganFits(5,0,5),"a drink that fits the free liver may be drunk");
+	check(!smmOrganFits(5,2,4),"another owner's two-liver hold leaves three for this drink");
+	check(smmOrganFits(5,2,3),"the drink fits beside the hold");
+	check(smmOrganFits(0,9,0),"a consumable that fills no organ is never held back");
+	set_property("smmPlanner.reservations",""); // logged out: no holds, so the gate passes
+	check(smmOrganMaySpend("organ.liver",3,3),"no reservations: free space is enough");
 	SmmRPResource [string] body=smmRPLiveResources();
  SmmRPResource [string] pre; SmmRPResource [string] post;
  pre["mp.current"]=new SmmRPResource("MP",20,true,""); post["mp.current"]=new SmmRPResource("MP",10,true,"");

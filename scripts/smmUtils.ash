@@ -2400,6 +2400,24 @@ SmmMoodCast smmMoodCast(string row) {
 	return result;
 }
 
+// How many of the wanted casts a planner hold leaves, never below zero.
+int smmCastCount(int wanted, int allowed) { return max(0, min(wanted, allowed)); }
+
+// Cast a skill out of combat, honouring the planner holds other owners keep on
+// what the skill spends (current MP, banish slots, daily pools such as Cincho
+// or sweat). With no reservations this is plain use_skill(). Casts fewer, or
+// none, rather than break a hold, and says so. Not for recovery casts or
+// combat skills.
+boolean smmCast(int casts, skill sk) {
+	if (casts <= 0) return true;
+	int n = smmCastCount(casts, smmRPAllowedSkillUses(sk, casts));
+	if (n < casts) print("smmCast: a planner hold allows " + n + " of " + casts + " casts of " + sk, "orange");
+	if (n <= 0) return false;
+	return use_skill(n, sk);
+}
+boolean smmCast(skill sk, int casts) { return smmCast(casts, sk); }
+boolean smmCast(skill sk) { return smmCast(1, sk); }
+
 boolean smmMoodCanCast(int mp,int reserve,int quantity,int cost) {
 	return reserve>=0 && mp>=reserve && quantity>0 && cost>=0 && quantity*to_float(cost)<=mp-reserve;
 }
@@ -2690,7 +2708,30 @@ boolean burnMPHoldsReserve(int burnAmount, int mp) {
 	return burnAmount < 0 && mp <= burnMPTarget(burnAmount, mp);
 }
 
+// MP another owner holds in the shared resource planner (resources reserve
+// mp.current quest 200) is never burned: a reserve becomes at least the hold,
+// and a positive amount is cut to what lies above it.
+int burnMPHonorHold(int burnAmount, int mp, int held) {
+	if (held <= 0) return burnAmount;
+	if (burnAmount <= 0) return -max(held, -burnAmount);
+	if (mp - held <= 0) return -held;
+	return min(burnAmount, mp - held);
+}
+
+int burnMPHeldForOthers() {
+	if (get_property("smmPlanner.reservations") == "") return 0;
+	string owner = get_property("smmPlanner.owner");
+	if (owner == "") owner = "legacy";
+	return smmRPReservedForOthers("mp.current", owner, smmRPReservations());
+}
+
 void burnMP(int burnAmount) {
+	int held = burnMPHeldForOthers();
+	if (held > 0) {
+		int honored = burnMPHonorHold(burnAmount, my_mp(), held);
+		if (honored != burnAmount) print("burnMP: keeping " + held + " mp held for other work (resources status)", "blue");
+		burnAmount = honored;
+	}
 	print("burnMP burning " + burnAmount + " mp with current mood: " + getMood() + " (raw: " + getMoodRaw() + ")", "blue");
 
 	string currentMood = getMoodRaw();
@@ -5000,6 +5041,22 @@ boolean smmMuseumMaySpendIngredients(item product, int quantity) {
 	foreach ingredient, amount in get_ingredients(product)
 		if (!smmMuseumMaySpend(ingredient, amount * quantity)) return false;
 	return true;
+}
+
+// Organ space another owner holds in the shared resource planner
+// (resources reserve organ.liver quest 2) is not filled here. The current
+// owner is smmPlanner.owner, "legacy" when unset; its own holds do not count.
+boolean smmOrganFits(int free, int reservedForOthers, int need) {
+	return need <= 0 || need <= free - max(0, reservedForOthers);
+}
+
+boolean smmOrganMaySpend(string pool, int free, int need) {
+	string owner = get_property("smmPlanner.owner");
+	if (owner == "") owner = "legacy";
+	int held = smmRPReservedForOthers(pool, owner, smmRPReservations());
+	if (smmOrganFits(free, held, need)) return true;
+	print("Not consuming: " + need + " " + pool + " wanted, " + free + " free, " + held + " reserved for other work (resources status).", "orange");
+	return false;
 }
 
 boolean museumSafeEat(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && eat(quantity, it); }
