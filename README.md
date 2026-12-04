@@ -494,3 +494,11 @@ outside-block retained values and complete stable encounter forecasts must be
 supplied; no game actions or future capacity are invented. `smmBTNativeSource`
 reads supported native queue/type/duration/reset metadata. The main repository
 provides the read-only `resources banish-timeline` command and input schema.
+
+`smmRPMarginals` computes the loss from removing one unreserved unit by
+reoptimizing the whole competing plan. Economic and collection-objective deltas
+are separate. Both searches must establish an optimum; incomplete competing
+values/capacities and unmodeled resources remain unknown. The function copies
+physical resource records and never changes reservations. The main resource CLI
+and daily audit expose this model-derived report. The mechanics suite passes
+260 offline checks.

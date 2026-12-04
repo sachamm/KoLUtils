@@ -17,6 +17,24 @@ int acquisitionReentry(int quantity,item it,int limit) {
  return smmAcquisitionBuy(quantity,it,limit)+quantity+1;
 }
 void main() {
+ SmmRPAction [string] marginalActions;
+ marginalActions["best"]=smmRPNewAction("best single use",1,100); marginalActions["best"].costs["shared"]=1;
+ marginalActions["second"]=smmRPNewAction("remaining alternative",1,60); marginalActions["second"].costs["shared"]=1;
+ SmmRPResource [string] marginalPools; marginalPools["shared"]=new SmmRPResource("shared",2,true,""); marginalPools["unmodeled"]=new SmmRPResource("unmodeled",1,true,"");
+ SmmRPReservation [int] marginalHolds;
+ SmmRPContext marginalContext=new SmmRPContext("marginal.test",0,false,0,1000);
+ SmmRPMarginal [string] marginal=smmRPMarginals(marginalActions,marginalPools,marginalHolds,marginalContext);
+ check(marginal["shared"].known && marginal["shared"].economic==60 && marginalPools["shared"].remaining==2,"the remaining unit is worth the lost joint-plan alternative, without mutating physical capacity");
+ check(!marginal["unmodeled"].known,"an unmodeled resource is not given a fictional zero value");
+ marginalHolds[0]=new SmmRPReservation("shared","another.task",1);
+ marginal=smmRPMarginals(marginalActions,marginalPools,marginalHolds,marginalContext);
+ check(marginal["shared"].known && marginal["shared"].economic==100,"marginal values respect other owners' holds before comparing alternatives");
+ marginalActions["second"].valued=false;
+ marginal=smmRPMarginals(marginalActions,marginalPools,marginalHolds,marginalContext);
+ check(!marginal["shared"].known,"a missing competing action value cannot yield a confident resource price");
+ marginalActions["second"].valued=true; marginalContext.node_limit=1;
+ marginal=smmRPMarginals(marginalActions,marginalPools,marginalHolds,marginalContext);
+ check(!marginal["shared"].known,"a bounded unfinished search is unknown rather than a precise marginal price");
  SmmBTSource [string] timelineSources;
  timelineSources["one"]=new SmmBTSource(3,1,false,"banish.slot.fixture",true,true);
  SmmBTReward [monster] timelineRewards;

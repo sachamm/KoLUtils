@@ -842,3 +842,37 @@ void smmRPReport(SmmRPPlan plan, SmmRPAction [string] actions, SmmRPContext cont
         + (plan.optimal ? "optimal within supplied model" : "bounded feasible result; search limit reached"), "blue");
     foreach id, action in actions print(id + ": " + plan.quantity[id] + " / " + action.limit + " — " + plan.reason[id]);
 }
+
+record SmmRPMarginal { boolean known; float economic; float objective; string reason; };
+SmmRPMarginal [string] smmRPMarginals(SmmRPAction [string] actions,SmmRPResource [string] resources,
+ SmmRPReservation [int] reservations,SmmRPContext context) {
+ SmmRPMarginal [string] result;
+ SmmRPPlan baseline=smmRPSolve(actions,resources,reservations,context);
+ foreach pool, resource in resources {
+  SmmRPMarginal quote; boolean modeled; boolean complete=true;
+  foreach id, action in actions if (action.eligible && action.limit>0 && (action.costs contains pool)
+      && (action.goal=="" || (context.collection && action.missing>0))) {
+   modeled=true;
+   if (!action.valued) complete=false;
+   foreach costPool, units in action.costs if (!(resources contains costPool) || !resources[costPool].known || units<1) complete=false;
+  }
+  if (!modeled) quote.reason="no modeled compatible use; actual value unknown";
+  else if (!complete || !resource.known) quote.reason="incomplete competing values or resource capacities";
+  else if (smmRPSpendable(pool,context.owner,resources,reservations)<1) quote.reason="no unreserved unit available to value";
+  else if (!baseline.valid || !baseline.optimal) quote.reason="baseline search did not establish an optimum";
+  else {
+   SmmRPResource [string] reduced;
+   foreach id, original in resources reduced[id]=new SmmRPResource(original.label,original.remaining,original.known,original.reason);
+   reduced[pool].remaining-=1;
+   SmmRPPlan without=smmRPSolve(actions,reduced,reservations,context);
+   if (!without.valid || !without.optimal) quote.reason="reduced-capacity search did not establish an optimum";
+   else {
+    quote.known=true; quote.economic=baseline.economic_value-without.economic_value;
+    quote.objective=max(0.0,baseline.objective_value-without.objective_value);
+    quote.reason="loss from removing one unreserved unit within the complete supplied model";
+   }
+  }
+  result[pool]=quote;
+ }
+ return result;
+}
