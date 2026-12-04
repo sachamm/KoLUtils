@@ -6,6 +6,21 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	foreach name, pool in kSmmRPBanishPools {
+		check(to_skill(name)!=$skill[none],"banish slot source resolves to a skill: "+name);
+		check(smmRPBanishPool(to_skill(name))==pool && smmRPIdentifier(pool),"banish slot pool for "+name);
+	}
+	check(smmRPBanishPool(to_skill(7587))=="banish.heartstone","Heartstone banish by skill id");
+	check(smmRPBanishPool($skill[Saucestorm])=="","not a banish: no slot pool");
+	check(smmRPBanishQueue("Beancannon")==5 && smmRPBanishQueue("Snokebomb")==1,"queue sizes");
+	SmmRPResource [string] slots;
+	slots["banish.snokebomb"]=new SmmRPResource("Snokebomb banish slots",1,true,"");
+	slots["emotion.hatred"]=new SmmRPResource("hatred",3,true,"");
+	SmmRPReservation [int] held;
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"science",slots,held)==3,"no slot hold: the source stays available");
+	held[0]=new SmmRPReservation("banish.snokebomb","bounty",1);
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"science",slots,held)==0,"another owner's slot hold keeps its banish from being replaced");
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"bounty",slots,held)==3,"the holder may still use its own slot");
 	check(smmOrganFits(5,0,5),"a drink that fits the free liver may be drunk");
 	check(!smmOrganFits(5,2,4),"another owner's two-liver hold leaves three for this drink");
 	check(smmOrganFits(5,2,3),"the drink fits beside the hold");
