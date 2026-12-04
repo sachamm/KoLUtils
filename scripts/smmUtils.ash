@@ -7208,15 +7208,44 @@ float hobopolisCompletion() {
 // -------------------------------------
 
 // ensures we have the right familiar before mumming
+int smmMummingOption(string buff) {
+ switch (buff) {
+  case "meat": return 1;
+  case "mp": return 2;
+  case "mus": case "muscle": return 3;
+  case "item": return 4;
+  case "myst": return 5;
+  case "hp": return 6;
+  case "mox": case "moxie": return 7;
+ }
+ return 0;
+}
+
+boolean smmMummingFamiliarHasBuff(string mods,familiar companion) {
+ return companion!=$familiar[none] && mods.contains_text("fam("+companion+")");
+}
+
 void safeMumming(familiar aFamiliar, string mumBuff) {
-	if (get_property("_mummeryMods").contains_text(aFamiliar)) {
+	int option=smmMummingOption(mumBuff);
+	assert(option>0,"unknown mumming buff: "+mumBuff);
+	if (smmMummingFamiliarHasBuff(get_property("_mummeryMods"),aFamiliar)) {
 		print(aFamiliar + " already has a mumming trunk buff");
 		return;
 	}
-
-	use_familiar(aFamiliar);
-	assert(my_familiar() == aFamiliar, "unable to switch to " + aFamiliar);
-	boolean unused = cli_execute("mummery " + mumBuff);
+	if (!have_familiar(aFamiliar) || available_amount($item[mumming trunk])<1) return;
+	if ((","+get_property("_mummeryUses")+",").contains_text(","+option+",")) {
+		print("Mumming costume "+mumBuff+" was already used; keeping its existing destination.","blue"); return;
+	}
+	assert(current_round()==0 && !handling_choice(),"mumming requires a clean encounter boundary");
+	assert(smmAcquisitionRetrieve(1,$item[mumming trunk]),"unable to retrieve the owned mumming trunk");
+	assert(use_familiar(aFamiliar) && my_familiar()==aFamiliar,"unable to switch to "+aFamiliar);
+	int turns=total_turns_played(); int adventures=my_adventures(); int cash=my_meat(); int mp=my_mp();
+	boolean ok=cli_execute("mummery " + mumBuff);
+	assert(ok && smmMummingFamiliarHasBuff(get_property("_mummeryMods"),aFamiliar)
+		&& (","+get_property("_mummeryUses")+",").contains_text(","+option+",")
+		&& my_familiar()==aFamiliar && current_round()==0 && !handling_choice()
+		&& total_turns_played()==turns && my_adventures()==adventures && my_meat()==cash && my_mp()==mp,
+		"mumming did not confirm its familiar, costume and free resource receipts");
 }
 
 

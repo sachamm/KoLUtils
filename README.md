@@ -531,3 +531,10 @@ guard on exit. Empty adapters preserve standalone behavior. Scoped crafting
 also disables automatic box-servant repair alongside sourcing preferences.
 The main daily interpreter installs a known-free-method policy; plain garbo
 clears both cooperative adapters. The mechanics fixture passes 288 checks.
+
+Mumming uses native costume IDs and exact per-familiar modifier expressions.
+It skips unavailable familiars/trunks and costumes already used elsewhere,
+checks native costume/familiar receipts and unchanged turns, adventures, cash
+and MP, and refuses unexpected encounter boundaries. The main breakfast
+wrapper restores its original familiar on every exit. The mechanics fixture
+passes 292 offline checks.

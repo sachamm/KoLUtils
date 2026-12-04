@@ -20,6 +20,10 @@ int craftCalls;
 boolean craftRefusal(int quantity,item product) { craftCalls+=1; return false; }
 boolean craftReentry(int quantity,item product) { craftCalls+=1; return smmAcquisitionMayCreate(quantity,product); }
 void main() {
+ check(smmMummingOption("meat")==1 && smmMummingOption("hp")==6 && smmMummingOption("myst")==5,"mumming aliases use the native seven costume numbers");
+ check(smmMummingOption("meat; other command")==0,"unknown mumming commands cannot enter the CLI");
+ check(smmMummingFamiliarHasBuff("Meat Drop: [30*fam(Robortender)],",$familiar[Robortender]),"native per-familiar modifier expressions confirm a mumming destination");
+ check(!smmMummingFamiliarHasBuff("Meat Drop: [30*fam(Robortender)],",$familiar[none]) && !smmMummingFamiliarHasBuff("Robortender mentioned outside a modifier",$familiar[Robortender]),"names outside native familiar expressions do not establish a costume receipt");
  smmAcquisitionCraftAdapter="craftRefusal";
  check(!museumSafeCreate(1,$item[meat paste]) && craftCalls==1,"a cooperative craft refusal happens before ingredients or a native fee can be spent");
  craftCalls=0; smmAcquisitionCraftAdapter="craftReentry";
