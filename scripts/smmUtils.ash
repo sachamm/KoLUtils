@@ -5921,8 +5921,8 @@ boolean canBreatheWater() {
 }
 
 
-boolean canMyFamiliarBreatheWater() {
-	switch (my_familiar()) {
+int familiarBreatheWaterTurns(familiar companion) {
+	switch (companion) {
 		case $familiar[Barrrnacle]:
 		case $familiar[Emo Squid]:
 		case $familiar[Cuddlefish]:
@@ -5940,11 +5940,13 @@ boolean canMyFamiliarBreatheWater() {
 		case $familiar[Robortender]:
 		case $familiar[God Lobster]:
 		case $familiar[Red-nosed Snapper]:
-			return true;
+			return kMaxInt;
 	}
 
-	return breatheWaterEffectTurns() > 0;
+	return breatheWaterEffectTurns();
 }
+
+boolean canMyFamiliarBreatheWater() { return familiarBreatheWaterTurns(my_familiar())>0; }
 
 
 

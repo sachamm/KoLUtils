@@ -6,6 +6,7 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+ check(familiarBreatheWaterTurns($familiar[Robortender])==kMaxInt && familiarBreatheWaterTurns($familiar[Barrrnacle])==kMaxInt,"intrinsic underwater familiars retain a full-horizon breathing guarantee");
  SmmRPBanishNeed [string] needs;
  needs["long"]=new SmmRPBanishNeed($monster[fluffy bunny],20,100,true);
  needs["short"]=new SmmRPBanishNeed($monster[spooky vampire],5,120,true);

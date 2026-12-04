@@ -467,3 +467,8 @@ preparatory consumption are excluded. The scope is one concurrent assignment
 per source for a bounded block; it does not optimize arbitrary future FIFO
 replacement schedules. The utility fixture passes 238 checks on current r29502
 and pinned r29462, including the duration-assignment greedy trap.
+
+The underwater helper now exposes `familiarBreatheWaterTurns(familiar)` so a
+planner can distinguish an intrinsically aquatic familiar from a short-lived
+breathing effect. The legacy boolean helper keeps the same semantics. The
+utility suite passes 239 checks, including full-horizon intrinsic breathing.
