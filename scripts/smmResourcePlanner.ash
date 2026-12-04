@@ -777,6 +777,64 @@ string smmRPUseSkill(skill sk) {
     return use_skill(sk);
 }
 
+record SmmRPBanishNeed {
+    monster target;
+    int horizon;
+    float value;
+    boolean valued;
+};
+record SmmRPBanishPrice {
+    float per_cast;
+    float displaced;
+    boolean valued;
+};
+record SmmRPBanishSource {
+    skill cast;
+    int duration;
+    int casts;
+    boolean available;
+    boolean phylum;
+    float per_cast;
+    float displaced;
+    int [string] costs;
+};
+
+int smmRPBanishCasts(int horizon,int duration) {
+    if (horizon<1 || horizon>10000 || duration==0 || duration< -1) return 0;
+    return duration== -1 ? 1 : 1+(horizon-1)/duration;
+}
+
+SmmRPAction [string] smmRPBanishCandidates(SmmRPBanishNeed [string] needs,SmmRPBanishSource [string] sources) {
+    SmmRPAction [string] actions;
+    foreach id, need in needs {
+        if (!smmRPIdentifier(id) || !need.valued || need.target==$monster[none] || need.target.boss || need.value<0 || need.value>1000000000.0) continue;
+        foreach sourceId, source in sources {
+            if (!smmRPIdentifier(sourceId) || !source.available || source.phylum || source.cast==$skill[none]
+                || source.per_cast<0 || source.displaced<0) continue;
+            int casts=smmRPBanishCasts(need.horizon,source.duration);
+            if (casts<1 || casts>source.casts) continue;
+            SmmRPAction action=smmRPNewAction("Banish "+need.target+" across "+need.horizon+" encounters with "+casts+" × "+source.cast,1,need.value);
+            action.input_cost=casts*source.per_cast;
+            action.displaced_value=source.displaced;
+            action.choice_group="banish.target."+need.target.to_int(); action.choice=id+":"+sourceId;
+            boolean valid=true;
+            boolean permission;
+            foreach pool, cost in source.costs {
+                // A source's FIFO overwrite permission is held once; its
+                // physical charges, MP/fuel/fury and paid turns repeat.
+                int repeats=pool.starts_with("banish.slot.") ? 1 : casts;
+                if (pool.starts_with("banish.slot.")) permission=true;
+                if (cost<1 || cost>2000000000/repeats) { valid=false; break; }
+                action.costs[pool]=cost*repeats;
+            }
+            if (!valid || !permission) continue;
+            action.adventure_delta=-action.costs["turns.paid"];
+            actions[id+":"+sourceId]=action;
+        }
+    }
+    return actions;
+}
+
 void smmRPReport(SmmRPPlan plan, SmmRPAction [string] actions, SmmRPContext context) {
     if (!plan.valid) { print("Resource planner: " + plan.error, "red"); return; }
     print("Resource planner for " + context.owner + ": economic delta " + plan.economic_value

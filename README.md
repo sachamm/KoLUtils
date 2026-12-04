@@ -451,3 +451,19 @@ copies, repeated consumables with protected stock need a bounded worker, and
 owned reusable tools remain usable. No Museum request or acquisition occurs in
 the combat gate. This does not intercept native or external macro submissions.
 Seven new parser/allocation cases bring the utility fixture to 233 checks.
+
+The banish planner now compares complete explicit horizons. `SmmRPBanishNeed`
+provides a named monster, horizon and valued benefit; `SmmRPBanishSource`
+provides current duration/charges, cast price, overwritten-record opportunity
+cost and native resource costs. Every candidate charges repeated casts across
+the horizon while holding the source's one overwrite permission once. Sources
+compete across targets in the same bounded solve, and other owners' holds apply.
+No refill, future cooldown recovery or speculative setup capacity is generated.
+
+`smmBanishSources(prices)` adapts currently castable, equipped, mapped native
+monster banishers. Explicitly valued per-cast and displacement prices are
+required, including intentional zeroes. Phylum-overlap benefits and unmapped
+preparatory consumption are excluded. The scope is one concurrent assignment
+per source for a bounded block; it does not optimize arbitrary future FIFO
+replacement schedules. The utility fixture passes 238 checks on current r29502
+and pinned r29462, including the duration-assignment greedy trap.

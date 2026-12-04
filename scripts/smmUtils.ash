@@ -11268,3 +11268,30 @@ int monsterCurrentItemMeatValue(monster mob) { return monsterCurrentItemMeatValu
 int monsterTotalMeatValue(monster mob, float items, float meat) { return monsterTotalMeatValue(mob, false, items, meat); }
 int monsterCurrentTotalMeatValue(monster mob) { return monsterCurrentTotalMeatValue(mob, false); }
 int locationCurrentMeatValue(location loc) { return locationCurrentMeatValue(loc, false); }
+
+SmmRPBanishSource [string] smmBanishSources(SmmRPBanishPrice [skill] prices) {
+ SmmRPBanishSource [string] sources;
+ if (my_id()<1) return sources;
+ foreach i, available in banishSkillData(true,my_location(),kMaxInt) {
+  skill sk=available.theSkill;
+  if (!available.isAvailableNow || available.usesAvailable<1 || !(prices contains sk) || !prices[sk].valued
+      || !have_skill(sk) || (available.theItem!=$item[none] && equipped_amount(available.theItem)<1)
+      || (available.theFamiliar!=$familiar[none] && available.theFamiliar!=my_familiar())) continue;
+  string name=smmRPBanisherName(sk); string permission=smmRPBanishSlot(sk);
+  if (permission=="" || banisher_type(name)!="monster") continue;
+  // Exclude unmodeled preparatory consumption and recharge sources. Only
+  // currently mapped charges or native fuel/fury have a physical forecast.
+  if (smmRPSkillResource(sk)=="" && sk!=$skill[Batter Up!] && sk!=$skill[Asdon Martin: Spring-Loaded Front Bumper]) continue;
+  int duration=banisher_duration(name);
+  if (duration<1) {
+   if (banisher_reset(name)=="rollover" || banisher_reset(name)=="avatar" || banisher_reset(name)=="never") duration=-1;
+   else continue;
+  }
+  if (duration==0 || duration< -1) continue;
+  SmmRPBanishSource source;
+  source.cast=sk; source.duration=duration; source.casts=min(10000,available.usesAvailable); source.available=true;
+  source.per_cast=prices[sk].per_cast; source.displaced=prices[sk].displaced; source.costs=smmRPSkillCosts(sk);
+  sources[sk.to_int().to_string()]=source;
+ }
+ return sources;
+}

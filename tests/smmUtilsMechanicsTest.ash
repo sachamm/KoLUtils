@@ -6,6 +6,29 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+ SmmRPBanishNeed [string] needs;
+ needs["long"]=new SmmRPBanishNeed($monster[fluffy bunny],20,100,true);
+ needs["short"]=new SmmRPBanishNeed($monster[spooky vampire],5,120,true);
+ SmmRPBanishSource [string] sources;
+ sources["long"].cast=$skill[Snokebomb]; sources["long"].duration=20; sources["long"].casts=1; sources["long"].available=true;
+ sources["long"].costs["banish.slot.long"]=1;
+ sources["short"].cast=$skill[KGB tranquilizer dart]; sources["short"].duration=5; sources["short"].casts=4; sources["short"].available=true;
+ sources["short"].per_cast=30; sources["short"].costs["banish.slot.short"]=1; sources["short"].costs["charges.short"]=1;
+ SmmRPAction [string] banishActions=smmRPBanishCandidates(needs,sources);
+ check(banishActions["long:short"].costs["charges.short"]==4 && banishActions["long:short"].costs["banish.slot.short"]==1,"a long banish horizon repeats casts but holds the source overwrite permission once");
+ SmmRPResource [string] banishPools;
+ banishPools["banish.slot.long"]=new SmmRPResource("long source",1,true,""); banishPools["banish.slot.short"]=new SmmRPResource("short source",1,true,"");
+ banishPools["charges.short"]=new SmmRPResource("charges",4,true,"");
+ SmmRPReservation [int] banishHolds;
+ SmmRPContext banishContext=new SmmRPContext("forecast.test",0,false,0,10000);
+ SmmRPPlan banishPlan=smmRPSolve(banishActions,banishPools,banishHolds,banishContext);
+ check(banishPlan.valid && banishPlan.optimal && banishPlan.quantity["long:long"]==1 && banishPlan.quantity["short:short"]==1 && banishPlan.economic_value==190,"joint assignment preserves the long-duration source for the long horizon instead of the highest individual reward");
+ banishHolds[0]=new SmmRPReservation("banish.slot.long","another.task",1);
+ banishPlan=smmRPSolve(banishActions,banishPools,banishHolds,banishContext);
+ check(banishPlan.quantity["long:long"]==0 && banishPlan.quantity["short:short"]==1,"existing source ownership constrains the complete horizon assignment");
+ check(smmRPBanishCasts(21,20)==2 && smmRPBanishCasts(10000,-1)==1 && smmRPBanishCasts(1,0)==0,"native post-cast duration and stable reset horizons determine repeat counts");
+ sources["long"].phylum=true;
+ check(!(smmRPBanishCandidates(needs,sources) contains "long:long"),"overlapping phylum benefits need an explicit model instead of duplicate monster credit");
  SmmMuseumMacroUse items=smmMuseumMacroUses("# test\r\nuse 2, 2;use seal tooth;attack;");
  check(items.valid && items.uses[$item[seal tooth]]==3,"combat item parser aggregates Funkslinging duplicates and named uses");
  int [item] physical; int [item] spare; boolean [item] reusable;
