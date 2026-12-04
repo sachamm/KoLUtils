@@ -17,6 +17,66 @@ int acquisitionReentry(int quantity,item it,int limit) {
  return smmAcquisitionBuy(quantity,it,limit)+quantity+1;
 }
 void main() {
+ SmmBTSource [string] timelineSources;
+ timelineSources["one"]=new SmmBTSource(3,1,false,"banish.slot.fixture",true,true);
+ SmmBTReward [monster] timelineRewards;
+ timelineRewards[$monster[fluffy bunny]]=new SmmBTReward(1,0,true);
+ timelineRewards[$monster[spooky vampire]]=new SmmBTReward(1,100,true);
+ SmmBTEntry [int] timelineInitial;
+ timelineInitial[0]=new SmmBTEntry("one",$monster[spooky vampire],$phylum[none],1,-1,150,true);
+ SmmBTEvent [string] timelineEvents;
+ timelineEvents["early"]=new SmmBTEvent(0,"one",$monster[fluffy bunny],0,true);
+ timelineEvents["late"]=new SmmBTEvent(1,"one",$monster[fluffy bunny],0,true);
+ SmmRPResource [string] timelinePools;
+ timelinePools["banish.slot.fixture"]=new SmmRPResource("source permission",1,true,"");
+ timelinePools["turns.paid"]=new SmmRPResource("paid horizon",3,true,"");
+ SmmRPReservation [int] timelineHolds;
+ SmmRPContext timelineContext=new SmmRPContext("timeline.test",5000,false,0,1000);
+ SmmBTPlan timed=smmBTSolve(timelineSources,timelineRewards,timelineInitial,timelineEvents,3,timelinePools,timelineHolds,timelineContext);
+ check(timed.valid && timed.optimal && timed.chosen["late"] && !timed.chosen["early"] && timed.value==100,"FIFO timing waits for a valuable prior record to expire instead of paying its retained outside-block value");
+ timelineHolds[0]=new SmmRPReservation("banish.slot.fixture","another.task",1);
+ timed=smmBTSolve(timelineSources,timelineRewards,timelineInitial,timelineEvents,3,timelinePools,timelineHolds,timelineContext);
+ check(timed.valid && timed.value==0 && count(timed.chosen)==0,"another owner's source hold protects every FIFO replacement opportunity");
+ clear(timelineHolds); clear(timelineInitial); remove timelineEvents["late"];
+ timelineSources["one"].free=false; timelineEvents["early"].costs["turns.paid"]=1;
+ timed=smmBTSolve(timelineSources,timelineRewards,timelineInitial,timelineEvents,3,timelinePools,timelineHolds,timelineContext);
+ check(timed.valid && timed.value==50,"a paid banish replaces the current farming encounter rather than earning fictional same-turn farming loot");
+ timelineSources["one"].free=true; clear(timelineEvents["early"].costs);
+ timed=smmBTSolve(timelineSources,timelineRewards,timelineInitial,timelineEvents,3,timelinePools,timelineHolds,timelineContext);
+ check(timed.valid && timed.value==150,"a free cast does not advance paid-world-turn expiry or forfeit the next farming encounter");
+ timelineContext.node_limit=1;
+ timed=smmBTSolve(timelineSources,timelineRewards,timelineInitial,timelineEvents,3,timelinePools,timelineHolds,timelineContext);
+ check(timed.valid && !timed.optimal,"a truncated timeline search never claims an optimal allocation");
+ timelineContext.node_limit=1000; timelinePools["turns.paid"].remaining=2;
+ timed=smmBTSolve(timelineSources,timelineRewards,timelineInitial,timelineEvents,3,timelinePools,timelineHolds,timelineContext);
+ check(!timed.valid,"all branches must fund the common paid farming horizon alongside other holds");
+ SmmBTSource nativeTimeline=smmBTNativeSource($skill[Snokebomb]);
+ check(nativeTimeline.known && nativeTimeline.queue==banisher_queue_size(smmRPBanisherName($skill[Snokebomb])) && nativeTimeline.duration==banisher_duration(smmRPBanisherName($skill[Snokebomb])),"native source adapters preserve post-cast duration and FIFO queue metadata");
+ SmmBTEntry [int] overlap;
+ overlap[0]=new SmmBTEntry("one",$monster[fluffy bunny],$phylum[none],10,-1,0,true);
+ overlap[1]=new SmmBTEntry("family",$monster[none],$monster[fluffy bunny].phylum,10,-1,0,true);
+ smmBTRewards=timelineRewards;
+ check(smmBTIncome(0,overlap)==100,"overlapping phylum and target bans remove one weighted encounter once");
+ timelinePools["turns.paid"].remaining=3;
+ timelineSources["alias"]=new SmmBTSource(3,1,false,"banish.slot.fixture",true,true);
+ timed=smmBTSolve(timelineSources,timelineRewards,timelineInitial,timelineEvents,3,timelinePools,timelineHolds,timelineContext);
+ check(!timed.valid,"aliasing a source cannot manufacture a second native FIFO queue");
+ remove timelineSources["alias"];
+ timelineInitial[0]=new SmmBTEntry("one",$monster[spooky vampire],$phylum[none],1,-1,0,true);
+ timelineSources["one"].queue=2;
+ timelineInitial[1]=new SmmBTEntry("one",$monster[fluffy bunny],$phylum[none],1,-1,0,true);
+ timed=smmBTSolve(timelineSources,timelineRewards,timelineInitial,timelineEvents,3,timelinePools,timelineHolds,timelineContext);
+ check(!timed.valid,"ambiguous initial FIFO order refuses rather than guessing which valuable record is overwritten");
+ clear(timelineInitial);
+ smmBTSources=timelineSources; smmBTHorizon=3; smmBTCapacity["banish.slot.fixture"]=1;
+ smmBTEvents["a"]=new SmmBTEvent(0,"one",$monster[fluffy bunny],0,true);
+ smmBTEvents["b"]=new SmmBTEvent(0,"one",$monster[spooky vampire],0,true);
+ smmBTEvents["c"]=new SmmBTEvent(0,"one",$monster[dairy goat],0,true);
+ SmmBTState fifo;
+ check(smmBTApply("a",0,fifo) && smmBTApply("b",0,fifo) && smmBTApply("c",0,fifo)
+     && !smmBTBlocked($monster[fluffy bunny],0,fifo.entries) && smmBTBlocked($monster[spooky vampire],0,fifo.entries)
+     && smmBTBlocked($monster[dairy goat],0,fifo.entries) && fifo.sequence[0]=="a" && fifo.sequence[2]=="c",
+     "multiple free casts at one paid offset retain their true FIFO order and a replayable event sequence");
  smmAcquisitionBuyAdapter="acquisitionFixture";
  check(newAcquire($item[seal tooth],2,100)==0 && acquisitionCalls==1 && acquisitionQuantity==2 && acquisitionLimit==100,"new acquisition uses one explicit policy buy and never falls through to native retrieval");
  acquisitionCalls=0;

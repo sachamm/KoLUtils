@@ -1,5 +1,6 @@
 since r26249;
 import <smmResourcePlanner.ash>
+import <smmBanishTimeline.ash>
 import <smmValue.ash>
 
 string __smm_utils_version = "1.0";
@@ -11346,4 +11347,15 @@ SmmRPBanishSource [string] smmBanishSources(SmmRPBanishPrice [skill] prices) {
   sources[sk.to_int().to_string()]=source;
  }
  return sources;
+}
+
+SmmBTSource smmBTNativeSource(skill sk) {
+ SmmBTSource source;
+ string name=smmRPBanisherName(sk);
+ source.duration=banisher_duration(name); source.queue=banisher_queue_size(name);
+ source.phylum=banisher_type(name)=="phylum"; source.permission=smmRPBanishSlot(sk); source.free=banisher_is_turn_free(name);
+ string reset=banisher_reset(name);
+ source.known=source.queue>0 && source.permission!="" && (source.duration>0 || (source.duration== -1 && (reset=="rollover" || reset=="avatar" || reset=="never")))
+     && (reset=="turn" || reset=="turn_rollover" || reset=="rollover" || reset=="avatar" || reset=="never");
+ return source;
 }

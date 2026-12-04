@@ -485,3 +485,12 @@ runner supplies a shared-budget/average-price policy and clears it for plain
 garbo. Asdon fueling now retains the purchased item's identity through the
 request, protects Museum stock and stops on no fuel progress. The mechanics
 fixture passes 244 offline checks.
+
+`smmBanishTimeline.ash` adds a bounded pure forecast for explicit timed banish
+opportunities, native FIFO queues, expiring records and overlapping phyla.
+It compares normalized encounter returns, models free and paid cast timing,
+protects other owners' holds, and retains an ordered replayable plan. Initial
+outside-block retained values and complete stable encounter forecasts must be
+supplied; no game actions or future capacity are invented. `smmBTNativeSource`
+reads supported native queue/type/duration/reset metadata. The main repository
+provides the read-only `resources banish-timeline` command and input schema.
