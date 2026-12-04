@@ -6,6 +6,15 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+ check(!smmMuseumCreateOwned(1,$item[seal tooth],"|2|",0),"cyclic recipe paths are rejected before state or requests");
+ check(!smmMuseumCreateOwned(1,$item[seal tooth],"",21),"recipe depth is bounded");
+ check(!smmMuseumCreateOwned(0,$item[seal tooth],"",0) && !museumSafeCreate(-1,$item[seal tooth]),"invalid recipe batches refuse");
+ smmMuseumCraftTestMode=true;
+ smmMuseumCraftTestProperties["buyScript"]="fixture-unreachable";
+ smmMuseumCraftTestProperties["autoSatisfyWithMall"]="true";
+ check(!museumSafeCreate(1,$item[seal tooth]),"a missing base input is not acquired or crafted from nothing");
+ check(smmMuseumCraftTestProperties["buyScript"]=="fixture-unreachable" && smmMuseumCraftTestProperties["autoSatisfyWithMall"]=="true","failed owned-input chain restores acquisition settings");
+ smmMuseumCraftTestMode=false;
 	SmmRPResource [string] body=smmRPLiveResources();
 	foreach id in $strings[mp.current,turns.paid,organ.stomach,organ.liver,organ.spleen] {
 		check((body contains id) && !body[id].known && body[id].remaining==0,"logged-out body capacity is unavailable: "+id);

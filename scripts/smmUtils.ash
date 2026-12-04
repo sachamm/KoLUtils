@@ -4894,7 +4894,48 @@ boolean museumSafeOverdrink(int quantity, item it) { return smmRPMayConsume(quan
 boolean museumSafeChew(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && chew(quantity, it); }
 // Reusable items (tools, eternal batteries, ...) are not spent by using them.
 boolean museumSafeUse(int quantity, item it) { return (it.reusable || smmMuseumMaySpend(it, quantity)) && use(quantity, it); }
-boolean museumSafeCreate(int quantity, item it) { return smmMuseumMaySpendIngredients(it, quantity) && create(quantity, it); }
+boolean museumSafeUse(item it) { return museumSafeUse(1,it); }
+boolean museumSafeUse(item it,int quantity) { return museumSafeUse(quantity,it); }
+// Prepare an owned-input chain from the leaves upward. Never let native
+// retrieval choose a hidden recipe or spend a protected intermediate for us.
+boolean smmMuseumCreateOwned(int quantity,item product,string ancestors,int depth) {
+ if (quantity<=0 || product==$item[none] || depth>20 || ancestors.contains_text("|"+product.to_int()+"|")) return false;
+ int [item] ingredients=get_ingredients(product);
+ if (count(ingredients)==0) return false;
+ ancestors+="|"+product.to_int()+"|";
+ foreach ingredient, amount in ingredients {
+  if (amount<=0 || quantity>2000000000/amount) return false;
+  int needed=amount*quantity;
+  int spare=max(0,min(item_amount(ingredient),smmMuseumOwnedCopies(ingredient)-smmMuseumReservedCopies(ingredient)));
+  if (spare<needed && !smmMuseumCreateOwned(needed-spare,ingredient,ancestors,depth+1)) return false;
+ }
+ // Different branches may share leaves. Recheck the full batch after all
+ // preparation; new intermediate copies can themselves be Museum stock.
+ foreach ingredient, amount in ingredients
+  if (item_amount(ingredient)<amount*quantity || smmMuseumOwnedCopies(ingredient)-smmMuseumReservedCopies(ingredient)<amount*quantity) return false;
+ return create(quantity,product);
+}
+
+boolean smmMuseumCraftTestMode;
+string [string] smmMuseumCraftTestProperties;
+string smmMuseumCraftProperty(string pref) { return smmMuseumCraftTestMode ? smmMuseumCraftTestProperties[pref] : get_property(pref); }
+void smmMuseumCraftSetProperty(string pref,string value) {
+ if (smmMuseumCraftTestMode) smmMuseumCraftTestProperties[pref]=value;
+ else set_property(pref,value);
+}
+boolean museumSafeCreate(int quantity, item it) {
+ if (quantity<=0 || it==$item[none]) return false;
+ string [string] saved;
+ foreach pref in $strings[autoSatisfyWithMall,autoSatisfyWithNPCs,autoSatisfyWithCoinmasters,autoSatisfyWithCloset,autoSatisfyWithStorage,autoSatisfyWithStash,autoSatisfyWithShop,buyScript]
+  saved[pref]=smmMuseumCraftProperty(pref);
+ boolean created;
+ try {
+  foreach pref, value in saved smmMuseumCraftSetProperty(pref,pref=="buyScript" ? "" : "false");
+  created=smmMuseumCreateOwned(quantity,it,"",0);
+ } finally { foreach pref, value in saved smmMuseumCraftSetProperty(pref,value); }
+ if (!created) print("Museum: could not create "+quantity+" "+it+" from unreserved owned inputs; no automatic acquisition was allowed.","orange");
+ return created;
+}
 // Folding turns a copy of one form into another and KoLmafia picks the source
 // form, so only fold when every other form we own has a spare copy.
 boolean smmMuseumFoldSourcesSpare(item into) {
@@ -10942,7 +10983,7 @@ boolean postAdventure() {
 
 		// MAYDAY PACKAGE
 		if (have_item($item[MayDay&trade; supply package]))
-			use($item[MayDay&trade; supply package]);
+			museumSafeUse($item[MayDay&trade; supply package]);
 
 		// SPACE JELLYFISH
 		if (last_choice() == 305 && last_decision() == 3)

@@ -418,3 +418,15 @@ record. A different target's newer record cannot extend a banish, and an
 expired first record cannot hide a later active one. The implementation follows
 [Mafia's banisher metadata](https://github.com/kolmafia/kolmafia/blob/main/src/main/java/net/sourceforge/kolmafia/session/BanishManager.java).
 The utility suite passes 217 checks on both current r29502 and pinned r29462.
+
+Museum-safe creation now prepares owned ingredient chains explicitly, with
+cycle/depth and batch-overflow guards. Every intermediate and final recipe
+rechecks its complete inputs against Museum reserves; a newly made collectible
+intermediate may be retained instead of being consumed by an upgrade. Automatic
+mall/NPC/coinmaster/closet/storage/shop/stash sourcing and `buyScript` are disabled
+for the chain and restored in `finally`. Missing base inputs or recipes with no
+ordinary ingredient data refuse rather than delegate acquisition. Creation
+still uses native recipe quantities conservatively; this is stock protection,
+not an economic optimizer for every crafting method. The offline utility suite
+now passes 222 checks, using an injected settings boundary because logged-out
+Mafia does not retain user preference writes.
