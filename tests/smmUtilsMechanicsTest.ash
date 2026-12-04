@@ -17,6 +17,29 @@ int acquisitionReentry(int quantity,item it,int limit) {
  return smmAcquisitionBuy(quantity,it,limit)+quantity+1;
 }
 void main() {
+ SmmRPAction [string] preparedActions; preparedActions["cast"]=smmRPNewAction("enabled cast",1,100); preparedActions["cast"].costs["mp.current"]=10;
+ SmmRPResource [string] preparedPools; preparedPools["mp.current"]=new SmmRPResource("MP",0,true,""); preparedPools["restore"]=new SmmRPResource("restore",1,true,"");
+ SmmRPReservation [int] preparedHolds;
+ SmmRPPreparation [string] preparations; preparations["restore"].description="restore MP"; preparations["restore"].known=true;
+ preparations["restore"].costs["restore"]=1; preparations["restore"].gains["mp.current"]=10; preparations["restore"].caps["mp.current"]=10;
+ SmmRPContext preparedContext=new SmmRPContext("prepared.test",0,false,0,1000);
+ SmmRPPreparedPlan prepared=smmRPSolvePrepared(preparedActions,preparations,preparedPools,preparedHolds,preparedContext);
+ check(prepared.valid && prepared.optimal && prepared.economic==100 && prepared.preparations[0]=="restore" && prepared.allocation.quantity["cast"]==1,"a verified free preparation can enable a profitable block without inventing current MP");
+ check(preparedPools["mp.current"].remaining==0 && preparedPools["restore"].remaining==1,"preparation forecasts do not mutate physical resources");
+ preparedHolds[0]=new SmmRPReservation("restore","another.task",1);
+ prepared=smmRPSolvePrepared(preparedActions,preparations,preparedPools,preparedHolds,preparedContext);
+ check(prepared.valid && prepared.economic==0 && count(prepared.preparations)==0,"another owner's held preparation charge cannot become forecast capacity");
+ clear(preparedHolds); preparations["restore"].opportunity=101;
+ prepared=smmRPSolvePrepared(preparedActions,preparations,preparedPools,preparedHolds,preparedContext);
+ check(prepared.valid && prepared.economic==0 && count(prepared.preparations)==0,"a preparation's displaced value can exceed its enabled return");
+ preparations["restore"].opportunity=0; preparations["restore"].caps["mp.current"]=5;
+ prepared=smmRPSolvePrepared(preparedActions,preparations,preparedPools,preparedHolds,preparedContext);
+ check(prepared.economic==0,"native output caps cannot be ignored to authorize an unaffordable cast");
+ preparations["restore"].known=false;
+ check(!smmRPSolvePrepared(preparedActions,preparations,preparedPools,preparedHolds,preparedContext).valid,"an unknown preparation forecast refuses rather than silently creating resources");
+ preparations["restore"].known=true; preparedContext.node_limit=1;
+ prepared=smmRPSolvePrepared(preparedActions,preparations,preparedPools,preparedHolds,preparedContext);
+ check(prepared.valid && !prepared.optimal,"preparation and downstream allocation share one bounded search budget");
  check(smmRPSkillCosts($skill[Do an epic McTwist!])["skateboard.duplicate"]==1,"the one-use skateboard duplicate has a shared native counter cost");
  SmmRPAction [string] marginalActions;
  marginalActions["best"]=smmRPNewAction("best single use",1,100); marginalActions["best"].costs["shared"]=1;

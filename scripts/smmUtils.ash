@@ -1,6 +1,7 @@
 since r26249;
 import <smmResourcePlanner.ash>
 import <smmBanishTimeline.ash>
+import <smmResourcePreparation.ash>
 import <smmValue.ash>
 
 string __smm_utils_version = "1.0";
@@ -11358,4 +11359,24 @@ SmmBTSource smmBTNativeSource(skill sk) {
  source.known=source.queue>0 && source.permission!="" && (source.duration>0 || (source.duration== -1 && (reset=="rollover" || reset=="avatar" || reset=="never")))
      && (reset=="turn" || reset=="turn_rollover" || reset=="rollover" || reset=="avatar" || reset=="never");
  return source;
+}
+
+SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resources,SmmRPPrepPrice [string] prices,string owner,SmmRPReservation [int] holds) {
+ SmmRPPreparation [string] result;
+ if (my_id()<1 || equipped_item($slot[back])!=$item[bat wings] || !have_skill($skill[Rest upside down])
+     || !(prices contains "bat.rest") || !prices["bat.rest"].known || prices["bat.rest"].opportunity<0
+     || !resources["mp.current"].known || resources["mp.current"].remaining>=my_maxmp()) return result;
+ int uses=min(11,smmRPSpendable("bat.rest",owner,resources,holds));
+ if (uses<1) return result;
+ for quantity from 1 to uses {
+  SmmRPPreparation preparation; preparation.description=quantity+" already-equipped bat-wing rests before the block";
+  preparation.order=0; preparation.known=true; preparation.opportunity=quantity*prices["bat.rest"].opportunity;
+  preparation.costs["bat.rest"]=quantity; preparation.gains["mp.current"]=quantity*1000; preparation.caps["mp.current"]=my_maxmp();
+  if ((resources contains "route.mp") && resources["route.mp"].known) {
+   int cap=max(0,my_maxmp()-resources["mp.current"].remaining+resources["route.mp"].remaining);
+   if (cap>0) { preparation.gains["route.mp"]=quantity*1000; preparation.caps["route.mp"]=cap; }
+  }
+  result["bat-rest."+quantity]=preparation;
+ }
+ return result;
 }

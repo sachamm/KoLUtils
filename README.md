@@ -502,3 +502,13 @@ values/capacities and unmodeled resources remain unknown. The function copies
 physical resource records and never changes reservations. The main resource CLI
 and daily audit expose this model-derived report. The mechanics suite passes
 260 offline checks.
+
+`smmResourcePreparation.ash` forecasts complete ordered free preparations before
+an economic block. Shared inputs, capped outputs, explicit opportunity costs and
+owner holds constrain each alternative; preparation and allocation share a
+search bound. Future supplies never mutate physical resources or reservations.
+`smmRPNativePreparations` models already-equipped bat-wing MP rests using native
+remaining uses and maximum MP, requiring an explicit known opportunity price.
+The main `resources setup-plan` command is read-only and requires observation
+and replanning before future capacity can be spent. Paid or collection-financed
+setup needs a separate model. The utility fixture passes 268 offline checks.
