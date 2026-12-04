@@ -442,3 +442,12 @@ per-epoch observation counter; its final resource delta releases only the
 unattributed remainder. Refills and unknown states retain conservative holds
 rather than manufacturing negative use. Nested leases still finish in stack
 order. Four regression cases bring the utility fixture to 226 checks.
+
+Combat macros submitted through `executeScript` now preflight item use as well
+as skills. The parser counts straight-line and Funkslinging uses together;
+conditional branches are conservatively counted. Only inventory above cached
+Museum reserves and earmarks may be consumed. Unknown ranks cannot spend their
+copies, repeated consumables with protected stock need a bounded worker, and
+owned reusable tools remain usable. No Museum request or acquisition occurs in
+the combat gate. This does not intercept native or external macro submissions.
+Seven new parser/allocation cases bring the utility fixture to 233 checks.

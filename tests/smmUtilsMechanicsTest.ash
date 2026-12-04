@@ -6,6 +6,20 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+ SmmMuseumMacroUse items=smmMuseumMacroUses("# test\r\nuse 2, 2;use seal tooth;attack;");
+ check(items.valid && items.uses[$item[seal tooth]]==3,"combat item parser aggregates Funkslinging duplicates and named uses");
+ int [item] physical; int [item] spare; boolean [item] reusable;
+ physical[$item[seal tooth]]=5; spare[$item[seal tooth]]=3;
+ check(smmMuseumMacroReady(items,physical,spare,reusable),"a straight-line batch may consume exactly the spare quantity");
+ spare[$item[seal tooth]]=2;
+ check(!smmMuseumMacroReady(items,physical,spare,reusable),"aggregate combat uses cannot spend a protected copy");
+ items=smmMuseumMacroUses("use 2;repeat;"); spare[$item[seal tooth]]=4;
+ check(!smmMuseumMacroReady(items,physical,spare,reusable),"repeated consumables need a bounded worker when protected stock exists");
+ reusable[$item[seal tooth]]=true; spare[$item[seal tooth]]=0;
+ check(smmMuseumMacroReady(items,physical,spare,reusable),"owned reusable combat tools do not consume Museum stock");
+ physical[$item[seal tooth]]=0;
+ check(!smmMuseumMacroReady(items,physical,spare,reusable),"a macro cannot retrieve a missing reusable tool");
+ check(!smmMuseumMacroUses("use;").valid,"empty item commands refuse locally");
  check(!smmMuseumCreateOwned(1,$item[seal tooth],"|2|",0),"cyclic recipe paths are rejected before state or requests");
  check(!smmMuseumCreateOwned(1,$item[seal tooth],"",21),"recipe depth is bounded");
  check(!smmMuseumCreateOwned(0,$item[seal tooth],"",0) && !museumSafeCreate(-1,$item[seal tooth]),"invalid recipe batches refuse");

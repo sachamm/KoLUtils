@@ -9,6 +9,7 @@ boolean museumSafeCreate(int quantity, item it);
 boolean museumSafeUse(int quantity, item it);
 boolean smmMuseumMaySpend(item it, int quantity);
 boolean smmMuseumFoldSourcesSpare(item into);
+string smmMuseumGuardMacro(string macro);
 
 
 /*
@@ -227,6 +228,47 @@ string smmRPGuardMacro(string macro,string owner,SmmRPResource [string] resource
 		guarded+=command+";";
 	}
 	return guarded;
+}
+
+record SmmMuseumMacroUse {
+ boolean valid;
+ boolean repeats;
+ int [item] uses;
+};
+SmmMuseumMacroUse smmMuseumMacroUses(string macro) {
+ SmmMuseumMacroUse result; result.valid=true;
+ macro=replace_all(create_matcher("(?m)^\\s*#[^\\r\\n]*(?:\\r?\\n|$)",macro),"");
+ macro=replace_string(replace_string(replace_string(macro,"\r\n",";"),"\n",";"),"\r",";");
+ result.repeats=create_matcher("(?i)(?:^|;)\\s*(?:repeat|goto|while|sub|call)\\b",macro).find();
+ foreach i, command in macro.split_string(";") {
+  matcher useItem=create_matcher("(?i)^\\s*(?:use|item)\\b(.*?)\\s*$",command);
+  if (!useItem.find()) continue;
+  string body=replace_all(create_matcher("^\\s+|\\s+$",useItem.group(1)),"");
+  item direct;
+  // Numeric Funkslinging pairs are not a number with punctuation stripped.
+  boolean pair=create_matcher("^[0-9]+\\s*,\\s*[0-9]+$",body).find();
+  if (!pair && body!="") direct=to_item(body);
+  if (direct!=$item[none]) result.uses[direct]+=1;
+  else {
+   string [int] parts=body.split_string(",");
+   if (count(parts)!=2) { result.valid=false; return result; }
+   foreach j, part in parts {
+    item it=to_item(replace_all(create_matcher("^\\s+|\\s+$",part),""));
+    if (it==$item[none]) { result.valid=false; return result; }
+    result.uses[it]+=1;
+   }
+  }
+ }
+ return result;
+}
+
+boolean smmMuseumMacroReady(SmmMuseumMacroUse use,int [item] physical,int [item] spare,boolean [item] reusable) {
+ if (!use.valid) return false;
+ foreach it, quantity in use.uses {
+  if (reusable[it]) { if (physical[it]<1) return false; continue; }
+  if (quantity>max(0,spare[it]) || (use.repeats && spare[it]<physical[it])) return false;
+ }
+ return true;
 }
 string kForceDressupKey = "_smm.DressupForce";
 string kDressupLocationKey = "_smm.DressupLocation";
@@ -1775,6 +1817,8 @@ string executeScript(string script) {
 	if (script != "") {
 		script=smmRPGuardMacro(script,smmRPOwner(),smmRPLiveResources(),smmRPReservations());
 		if (script.starts_with("abort Resource planner:")) abort(script);
+		script=smmMuseumGuardMacro(script);
+		if (script.starts_with("abort Museum:")) abort(script);
 		print("executing script: " + script, "blue");
 		return visit_url("fight.php?action=macro&macrotext=" + url_encode(script), true, true);
 	}
@@ -4865,6 +4909,20 @@ int smmMuseumReservedCopies(item it, boolean allowLookup) {
 
 int smmMuseumReservedCopies(item it) {
 	return smmMuseumReservedCopies(it, true);
+}
+
+string smmMuseumGuardMacro(string macro) {
+ if (get_property("smm.IR.museum")=="false") return macro;
+ SmmMuseumMacroUse use=smmMuseumMacroUses(macro);
+ int [item] physical; int [item] spare; boolean [item] reusable;
+ foreach it, quantity in use.uses {
+  physical[it]=item_amount(it); reusable[it]=it.reusable;
+  int reserve=smmMuseumReservedCopies(it,false); // never ask the Museum during combat
+  spare[it]=max(0,min(physical[it],smmMuseumOwnedCopies(it)-reserve));
+  spare[it]=min(spare[it],max(0,physical[it]-get_property("smm.IR.museumHold."+it.to_int()).to_int()));
+ }
+ return smmMuseumMacroReady(use,physical,spare,reusable) ? macro
+  : "abort Museum: combat macro needs unreserved owned items and bounded uses;";
 }
 
 // True when quantity copies can be spent without touching the Museum reserve.
