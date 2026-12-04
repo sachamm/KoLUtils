@@ -169,6 +169,7 @@ boolean smmRPOwns(string kind, string name) {
     }
     if (kind == "workshed") return get_workshed() == to_item(name);
     if (kind == "campground") return get_campground() contains to_item(name);
+    if (kind == "clan") return available_amount($item[Clan VIP Lounge key])>0 && get_clan_lounge()[to_item(name)]>0;
     return false;
 }
 
@@ -262,6 +263,7 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"scrapbook.charges","Scrapbook charges","scrapbookCharges",0,"balance","item","familiar scrapbook");
     smmRPPool(p,"embers","Sept-Embers","availableSeptEmbers",0,"balance","item","Sept-Ember Censer");
     smmRPPool(p,"leaves.fights","Burning-leaf fights","_leafMonstersFought",5,"used","campground","A Guide to Burning Leaves");
+    smmRPPool(p,"photo.effects","Photo Booth effects","_photoBoothEffects",3,"used","clan","photo booth sized crate");
     smmRPPool(p,"catalog.credits","2002 catalog credits","availableMrStore2002Credits",0,"balance","item","2002 Mr. Store Catalog");
     smmRPPool(p,"taker.spice","TakerSpace spices","takerSpaceSpice",0,"balance","workshed","TakerSpace letter of Marque");
     smmRPPool(p,"taker.rum","TakerSpace rum","takerSpaceRum",0,"balance","workshed","TakerSpace letter of Marque");
