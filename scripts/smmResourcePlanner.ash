@@ -168,6 +168,7 @@ boolean smmRPOwns(string kind, string name) {
         return sk != $skill[none] && have_skill(sk);
     }
     if (kind == "workshed") return get_workshed() == to_item(name);
+    if (kind == "campground") return get_campground() contains to_item(name);
     return false;
 }
 
@@ -260,6 +261,7 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"kgb.darts","Briefcase darts","_kgbTranquilizerDartUses",3,"used","item","Kremlin's Greatest Briefcase");
     smmRPPool(p,"scrapbook.charges","Scrapbook charges","scrapbookCharges",0,"balance","item","familiar scrapbook");
     smmRPPool(p,"embers","Sept-Embers","availableSeptEmbers",0,"balance","item","Sept-Ember Censer");
+    smmRPPool(p,"leaves.fights","Burning-leaf fights","_leafMonstersFought",5,"used","campground","A Guide to Burning Leaves");
     smmRPPool(p,"catalog.credits","2002 catalog credits","availableMrStore2002Credits",0,"balance","item","2002 Mr. Store Catalog");
     smmRPPool(p,"taker.spice","TakerSpace spices","takerSpaceSpice",0,"balance","workshed","TakerSpace letter of Marque");
     smmRPPool(p,"taker.rum","TakerSpace rum","takerSpaceRum",0,"balance","workshed","TakerSpace letter of Marque");
