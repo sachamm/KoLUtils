@@ -60,7 +60,7 @@ checks hatchling classification against Mafia data, positive combat-page
 recognition, and skill selection when the highest-priority enabling gear cannot
 be used, plus acquisition limits, scoped restoration, daily counters,
 FantasyRealm progress, banishes, outfit constraints and loot estimates. The
-2026-12-03 suite passes 140 checks against r29462. Test output and runtime files
+2026-12-04 integrated suite passes 354 checks against r29462 and r29502. Test output and runtime files
 are ignored by Git. These checks do not establish live daily acceptance.
 
 `isFightPage` requires a combat form or continuation link; ordinary noncombats
@@ -379,3 +379,165 @@ an active MP reservation they retain their existing eligibility behavior.
 The guarded December 3 live check confirmed all five native balances and
 temporary MP/adventure holds, including a blocked affordable buff. It
 restored the ledger and owner without spending any gameplay resources.
+
+Shared consumption helpers (`museumSafeEat`, `museumSafeDrink`,
+`museumSafeOverdrink`, `museumSafeChew` and `consume`) check the full quantity
+against other owners' stomach, liver and spleen holds before consumption or
+helper preparation. `smmRPItemCosts` supplies native positive organ sizes;
+`smmRPAllowedUses` checks several pools without multiplying large costs.
+Absent a hold, native eligibility and deliberate overdrinking behave as before.
+`smmRPUseSkill` and `use_skill_if_needed` honor MP and mapped daily-source
+holds. Monodent lightning also checks its paid-adventure cost. These checks
+apply at the shared helper boundary; direct native calls need their own gate.
+
+All shared direct casts now pass through `smmRPUseSkill`; its native overload
+shapes are preserved, including the single-skill response page used for
+encounter-limit checks. Mood and MP burning preserve external MP holds.
+`executeScript` also fences explicit macro skills: full straight-line setup
+costs must fit, and an MP check immediately precedes each cast on the server,
+including repeated casts. Repeated/subroutine daily-charge macros with an
+external hold are refused because their use count is unbounded. Conditional
+branches are priced conservatively. Unknown skill expressions refuse under
+applicable holds. Without holds macro text is unchanged. Direct native macro
+submission outside this helper is outside this boundary.
+
+Logged-out validation passes 204 utility mechanics checks, including repeated
+MP casts, shared daily charges and unchanged caller snapshots.
+
+Banish costs now use Mafia's native banisher metadata, including paid turns
+for Batter Up, Patriotic Screech, Monodent lightning and Heartstone. Asdon fuel,
+fury, Snokebomb charges and ring charges are shared pools. `banish.slot.<skill
+id>` is an exclusive reusable overwrite permission: reserve its one unit to
+protect that banisher's existing FIFO monster/phylum records from another
+owner, and explicitly release it when finished. This is source ownership,
+not invented ownership of a particular native FIFO entry; finishing a worker
+does not silently release the permission.
+
+Expiry calculations use native post-cast durations and each target's own
+record. A different target's newer record cannot extend a banish, and an
+expired first record cannot hide a later active one. The implementation follows
+[Mafia's banisher metadata](https://github.com/kolmafia/kolmafia/blob/main/src/main/java/net/sourceforge/kolmafia/session/BanishManager.java).
+The utility suite passes 217 checks on both current r29502 and pinned r29462.
+
+Museum-safe creation now prepares owned ingredient chains explicitly, with
+cycle/depth and batch-overflow guards. Every intermediate and final recipe
+rechecks its complete inputs against Museum reserves; a newly made collectible
+intermediate may be retained instead of being consumed by an upgrade. Automatic
+mall/NPC/coinmaster/closet/storage/shop/stash sourcing and `buyScript` are disabled
+for the chain and restored in `finally`. Missing base inputs or recipes with no
+ordinary ingredient data refuse rather than delegate acquisition. Creation
+still uses native recipe quantities conservatively; this is stock protection,
+not an economic optimizer for every crafting method. The offline utility suite
+now passes 222 checks, using an injected settings boundary because logged-out
+Mafia does not retain user preference writes.
+
+Cooler Yeti XP is now a shared `yeti.xp` pool. Owners can hold XP for another
+consumer; the diet's preparation checks that spendable balance before selecting
+a menu option. This pool is unknown while logged out, like other character
+resources.
+
+Nested lease settlement now excludes consumption already observed by child
+workers, including children with the same owner. Each lease snapshots a
+per-epoch observation counter; its final resource delta releases only the
+unattributed remainder. Refills and unknown states retain conservative holds
+rather than manufacturing negative use. Nested leases still finish in stack
+order. Four regression cases bring the utility fixture to 226 checks.
+
+Combat macros submitted through `executeScript` now preflight item use as well
+as skills. The parser counts straight-line and Funkslinging uses together;
+conditional branches are conservatively counted. Only inventory above cached
+Museum reserves and earmarks may be consumed. Unknown ranks cannot spend their
+copies, repeated consumables with protected stock need a bounded worker, and
+owned reusable tools remain usable. No Museum request or acquisition occurs in
+the combat gate. This does not intercept native or external macro submissions.
+Seven new parser/allocation cases bring the utility fixture to 233 checks.
+
+The banish planner now compares complete explicit horizons. `SmmRPBanishNeed`
+provides a named monster, horizon and valued benefit; `SmmRPBanishSource`
+provides current duration/charges, cast price, overwritten-record opportunity
+cost and native resource costs. Every candidate charges repeated casts across
+the horizon while holding the source's one overwrite permission once. Sources
+compete across targets in the same bounded solve, and other owners' holds apply.
+No refill, future cooldown recovery or speculative setup capacity is generated.
+
+`smmBanishSources(prices)` adapts currently castable, equipped, mapped native
+monster banishers. Explicitly valued per-cast and displacement prices are
+required, including intentional zeroes. Phylum-overlap benefits and unmapped
+preparatory consumption are excluded. The scope is one concurrent assignment
+per source for a bounded block; it does not optimize arbitrary future FIFO
+replacement schedules. The utility fixture passes 238 checks on current r29502
+and pinned r29462, including the duration-assignment greedy trap.
+
+The underwater helper now exposes `familiarBreatheWaterTurns(familiar)` so a
+planner can distinguish an intrinsically aquatic familiar from a short-lived
+breathing effect. The legacy boolean helper keeps the same semantics. The
+utility suite passes 239 checks, including full-horizon intrinsic breathing.
+
+Callers can install the interpreter-local `smmAcquisitionBuyAdapter` typed
+callback `(int quantity, item it, int limit) -> int purchased` for cooperative
+purchase enforcement. `newAcquire`, `fullAcquire`, finished-item retrieval,
+Museum replenishment, store deficits, specials and Asdon fuel purchases then
+use explicit policy buys without an implicit sourcing fallback. Owned moves
+remain allowed; the callback handles the exact remaining deficit and may refuse
+or partially fill it. Install/restore it in `try/finally`; nested callback
+reentry refuses. Empty adapters preserve standalone behavior. The main daily
+runner supplies a shared-budget/average-price policy and clears it for plain
+garbo. Asdon fueling now retains the purchased item's identity through the
+request, protects Museum stock and stops on no fuel progress. The mechanics
+fixture passes 244 offline checks.
+
+`smmBanishTimeline.ash` adds a bounded pure forecast for explicit timed banish
+opportunities, native FIFO queues, expiring records and overlapping phyla.
+It compares normalized encounter returns, models free and paid cast timing,
+protects other owners' holds, and retains an ordered replayable plan. Initial
+outside-block retained values and complete stable encounter forecasts must be
+supplied; no game actions or future capacity are invented. `smmBTNativeSource`
+reads supported native queue/type/duration/reset metadata. The main repository
+provides the read-only `resources banish-timeline` command and input schema.
+
+`smmRPMarginals` computes the loss from removing one unreserved unit by
+reoptimizing the whole competing plan. Economic and collection-objective deltas
+are separate. Both searches must establish an optimum; incomplete competing
+values/capacities and unmodeled resources remain unknown. The function copies
+physical resource records and never changes reservations. The main resource CLI
+and daily audit expose this model-derived report. The mechanics suite passes
+260 offline checks.
+
+`smmResourcePreparation.ash` forecasts complete ordered free preparations before
+an economic block. Shared inputs, capped outputs, explicit opportunity costs and
+owner holds constrain each alternative; preparation and allocation share a
+search bound. Future supplies never mutate physical resources or reservations.
+`smmRPNativePreparations` models already-equipped bat-wing MP rests using native
+remaining uses and maximum MP, requiring an explicit known opportunity price.
+The main `resources setup-plan` command is read-only and requires observation
+and replanning before future capacity can be spent. Paid or collection-financed
+setup needs a separate model. The utility fixture passes 268 offline checks.
+
+Spacegate energy reads require a native terminal energy count or the native
+undialed form. Unreadable/access-error pages remain unknown and abort rather
+than manufacturing 20 turns or exhaustion from cached coordinates. Six terminal cases cover these reads.
+
+The shared Lucky helpers expose four guaranteed simple item rewards and their
+quantities. Selection excludes locked/unsupported zones and preserves explicit
+Oasis hydration work. The main route and incidental redirects share this table;
+no arbitrary historical quest values become automatic destinations. Eight cases cover selection and quantities.
+
+`smmAcquisitionCraftAdapter` is an interpreter-local `(quantity,item)->boolean`
+preflight for owned-input crafting. It runs before ingredient preparation and
+immediately before native creation, rejects callback reentry, and restores its
+guard on exit. Empty adapters preserve standalone behavior. Scoped crafting
+also disables automatic box-servant repair alongside sourcing preferences.
+The main daily interpreter installs a known-free-method policy; plain garbo
+clears both cooperative adapters. The mechanics fixture passes 288 checks.
+
+Mumming uses native costume IDs and exact per-familiar modifier expressions.
+It skips unavailable familiars/trunks and costumes already used elsewhere,
+checks native costume/familiar receipts and unchanged turns, adventures, cash
+and MP, and refuses unexpected encounter boundaries. The main breakfast
+wrapper restores its original familiar on every exit. The mechanics fixture
+passes 292 offline checks.
+The integrated planner accepts named banish hold pools as aliases of the native
+`banish.slot.<skill id>` overwrite permission. A hold through either API protects
+the entire source from another owner; native FIFO queue positions are not
+independent reservable objects. Skill costs use the canonical permission once.
+The integrated mechanics fixture passes 354 checks on both supported revisions.

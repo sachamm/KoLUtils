@@ -1,14 +1,56 @@
 since r26249;
 import <smmResourcePlanner.ash>
+import <smmBanishTimeline.ash>
+import <smmResourcePreparation.ash>
 import <smmValue.ash>
 
 string __smm_utils_version = "1.0";
+
+// Interpreter-local cooperative boundary. The caller installs and restores
+// its typed callback; an empty adapter preserves standalone native behavior.
+string smmAcquisitionBuyAdapter;
+string smmAcquisitionCraftAdapter;
+boolean smmAcquisitionBuying;
+boolean smmAcquisitionCrafting;
+boolean smmAcquisitionMayCreate(int quantity,item product) {
+ if (quantity<1 || product==$item[none] || smmAcquisitionCrafting) return false;
+ if (smmAcquisitionCraftAdapter=="") return true;
+ try {
+  smmAcquisitionCrafting=true;
+  string adapter=smmAcquisitionCraftAdapter;
+  return call boolean adapter(quantity,product);
+ } finally { smmAcquisitionCrafting=false; }
+}
+int smmAcquisitionBuy(int quantity,item it,int limit) {
+ if (quantity<1 || it==$item[none] || limit<0 || smmAcquisitionBuying) return 0;
+ if (smmAcquisitionBuyAdapter=="") return buy(quantity,it,limit);
+ int acquired;
+ try {
+  smmAcquisitionBuying=true;
+  string adapter=smmAcquisitionBuyAdapter;
+  acquired=call int adapter(quantity,it,limit);
+ } finally { smmAcquisitionBuying=false; }
+ return max(0,min(quantity,acquired));
+}
+
+boolean smmAcquisitionRetrieve(int quantity,item it) {
+ if (quantity<1 || it==$item[none]) return false;
+ if (smmAcquisitionBuyAdapter=="") return retrieve_item(quantity,it);
+ int missing=max(0,quantity-item_amount(it));
+ if (missing>0 && closet_amount(it)>0) take_closet(min(missing,closet_amount(it)),it);
+ missing=max(0,quantity-item_amount(it));
+ if (missing>0 && can_interact() && storage_amount(it)>0) take_storage(min(missing,storage_amount(it)),it);
+ missing=max(0,quantity-item_amount(it));
+ if (missing>0 && it.tradeable) smmAcquisitionBuy(missing,it,0);
+ return item_amount(it)>=quantity;
+}
 
 // Museum guards, defined with smmMuseumSaleQuantity below
 boolean museumSafeCreate(int quantity, item it);
 boolean museumSafeUse(int quantity, item it);
 boolean smmMuseumMaySpend(item it, int quantity);
 boolean smmMuseumFoldSourcesSpare(item into);
+string smmMuseumGuardMacro(string macro);
 
 
 /*
@@ -196,6 +238,78 @@ int smmListedSkillMPCost(string macro) {
 	int result;
 	foreach i, cast in smmListedMacroSkills(macro) if (cast!=$skill[none]) result+=mp_cost(cast);
 	return result;
+}
+
+string smmRPGuardMacro(string macro,string owner,SmmRPResource [string] resources,SmmRPReservation [int] holds) {
+	boolean relevant;
+	foreach i, hold in holds if (hold.owner!=owner && hold.units>0 && !hold.resource.starts_with("organ.")) relevant=true;
+	if (!relevant) return macro;
+	macro=replace_all(create_matcher("(?m)^\\s*#[^\\r\\n]*(?:\\r?\\n|$)",macro),"");
+	macro=replace_string(replace_string(replace_string(macro,"\r\n",";"),"\n",";"),"\r",";");
+	int heldMP=smmRPReservedForOthers("mp.current",owner,holds);
+	int [string] remaining;
+	foreach id, pool in resources remaining[id]=smmRPSpendable(id,owner,resources,holds);
+	boolean loops=create_matcher("(?i)(?:^|;)\\s*(?:repeat|goto|while|sub|call)\\b",macro).find();
+	string guarded;
+	foreach i, command in split_string(macro,";") {
+		matcher cast=create_matcher("(?i)^\\s*skill\\s+(.+?)\\s*$",command);
+		if (cast.find()) {
+			skill sk=cast.group(1).to_skill();
+			if (sk==$skill[none]) return "abort Resource planner: unrecognized skill in a reserved macro;";
+			foreach id, cost in smmRPSkillCosts(sk) {
+				if (cost<1 || smmRPReservedForOthers(id,owner,holds)==0) continue;
+				if (id!="mp.current" && loops) return "abort Resource planner: repeated daily-resource skill needs a bounded worker;";
+				if (remaining[id]<cost) return "abort Resource planner: macro would spend held "+id+";";
+				remaining[id]-=cost;
+			}
+			// This server-side guard is inside the loop/conditional, immediately
+			// before each cast, so repetition cannot cross an MP hold.
+			if (heldMP>0 && mp_cost(sk)>0) guarded+="abort mpbelow "+(heldMP+mp_cost(sk))+";";
+		}
+		guarded+=command+";";
+	}
+	return guarded;
+}
+
+record SmmMuseumMacroUse {
+ boolean valid;
+ boolean repeats;
+ int [item] uses;
+};
+SmmMuseumMacroUse smmMuseumMacroUses(string macro) {
+ SmmMuseumMacroUse result; result.valid=true;
+ macro=replace_all(create_matcher("(?m)^\\s*#[^\\r\\n]*(?:\\r?\\n|$)",macro),"");
+ macro=replace_string(replace_string(replace_string(macro,"\r\n",";"),"\n",";"),"\r",";");
+ result.repeats=create_matcher("(?i)(?:^|;)\\s*(?:repeat|goto|while|sub|call)\\b",macro).find();
+ foreach i, command in macro.split_string(";") {
+  matcher useItem=create_matcher("(?i)^\\s*(?:use|item)\\b(.*?)\\s*$",command);
+  if (!useItem.find()) continue;
+  string body=replace_all(create_matcher("^\\s+|\\s+$",useItem.group(1)),"");
+  item direct;
+  // Numeric Funkslinging pairs are not a number with punctuation stripped.
+  boolean pair=create_matcher("^[0-9]+\\s*,\\s*[0-9]+$",body).find();
+  if (!pair && body!="") direct=to_item(body);
+  if (direct!=$item[none]) result.uses[direct]+=1;
+  else {
+   string [int] parts=body.split_string(",");
+   if (count(parts)!=2) { result.valid=false; return result; }
+   foreach j, part in parts {
+    item it=to_item(replace_all(create_matcher("^\\s+|\\s+$",part),""));
+    if (it==$item[none]) { result.valid=false; return result; }
+    result.uses[it]+=1;
+   }
+  }
+ }
+ return result;
+}
+
+boolean smmMuseumMacroReady(SmmMuseumMacroUse use,int [item] physical,int [item] spare,boolean [item] reusable) {
+ if (!use.valid) return false;
+ foreach it, quantity in use.uses {
+  if (reusable[it]) { if (physical[it]<1) return false; continue; }
+  if (quantity>max(0,spare[it]) || (use.repeats && spare[it]<physical[it])) return false;
+ }
+ return true;
 }
 string kForceDressupKey = "_smm.DressupForce";
 string kDressupLocationKey = "_smm.DressupLocation";
@@ -1176,6 +1290,9 @@ int historicalArbitrageProfit(item it) {
 int newAcquire(item anItem, int target, int priceLimit) {
 	assert(anItem != $item[none], "newAcquire: invalid item: " + anItem);
 	assert(target > 0, "newAcquire: invalid target number: " + target + " for item " + anItem);
+	// The cooperative policy permits an explicit finished-item purchase only;
+	// recursive sourcing, recipe fees and paid creation need separate models.
+	if (smmAcquisitionBuyAdapter!="") return smmAcquisitionBuy(target,anItem,max(0,priceLimit));
 	print("newly acquire " + target + "X " + anItem + " @ not more than " + priceLimit, "green");
 
 	float kSlop = 1.05;
@@ -1251,7 +1368,7 @@ int newAcquire(item anItem, int target, int priceLimit) {
 			//print("trying to buy remaining " + needed + " @ " + buyPrice + ", already considered crafting @ " + acquireCost);
 			// BUY
 			if (needed > 0)
-				buy(anItem, needed, priceLimit * kSlop);
+				smmAcquisitionBuy(needed, anItem, priceLimit * kSlop);
 
 			invAmount = item_amount(anItem);
 			acquiredThisPass = invAmount - startAmount;
@@ -1300,6 +1417,18 @@ boolean fullAcquireWithoutConfirmation(int unitCost, int needed, int maxAcquireC
 }
 
 int fullAcquire(item anItem, int target, int maxAcquireCost) {
+	if (smmAcquisitionBuyAdapter!="") {
+		if (item_amount(anItem)+equipped_amount(anItem)+familiar_equipped_amount(anItem)>=target) return target;
+		// Owned moves and an explicit deficit buy, with no native fallback.
+		int before=item_amount(anItem);
+		int needed=max(0,target-before);
+		if (needed>0 && closet_amount(anItem)>0) take_closet(min(needed,closet_amount(anItem)),anItem);
+		needed=max(0,target-item_amount(anItem));
+		if (needed>0 && can_interact() && storage_amount(anItem)>0) take_storage(min(needed,storage_amount(anItem)),anItem);
+		needed=max(0,target-item_amount(anItem));
+		if (needed>0 && anItem.tradeable) smmAcquisitionBuy(needed,anItem,max(0,maxAcquireCost));
+		return min(target,item_amount(anItem));
+	}
 	float kSlop = 1.05;
 	int equippedAmount = equipped_amount(anItem);
 	int familiarEquippedAmount = familiar_equipped_amount(anItem); // familiars holding the equipment but NOT our current familiar, which will be caught by equippedAmount
@@ -1361,7 +1490,7 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 	// try the built-in retrieve_item LAST, as this doesn't check for the cheapest way to acquire before doing it
 	// but will buy from coinmasters correctly
 	if (needed > 0) {
-		retrieve_item(target, anItem);
+		smmAcquisitionRetrieve(target, anItem);
 		invAmount = item_amount(anItem);
 		needed = target - invAmount;
 	}
@@ -1403,7 +1532,7 @@ int preferNewAcquire(item acquireItem, int targetAmt, int maxCost) {
 int preferExistingAcquire(item acquireItem, int targetAmt, int maxCost) {
 	int startingInv = item_amount(acquireItem);
 
-	if (retrieve_item(acquireItem, targetAmt))
+	if (smmAcquisitionRetrieve(targetAmt, acquireItem))
 		return targetAmt;
 
 	return item_amount(acquireItem) - startingInv;
@@ -1742,6 +1871,10 @@ void unequipAll() {
 // executes the given Custom Combat Script
 string executeScript(string script) {
 	if (script != "") {
+		script=smmRPGuardMacro(script,smmRPOwner(),smmRPLiveResources(),smmRPReservations());
+		if (script.starts_with("abort Resource planner:")) abort(script);
+		script=smmMuseumGuardMacro(script);
+		if (script.starts_with("abort Museum:")) abort(script);
 		print("executing script: " + script, "blue");
 		return visit_url("fight.php?action=macro&macrotext=" + url_encode(script), true, true);
 	}
@@ -2290,6 +2423,9 @@ boolean smmMoodCanCast(int mp,int reserve,int quantity,int cost) {
 }
 
 void smmMoodExecute(int reserve,boolean bounded) {
+    SmmRPReservation [int] holds=smmRPReservations();
+    reserve=max(reserve,smmRPReservedForOthers("mp.current",smmRPOwner(),holds));
+    if (count(holds)>0) bounded=true;
 	if (!bounded) {
 		if (!cli_execute("mood execute")) print("moodExecute: the native mood did not finish; continuing after its reported failure.","orange");
 	} else {
@@ -2302,7 +2438,7 @@ void smmMoodExecute(int reserve,boolean bounded) {
 				print("moodExecute: preserving "+reserve+" MP; cannot afford "+action.cast,"orange");
 				continue;
 			}
-			if (!smmCast(action.quantity,action.cast)) print("moodExecute: could not cast "+action.cast,"orange");
+			if (!smmRPUseSkill(action.quantity,action.cast)) print("moodExecute: could not cast "+action.cast,"orange");
 		}
 		if (unsupported>0) print("moodExecute: left "+unsupported+" nonstandard mood actions to ordinary mood processing; they have no bounded MP model.","gray");
 	}
@@ -2316,7 +2452,7 @@ void smmMoodExecute(int reserve,boolean bounded) {
 		if (activeFacialExpression() == $skill[none] && expression!=$skill[none] && have_skill(expression)) {
 			if (!smmMoodCanCast(my_mp(),reserve,1,mp_cost(expression)))
 				print("moodExecute: not enough unreserved MP to fill facial expression with " + expression, "red");
-			else if (!use_skill(1, expression))
+			else if (!smmRPUseSkill(1, expression))
 				print("moodExecute: could not fill facial expression with " + expression, "red");
 		}
 
@@ -2330,7 +2466,7 @@ void smmMoodExecute(int reserve,boolean bounded) {
 					print("moodExecute: not enough mp to fill song space with " + buffSkill, "red");
 					continue;
 				}
-				if (use_skill(1, buffSkill))
+				if (smmRPUseSkill(1, buffSkill))
 					songSpace--;
 				else
 					print("moodExecute: could not fill song space with " + buffSkill, "red");
@@ -2339,7 +2475,7 @@ void smmMoodExecute(int reserve,boolean bounded) {
 
 		// SOUL SAUCE
 		if (my_soulsauce() >= 95) {
-			if (!use_skill(1, defaultSoulsauce())) print("moodExecute: could not spend soul sauce on " + defaultSoulsauce(), "red");
+			if (!smmRPUseSkill(1, defaultSoulsauce())) print("moodExecute: could not spend soul sauce on " + defaultSoulsauce(), "red");
 		}
 	}
 }
@@ -2506,12 +2642,12 @@ boolean burnHP(int buffTurns) {
 				int numberOfCasts = min(castAccumulator, floor(my_hp() / 30.0));
 				print("casting " + aSkill + " " + numberOfCasts + " times", "blue");
 
-				success = use_skill(numberOfCasts, aSkill) && success;
+				success = smmRPUseSkill(numberOfCasts, aSkill) && success;
 				castAccumulator -= numberOfCasts;
 
 				// recover HP only if we have more casting to do
 				if (castAccumulator > 0)
-					success = success && use_skill(1, $skill[Cannelloni Cocoon]); // won't cast unless the bloody skill cast was successful
+					success = success && smmRPUseSkill(1, $skill[Cannelloni Cocoon]); // won't cast unless the bloody skill cast was successful
 
 				if (!success)
 					return false;
@@ -2541,7 +2677,7 @@ void hpMood() {
 		}
 
 		if (lowestBloodyEffectDuration < 1000)
-			use_skill(lowestBloodySkill);
+			smmRPUseSkill(lowestBloodySkill);
 	}
 }
 
@@ -2602,6 +2738,8 @@ void burnMP(int burnAmount) {
 	if (currentMood == "" || currentMood == kNoMood)
 		return;
 
+	int heldMP=smmRPReservedForOthers("mp.current",smmRPOwner(),smmRPReservations());
+	if (heldMP>0) burnAmount=-max(heldMP,burnMPTarget(burnAmount,my_mp()));
 	int targetMP = burnMPTarget(burnAmount, my_mp());
 
 	// The reserve comes first. Under it, the mood is not run here: KoLmafia runs
@@ -2627,6 +2765,12 @@ void burnMP(int burnAmount) {
 		burnAmount -= (mpBefore - my_mp());
 		if (burnAmount <= 0)
 			return;
+	}
+	// Native bulk burning invokes its own casts and CLI hooks. While any
+	// reservation exists, only the checked mood casts above are authorized.
+	if (count(smmRPReservations())>0) {
+		print("burnMP: deferred native bulk burning while shared resources are reserved","blue");
+		return;
 	}
 
 	// then, switch to the default mood and "burn" all mp on that -- this should get us to about 1000 adv of each effect in the default mood
@@ -2655,14 +2799,14 @@ void burnMP(int burnAmount) {
 	}
 
 	// burn as much of the rest as we can on Gygaxian Libram
-	while (have_skill($skill[Summon Dice]) && (my_mp() - mp_cost($skill[Summon Dice])) > targetMP && use_skill(1, $skill[Summon Dice]));
+	while (have_skill($skill[Summon Dice]) && (my_mp() - mp_cost($skill[Summon Dice])) > targetMP && smmRPUseSkill(1, $skill[Summon Dice]));
 
 	// if we still have mp to burn here, dump it all on one buff to avoid wasting it -- this also makes future burning quicker since it will have 1 less buff to top up
 // 	if (targetMP == 0 || my_mp() > smm_abs(targetMP)) {
 // 		sort defaultMoodSkills by have_effect(value.to_effect());
 // 		foreach i, aSkill in defaultMoodSkills
 // 			if (have_effect(aSkill.to_effect()) > 1000 && mp_cost(aSkill) > 0 && have_skill(aSkill)) {
-// 				use_skill(floor((my_mp() - targetMP) / to_float(mp_cost(aSkill))), aSkill);
+// 				smmRPUseSkill(floor((my_mp() - targetMP) / to_float(mp_cost(aSkill))), aSkill);
 // 				break;
 // 			}
 // 	}
@@ -2701,7 +2845,7 @@ void ensure_not_beaten_up() {
 	// Reserve hot-tub soaks for effects such as Coated in Slime. Do not let
 	// casting an unavailable cure trigger implicit MP recovery or purchases.
 	skill cure=$skill[Tongue of the Walrus];
-	if (have_skill(cure) && my_mp()>=mp_cost(cure)) use_skill(1,cure);
+	if (have_skill(cure) && my_mp()>=mp_cost(cure)) smmRPUseSkill(1,cure);
 	if (isBeatenUp()) print("Beaten Up remains: Tongue of the Walrus could not cure it with MP on hand; hot-tub soaks are reserved.","orange");
 }
 
@@ -2753,19 +2897,21 @@ boolean ensureNotDebuffed() {
 // heal up to the given hp or higher
 void haveAtLeastHP(int minHP) {
 	int cocoCasts = floor(minHP / 1000.0);
-	use_skill(cocoCasts, $skill[Cannelloni Cocoon]);
+	smmRPUseSkill(cocoCasts, $skill[Cannelloni Cocoon]);
 
 	while (my_hp() < minHP && my_hp() < my_maxhp()) {
+		int hpBefore=my_hp();
 		int hp_needed = minHP - my_hp();
 		if (hp_needed <= 10 && my_mp() >= 6)
-			use_skill($skill[Lasagna Bandages]);
+			smmRPUseSkill($skill[Lasagna Bandages]);
 // 		else if (hp_needed <= 30 && my_mp() >= 10) // this removes Beaten Up when we most need it (Pirate Realm, Fantasy Realm)
-// 			use_skill($skill[Tongue of the Walrus]);
+// 			smmRPUseSkill($skill[Tongue of the Walrus]);
 		else if (my_mp() < 20)
 			abort("don't have mp to heal");
 		else
-			// use_skill(ceil(hp_needed/kCocoonHealing)), $skill[Cannelloni Cocoon]); // SHOULD WORK but borks mafia itself!!
-			use_skill($skill[Cannelloni Cocoon]);
+			// smmRPUseSkill(ceil(hp_needed/kCocoonHealing)), $skill[Cannelloni Cocoon]); // SHOULD WORK but borks mafia itself!!
+			smmRPUseSkill($skill[Cannelloni Cocoon]);
+		if (my_hp()<=hpBefore) abort("Healing made no HP progress; check skill availability and resource reservations.");
 	}
 }
 
@@ -3303,7 +3449,7 @@ string takeAction(ActionRecord theAction) {
 	else if (theAction.pickpocket)
 		return steal();
 	else if (theAction.skillToUse != $skill[none])
-		return use_skill(theAction.skillToUse);
+		return smmRPUseSkill(theAction.skillToUse);
 	else if (theAction.item2ToUse == $item[none])
 		return throw_item(theAction.itemToUse);
 	else
@@ -4862,6 +5008,20 @@ int smmMuseumReservedCopies(item it) {
 	return smmMuseumReservedCopies(it, true);
 }
 
+string smmMuseumGuardMacro(string macro) {
+ if (get_property("smm.IR.museum")=="false") return macro;
+ SmmMuseumMacroUse use=smmMuseumMacroUses(macro);
+ int [item] physical; int [item] spare; boolean [item] reusable;
+ foreach it, quantity in use.uses {
+  physical[it]=item_amount(it); reusable[it]=it.reusable;
+  int reserve=smmMuseumReservedCopies(it,false); // never ask the Museum during combat
+  spare[it]=max(0,min(physical[it],smmMuseumOwnedCopies(it)-reserve));
+  spare[it]=min(spare[it],max(0,physical[it]-get_property("smm.IR.museumHold."+it.to_int()).to_int()));
+ }
+ return smmMuseumMacroReady(use,physical,spare,reusable) ? macro
+  : "abort Museum: combat macro needs unreserved owned items and bounded uses;";
+}
+
 // True when quantity copies can be spent without touching the Museum reserve.
 // For tradeable items, first gets enough fresh copies to leave the reserve intact.
 boolean smmMuseumMaySpend(item it, int quantity) {
@@ -4869,7 +5029,7 @@ boolean smmMuseumMaySpend(item it, int quantity) {
 	int reserved = smmMuseumReservedCopies(it);
 	if (reserved <= 0) return true;
 	if (it.tradeable && smmMuseumOwnedCopies(it) - reserved < quantity)
-		retrieve_item(quantity + reserved, it);
+		smmAcquisitionRetrieve(quantity + reserved, it);
 	if (smmMuseumOwnedCopies(it) - reserved >= quantity) return true;
 	print("Museum: keeping " + reserved + " " + it + " for the Display Case (#1 target), so not spending " + quantity
 		+ ". Set smm.IR.museumSpend." + it.to_int() + "=true to allow it.", "orange");
@@ -4899,20 +5059,55 @@ boolean smmOrganMaySpend(string pool, int free, int need) {
 	return false;
 }
 
-boolean museumSafeEat(int quantity, item it) {
-	return smmMuseumMaySpend(it, quantity) && smmOrganMaySpend("organ.stomach", fullness_limit() - my_fullness(), quantity * it.fullness) && eat(quantity, it);
-}
-boolean museumSafeDrink(int quantity, item it) {
-	return smmMuseumMaySpend(it, quantity) && smmOrganMaySpend("organ.liver", inebriety_limit() - my_inebriety(), quantity * it.inebriety) && drink(quantity, it);
-}
-// Overdrinking goes past the liver on purpose: there is no space to hold.
-boolean museumSafeOverdrink(int quantity, item it) { return smmMuseumMaySpend(it, quantity) && overdrink(quantity, it); }
-boolean museumSafeChew(int quantity, item it) {
-	return smmMuseumMaySpend(it, quantity) && smmOrganMaySpend("organ.spleen", spleen_limit() - my_spleen_use(), quantity * it.spleen) && chew(quantity, it);
-}
+boolean museumSafeEat(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && eat(quantity, it); }
+boolean museumSafeDrink(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && drink(quantity, it); }
+boolean museumSafeOverdrink(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && overdrink(quantity, it); }
+boolean museumSafeChew(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && chew(quantity, it); }
 // Reusable items (tools, eternal batteries, ...) are not spent by using them.
 boolean museumSafeUse(int quantity, item it) { return (it.reusable || smmMuseumMaySpend(it, quantity)) && use(quantity, it); }
-boolean museumSafeCreate(int quantity, item it) { return smmMuseumMaySpendIngredients(it, quantity) && create(quantity, it); }
+boolean museumSafeUse(item it) { return museumSafeUse(1,it); }
+boolean museumSafeUse(item it,int quantity) { return museumSafeUse(quantity,it); }
+// Prepare an owned-input chain from the leaves upward. Never let native
+// retrieval choose a hidden recipe or spend a protected intermediate for us.
+boolean smmMuseumCreateOwned(int quantity,item product,string ancestors,int depth) {
+ if (quantity<=0 || product==$item[none] || depth>20 || ancestors.contains_text("|"+product.to_int()+"|")) return false;
+ if (!smmAcquisitionMayCreate(quantity,product)) return false;
+ int [item] ingredients=get_ingredients(product);
+ if (count(ingredients)==0) return false;
+ ancestors+="|"+product.to_int()+"|";
+ foreach ingredient, amount in ingredients {
+  if (amount<=0 || quantity>2000000000/amount) return false;
+  int needed=amount*quantity;
+  int spare=max(0,min(item_amount(ingredient),smmMuseumOwnedCopies(ingredient)-smmMuseumReservedCopies(ingredient)));
+  if (spare<needed && !smmMuseumCreateOwned(needed-spare,ingredient,ancestors,depth+1)) return false;
+ }
+ // Different branches may share leaves. Recheck the full batch after all
+ // preparation; new intermediate copies can themselves be Museum stock.
+ foreach ingredient, amount in ingredients
+  if (item_amount(ingredient)<amount*quantity || smmMuseumOwnedCopies(ingredient)-smmMuseumReservedCopies(ingredient)<amount*quantity) return false;
+ return smmAcquisitionMayCreate(quantity,product) && create(quantity,product);
+}
+
+boolean smmMuseumCraftTestMode;
+string [string] smmMuseumCraftTestProperties;
+string smmMuseumCraftProperty(string pref) { return smmMuseumCraftTestMode ? smmMuseumCraftTestProperties[pref] : get_property(pref); }
+void smmMuseumCraftSetProperty(string pref,string value) {
+ if (smmMuseumCraftTestMode) smmMuseumCraftTestProperties[pref]=value;
+ else set_property(pref,value);
+}
+boolean museumSafeCreate(int quantity, item it) {
+ if (quantity<=0 || it==$item[none]) return false;
+ string [string] saved;
+ foreach pref in $strings[autoSatisfyWithMall,autoSatisfyWithNPCs,autoSatisfyWithCoinmasters,autoSatisfyWithCloset,autoSatisfyWithStorage,autoSatisfyWithStash,autoSatisfyWithShop,autoRepairBoxServants,buyScript]
+  saved[pref]=smmMuseumCraftProperty(pref);
+ boolean created;
+ try {
+  foreach pref, value in saved smmMuseumCraftSetProperty(pref,pref=="buyScript" ? "" : "false");
+  created=smmMuseumCreateOwned(quantity,it,"",0);
+ } finally { foreach pref, value in saved smmMuseumCraftSetProperty(pref,value); }
+ if (!created) print("Museum: could not create "+quantity+" "+it+" from unreserved owned inputs; no automatic acquisition was allowed.","orange");
+ return created;
+}
 // Folding turns a copy of one form into another and KoLmafia picks the source
 // form, so only fold when every other form we own has a spare copy.
 boolean smmMuseumFoldSourcesSpare(item into) {
@@ -4959,7 +5154,7 @@ boolean stockItem(int minPrice, int limit, int stockAmount, int saveAmount, item
 
 	if (delta > 0) {
 		print("adding " + delta + " of " + theItem + "@" + price, "blue");
-		if (!retrieve_item(delta, theItem))
+		if (!smmAcquisitionRetrieve(delta, theItem))
 			abort("could not retrieve " + delta + " of " + theItem + " for store stocking");
 		return put_shop(price, limit, delta, theItem);
 	}
@@ -4999,7 +5194,7 @@ boolean stockItem(int minPrice, int limit, int stockAmount, item theItem) {
 
 	if (delta > 0) {
 		print("adding " + delta + " of " + theItem + "@" + price, "blue");
-		if (!retrieve_item(delta, theItem))
+		if (!smmAcquisitionRetrieve(delta, theItem))
 			abort("could not retrieve " + delta + " of " + theItem + " for store stocking");
 		return put_shop(price, limit, delta, theItem);
 	}
@@ -5040,19 +5235,20 @@ void buySpecials(int [item, int] buyMap) {
 	int startingMeat = my_meat();
 	int [item] receipt;
 
-	batch_open();
+	boolean batched=smmAcquisitionBuyAdapter=="";
+	if (batched) batch_open();
 	foreach buyItem, price, amount in buyMap {
 		int itemsBought;
 		print("buying " + amount + "x " + buyItem + "@" + price);
 		if (!inRonin())
-			itemsBought = buy(amount, buyItem, price);
-		else
+			itemsBought = smmAcquisitionBuy(amount, buyItem, price);
+		else if (batched)
 			itemsBought = buy_using_storage(amount, buyItem, price);
 
 		if (itemsBought > 0)
 			receipt[buyItem] = itemsBought;
 	}
-	boolean success = batch_close();
+	boolean success = !batched || batch_close();
 	if (!success) abort("buy batch wasn't successful!");
 
 	print("buySpecials receipt:");
@@ -5840,8 +6036,8 @@ boolean canBreatheWater() {
 }
 
 
-boolean canMyFamiliarBreatheWater() {
-	switch (my_familiar()) {
+int familiarBreatheWaterTurns(familiar companion) {
+	switch (companion) {
 		case $familiar[Barrrnacle]:
 		case $familiar[Emo Squid]:
 		case $familiar[Cuddlefish]:
@@ -5859,11 +6055,13 @@ boolean canMyFamiliarBreatheWater() {
 		case $familiar[Robortender]:
 		case $familiar[God Lobster]:
 		case $familiar[Red-nosed Snapper]:
-			return true;
+			return kMaxInt;
 	}
 
-	return breatheWaterEffectTurns() > 0;
+	return breatheWaterEffectTurns();
 }
+
+boolean canMyFamiliarBreatheWater() { return familiarBreatheWaterTurns(my_familiar())>0; }
 
 
 
@@ -5921,7 +6119,7 @@ int fernswarthy_level() {
 
 
 void getDefaultPastaThrall() {
-	smmCast($skill[bind spice ghost]);
+	smmRPUseSkill($skill[bind spice ghost]);
 }
 
 
@@ -6281,7 +6479,7 @@ boolean use_skill_if_needed(int minimumNumberOfTurns, skill aSkill) {
 	effect theEffect = to_effect(aSkill);
 	while (have_effect(theEffect) < minimumNumberOfTurns && executed) {
 		int effectTurns = have_effect(theEffect);
-		executed = use_skill(1, aSkill); // this is not returning false under all circumstances where the skill fails
+		executed = smmRPUseSkill(1, aSkill); // verify the effect as native casts can report success without progress
 		if (have_effect(theEffect) == effectTurns) // no extra turns_per_cast
 			break;
 	}
@@ -6352,6 +6550,7 @@ boolean haveRoom(item checkMe) {
 // uses "drink", so will give a user-confirm warning when overdrinking
 boolean consume(int quantity, item itemToConsume) {
 	print("consuming: " + quantity + " X " + itemToConsume, "green");
+	if (!smmRPMayConsume(quantity,itemToConsume)) return false;
 	if (!itemToConsume.reusable && !smmMuseumMaySpend(itemToConsume, quantity)) return false;
 
 	if (itemToConsume.fullness > 0) {
@@ -7066,15 +7265,44 @@ float hobopolisCompletion() {
 // -------------------------------------
 
 // ensures we have the right familiar before mumming
+int smmMummingOption(string buff) {
+ switch (buff) {
+  case "meat": return 1;
+  case "mp": return 2;
+  case "mus": case "muscle": return 3;
+  case "item": return 4;
+  case "myst": return 5;
+  case "hp": return 6;
+  case "mox": case "moxie": return 7;
+ }
+ return 0;
+}
+
+boolean smmMummingFamiliarHasBuff(string mods,familiar companion) {
+ return companion!=$familiar[none] && mods.contains_text("fam("+companion+")");
+}
+
 void safeMumming(familiar aFamiliar, string mumBuff) {
-	if (get_property("_mummeryMods").contains_text(aFamiliar)) {
+	int option=smmMummingOption(mumBuff);
+	assert(option>0,"unknown mumming buff: "+mumBuff);
+	if (smmMummingFamiliarHasBuff(get_property("_mummeryMods"),aFamiliar)) {
 		print(aFamiliar + " already has a mumming trunk buff");
 		return;
 	}
-
-	use_familiar(aFamiliar);
-	assert(my_familiar() == aFamiliar, "unable to switch to " + aFamiliar);
-	boolean unused = cli_execute("mummery " + mumBuff);
+	if (!have_familiar(aFamiliar) || available_amount($item[mumming trunk])<1) return;
+	if ((","+get_property("_mummeryUses")+",").contains_text(","+option+",")) {
+		print("Mumming costume "+mumBuff+" was already used; keeping its existing destination.","blue"); return;
+	}
+	assert(current_round()==0 && !handling_choice(),"mumming requires a clean encounter boundary");
+	assert(smmAcquisitionRetrieve(1,$item[mumming trunk]),"unable to retrieve the owned mumming trunk");
+	assert(use_familiar(aFamiliar) && my_familiar()==aFamiliar,"unable to switch to "+aFamiliar);
+	int turns=total_turns_played(); int adventures=my_adventures(); int cash=my_meat(); int mp=my_mp();
+	boolean ok=cli_execute("mummery " + mumBuff);
+	assert(ok && smmMummingFamiliarHasBuff(get_property("_mummeryMods"),aFamiliar)
+		&& (","+get_property("_mummeryUses")+",").contains_text(","+option+",")
+		&& my_familiar()==aFamiliar && current_round()==0 && !handling_choice()
+		&& total_turns_played()==turns && my_adventures()==adventures && my_meat()==cash && my_mp()==mp,
+		"mumming did not confirm its familiar, costume and free resource receipts");
 }
 
 
@@ -7381,7 +7609,7 @@ boolean getLucky() {
 		return cli_execute("pillkeeper lucky");
 
 	if (nextLuck == $item[august scepter])
-		return smmCast(1, $skill[Aug. 2nd: Find an Eleven-Leaf Clover Day]);
+		return smmRPUseSkill(1, $skill[Aug. 2nd: Find an Eleven-Leaf Clover Day]);
 
 	if (nextLuck != $item[11-leaf clover])
 		abort("unknown lucky-getting mechanism");
@@ -7484,6 +7712,28 @@ int [location] luckyAdventuresByMeatGainMap() {
 		$location[Shop Class] : historical_price($item[jigsaw blade]) + historical_price($item[wood screw]) + historical_price($item[balsa plank]) + historical_price($item[blob of wood glue]),
 		$location[The Hallowed Halls] : historical_price($item[folder (KOLHS)]),
 	};
+}
+
+// Guaranteed simple item rewards shared by the daily route and redirects.
+// The larger historical economics table includes conditional outcomes and
+// quest utilities, so it is not an automatic destination whitelist.
+item [location] smmLuckyPrizes() {
+ return item [location] {
+  $location[The Hidden Temple]:$item[stone wool],
+  $location[The Black Forest]:$item[black picnic basket],
+  $location[The Unquiet Garves]:$item[poltergeist-in-the-jar-o],
+  $location[The Batrat and Ratbat Burrow]:$item[Dogsgotnonoz pills]
+ };
+}
+
+int smmLuckyQuantity(location zone) { return zone==$location[The Hidden Temple] ? 3 : ((smmLuckyPrizes() contains zone) ? 1 : 0); }
+
+location smmLuckyPick(float [location] values,boolean [location] reachable,location requested,boolean hydrated) {
+ if (requested==$location[The Oasis] && !hydrated && reachable[requested]) return requested;
+ location best=reachable[$location[The Oasis]] ? $location[The Oasis] : $location[none];
+ float gain;
+ foreach zone, prize in smmLuckyPrizes() if (reachable[zone] && values[zone]>gain) { best=zone; gain=values[zone]; }
+ return best;
 }
 
 
@@ -7852,15 +8102,21 @@ void fuelAsdonMartin(int moreFuel) {
 		int amtFuelToUse;
 		int tries = 3;
 		while (amtFuelToUse == 0 && tries > 0) {
-			amtFuelBought = bestFuel.buy(amtFuelToAcquire, bestFuel.historical_price() * 1.05);
-			amtFuelToUse = min(amtFuelBought, available_amount(bestFuel));
-
-			bestFuel = bestAsdonFuel();
-			amtFuelToAcquire = ceil(neededFuel / nutrition(bestFuel));
+			amtFuelBought = smmAcquisitionBuy(amtFuelToAcquire,bestFuel,bestFuel.historical_price() * 1.05);
+			amtFuelToUse = min(amtFuelBought, item_amount(bestFuel));
+			// Preserve the purchased item's identity through the receipt and
+			// fuel request. Repricing must not substitute another stack.
+			if (amtFuelToUse==0) {
+				bestFuel = bestAsdonFuel();
+				amtFuelToAcquire = ceil(neededFuel.to_float() / nutrition(bestFuel));
+			}
 			tries--;
 		}
 		assert(amtFuelToUse > 0, "fuelAsdonMartin: we should have fuel at this point");
-		cli_execute("asdonmartin fuel " + amtFuelToUse + " " + bestFuel);
+		if (!smmMuseumMaySpend(bestFuel,amtFuelToUse)) abort("Asdon fuel would consume protected Museum stock; hold the purchase for review.");
+		int beforeFuel=get_fuel();
+		if (!cli_execute("asdonmartin fuel " + amtFuelToUse + " " + bestFuel) || get_fuel()<=beforeFuel)
+			abort("Asdon fuel request made no progress; stopped without retrying purchases.");
 
 		neededFuel = goalFuel - get_fuel();
 		bestFuel = bestAsdonFuel();
@@ -8371,18 +8627,24 @@ void burnFreeCombs(int saveAmt) {
 
 
 
-// Spacegate energy left today, read from the terminal. The count is followed by "Adventures",
-// or possibly "Adventure" at one energy, so the match stops at the number. With no energy line, a gate not yet dialed
-// today has its full 20; a dialed gate has none left.
+// Unknown pages are not evidence of either a full or an exhausted battery.
+int smmSpacegateEnergyFromPage(string page) {
+ if (!page.contains_text("Spacegate Terminal")) return -1;
+ matcher energy=create_matcher("Spacegate Energy remaining: <b><font size=\\+2>([0-9]+) </font>",page);
+ if (energy.find()) {
+  string quantity=energy.group(1);
+  if (quantity.length()>2 || quantity.to_int()>20) return -1;
+  return quantity.to_int();
+ }
+ // Native choice 1235 offers the seven dials before the gate is activated.
+ if (page.contains_text("name=whichchoice value=1235") && page.contains_text("name=letter1") && page.contains_text("name=letter7")) return 20;
+ return -1;
+}
+
 int spacegateEnergy() {
 	string thePage = visit_url("/place.php?whichplace=spacegate&action=sg_Terminal");
-	matcher energyMatcher = create_matcher("Spacegate Energy remaining: <b><font size=\\+2>([0-9]+) </font>", thePage);
-	if (!find(energyMatcher)) {
-		int fallback = get_property("_spacegateCoordinates") == "" ? 20 : 0;
-		set_property("_spacegateTurnsLeft", fallback);
-		return fallback;
-	}
-	int energyLeft = group(energyMatcher, 1).to_int();
+	int energyLeft=smmSpacegateEnergyFromPage(thePage);
+	if (energyLeft<0) abort("Spacegate terminal did not confirm its remaining energy; cached coordinates cannot establish an endpoint.");
 	set_property("_spacegateTurnsLeft", energyLeft);
 	return energyLeft;
 }
@@ -9719,6 +9981,11 @@ int [skill] banishSkillMapData() {
 
 // returns the turns a given banish skill is in effect for
 int banishedTurnsPerCast(skill banish_skill) {
+	string source=smmRPBanisherName(banish_skill);
+	if (banisher_queue_size(source)>0) {
+		int duration=banisher_duration(source);
+		return duration<0 ? kIndefiniteBanish : duration;
+	}
 	return banishSkillMapData()[banish_skill];
 }
 
@@ -9730,6 +9997,8 @@ skill smmBanishSkill(string source) {
 	case "spring-loaded front bumper": return $skill[Asdon Martin: Spring-Loaded Front Bumper];
 	case "patriotic screech": return $skill[%fn\, Release the Patriotic Screech!];
 	case "sea *dent": return $skill[Sea *dent: Throw a Lightning Bolt];
+	case "heartstone %banish": return to_skill(7587);
+	case "saber force": return $skill[Use the Force];
 	}
 	return to_skill(source);
 }
@@ -9784,23 +10053,30 @@ boolean smmBanishAffectsLocation(BanishTrackRecord br, location zone) {
 	return false;
 }
 
+int smmBanishSourceRemaining(skill source,location zone,int turn,BanishTrackRecord [int] records) {
+	int remaining=-1;
+	foreach i, br in records if (br.skillUsed==source && smmBanishAffectsLocation(br,zone))
+		remaining=max(remaining,smmBanishRemaining(br,turn));
+	return remaining;
+}
+
+int smmMonsterBanishRemaining(monster foe,int turn,BanishTrackRecord [int] monsters,BanishTrackRecord [int] phyla) {
+	int remaining=-1;
+	foreach i, br in monsters if (br.targettedMonster==foe) remaining=max(remaining,smmBanishRemaining(br,turn));
+	foreach i, br in phyla if (br.targettedPhylum==foe.phylum) remaining=max(remaining,smmBanishRemaining(br,turn));
+	return remaining;
+}
+
+int smmMonsterBanishRemaining(monster foe) {
+	return smmMonsterBanishRemaining(foe,my_turncount(),parseBanishedMonsters(),parseBanishedPhyla());
+}
+
 // returns the number of turns remaining in the banish, or -1 if it is not in effect
 // based on the property "banishedMonsters" and "banishedPhyla"
 int turnsRemainingInBanish(skill aBanisher, location aLocation) {
 	if (aBanisher==$skill[none]) return -1;
-	BanishTrackRecord [] banishedMonsters = parseBanishedMonsters();
-	foreach i, br in banishedMonsters {
-		if (br.skillUsed == aBanisher && smmBanishAffectsLocation(br,aLocation))
-			return smmBanishRemaining(br,my_turncount());
-	}
-
-	BanishTrackRecord [] banishedPhyla = parseBanishedPhyla();
-	foreach i, br in banishedPhyla {
-		if (br.skillUsed == aBanisher && smmBanishAffectsLocation(br,aLocation))
-			return smmBanishRemaining(br,my_turncount());
-	}
-
-	return -1;
+	return max(smmBanishSourceRemaining(aBanisher,aLocation,my_turncount(),parseBanishedMonsters()),
+		smmBanishSourceRemaining(aBanisher,aLocation,my_turncount(),parseBanishedPhyla()));
 }
 
 
@@ -9812,7 +10088,7 @@ skill monsterBanisherAtLocation(monster amon, location aLocation) {
 	int longestBanish = 0;
 
 	foreach i, br in banishedPhyla {
-		int banishDuration = turnsRemainingInBanish(br.skillUsed, aLocation);
+		int banishDuration = smmBanishRemaining(br,my_turncount());
 		if (br.targettedPhylum == amon.phylum && banishDuration > longestBanish) {
 			rval = br.skillUsed;
 			longestBanish = banishDuration;
@@ -9820,7 +10096,7 @@ skill monsterBanisherAtLocation(monster amon, location aLocation) {
 	}
 
 	foreach i, br in banishedMonsters {
-		int banishDuration = turnsRemainingInBanish(br.skillUsed, aLocation);
+		int banishDuration = smmBanishRemaining(br,my_turncount());
 		if (br.targettedMonster == amon && banishDuration > longestBanish) {
 			rval = br.skillUsed;
 			longestBanish = banishDuration;
@@ -9838,7 +10114,7 @@ skill [monster] monsterBanishedMap(location aLocation, boolean shouldPrint) {
 
 	foreach idx, mon in get_monsters(aLocation) {
 		skill banishSkill = monsterBanisherAtLocation(mon, aLocation);
-		int turnsRemainingInBanish = turnsRemainingInBanish(banishSkill, aLocation);
+		int turnsRemainingInBanish = smmMonsterBanishRemaining(mon);
 // 		print(mon + ": " + turnsRemainingInBanish);
 		if (turnsRemainingInBanish > 0) {
 			monsterBanishedMap[mon] = banishSkill;
@@ -10153,7 +10429,7 @@ int banishesAvailable(int maxPerTurnCost) {
 int turnsUntilBanishNeeded(location aLocation) {
 	int rval = kMaxInt;
 	foreach amon, banisher in monsterBanishedMap(aLocation, false) {
-		int banishDuration = turnsRemainingInBanish(banisher, aLocation);
+		int banishDuration = smmMonsterBanishRemaining(amon);
 		print(amon + " banished for " + banishDuration + " turns");
 		if (banishDuration > 0 && banishDuration < rval)
 			rval = banishDuration;
@@ -10945,7 +11221,7 @@ boolean postAdventure() {
 
 		// MAYDAY PACKAGE
 		if (have_item($item[MayDay&trade; supply package]))
-			use($item[MayDay&trade; supply package]);
+			museumSafeUse($item[MayDay&trade; supply package]);
 
 		// SPACE JELLYFISH
 		if (last_choice() == 305 && last_decision() == 3)
@@ -11172,3 +11448,61 @@ int monsterCurrentItemMeatValue(monster mob) { return monsterCurrentItemMeatValu
 int monsterTotalMeatValue(monster mob, float items, float meat) { return monsterTotalMeatValue(mob, false, items, meat); }
 int monsterCurrentTotalMeatValue(monster mob) { return monsterCurrentTotalMeatValue(mob, false); }
 int locationCurrentMeatValue(location loc) { return locationCurrentMeatValue(loc, false); }
+
+SmmRPBanishSource [string] smmBanishSources(SmmRPBanishPrice [skill] prices) {
+ SmmRPBanishSource [string] sources;
+ if (my_id()<1) return sources;
+ foreach i, available in banishSkillData(true,my_location(),kMaxInt) {
+  skill sk=available.theSkill;
+  if (!available.isAvailableNow || available.usesAvailable<1 || !(prices contains sk) || !prices[sk].valued
+      || !have_skill(sk) || (available.theItem!=$item[none] && equipped_amount(available.theItem)<1)
+      || (available.theFamiliar!=$familiar[none] && available.theFamiliar!=my_familiar())) continue;
+  string name=smmRPBanisherName(sk); string permission=smmRPBanishSlot(sk);
+  if (permission=="" || banisher_type(name)!="monster") continue;
+  // Exclude unmodeled preparatory consumption and recharge sources. Only
+  // currently mapped charges or native fuel/fury have a physical forecast.
+  if (smmRPSkillResource(sk)=="" && sk!=$skill[Batter Up!] && sk!=$skill[Asdon Martin: Spring-Loaded Front Bumper]) continue;
+  int duration=banisher_duration(name);
+  if (duration<1) {
+   if (banisher_reset(name)=="rollover" || banisher_reset(name)=="avatar" || banisher_reset(name)=="never") duration=-1;
+   else continue;
+  }
+  if (duration==0 || duration< -1) continue;
+  SmmRPBanishSource source;
+  source.cast=sk; source.duration=duration; source.casts=min(10000,available.usesAvailable); source.available=true;
+  source.per_cast=prices[sk].per_cast; source.displaced=prices[sk].displaced; source.costs=smmRPSkillCosts(sk);
+  sources[sk.to_int().to_string()]=source;
+ }
+ return sources;
+}
+
+SmmBTSource smmBTNativeSource(skill sk) {
+ SmmBTSource source;
+ string name=smmRPBanisherName(sk);
+ source.duration=banisher_duration(name); source.queue=banisher_queue_size(name);
+ source.phylum=banisher_type(name)=="phylum"; source.permission=smmRPBanishSlot(sk); source.free=banisher_is_turn_free(name);
+ string reset=banisher_reset(name);
+ source.known=source.queue>0 && source.permission!="" && (source.duration>0 || (source.duration== -1 && (reset=="rollover" || reset=="avatar" || reset=="never")))
+     && (reset=="turn" || reset=="turn_rollover" || reset=="rollover" || reset=="avatar" || reset=="never");
+ return source;
+}
+
+SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resources,SmmRPPrepPrice [string] prices,string owner,SmmRPReservation [int] holds) {
+ SmmRPPreparation [string] result;
+ if (my_id()<1 || equipped_item($slot[back])!=$item[bat wings] || !have_skill($skill[Rest upside down])
+     || !(prices contains "bat.rest") || !prices["bat.rest"].known || prices["bat.rest"].opportunity<0
+     || !resources["mp.current"].known || resources["mp.current"].remaining>=my_maxmp()) return result;
+ int uses=min(11,smmRPSpendable("bat.rest",owner,resources,holds));
+ if (uses<1) return result;
+ for quantity from 1 to uses {
+  SmmRPPreparation preparation; preparation.description=quantity+" already-equipped bat-wing rests before the block";
+  preparation.order=0; preparation.known=true; preparation.opportunity=quantity*prices["bat.rest"].opportunity;
+  preparation.costs["bat.rest"]=quantity; preparation.gains["mp.current"]=quantity*1000; preparation.caps["mp.current"]=my_maxmp();
+  if ((resources contains "route.mp") && resources["route.mp"].known) {
+   int cap=max(0,my_maxmp()-resources["mp.current"].remaining+resources["route.mp"].remaining);
+   if (cap>0) { preparation.gains["route.mp"]=quantity*1000; preparation.caps["route.mp"]=cap; }
+  }
+  result["bat-rest."+quantity]=preparation;
+ }
+ return result;
+}

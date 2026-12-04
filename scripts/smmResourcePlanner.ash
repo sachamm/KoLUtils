@@ -1,6 +1,7 @@
 // Shared budgets and bounded optimal allocation. No imports or game actions.
 // Values are incremental to the caller's baseline, not gross monster income.
 string __smm_resource_planner_version = "1.0";
+string smmRPResourceKey(string resource);
 
 record SmmRPResource {
     string label;
@@ -63,6 +64,7 @@ record SmmRPLease {
     string epoch;
     string previous_owner;
     SmmRPResource [string] before;
+    int [string] observed;
 };
 
 record SmmRPLootEstimate {
@@ -138,8 +140,9 @@ void smmRPSaveReservations(SmmRPReservation [int] entries) {
 
 int smmRPReservedForOthers(string resource, string owner, SmmRPReservation [int] entries) {
     int result;
+    string key=smmRPResourceKey(resource);
     foreach i, entry in entries
-        if (entry.resource == resource && entry.owner != owner) {
+        if (smmRPResourceKey(entry.resource) == key && entry.owner != owner) {
             if (entry.units > 1000000000 - result) return 1000000000;
             result += entry.units;
         }
@@ -168,6 +171,8 @@ boolean smmRPOwns(string kind, string name) {
         return sk != $skill[none] && have_skill(sk);
     }
     if (kind == "workshed") return get_workshed() == to_item(name);
+    if (kind == "campground") return get_campground() contains to_item(name);
+    if (kind == "clan") return available_amount($item[Clan VIP Lounge key])>0 && get_clan_lounge()[to_item(name)]>0;
     return false;
 }
 
@@ -197,11 +202,32 @@ void smmRPPool(SmmRPResource [string] pools, string id, string label, string pro
     pools[id] = pool;
 }
 
-// Banish slots: how many monsters a source keeps banished at once (KoLmafia
-// r29462 BanishManager queue sizes). Using a source whose slots are full
-// replaces its oldest banish, so work that needs its banish kept holds the
-// slot (resources reserve banish.snokebomb quest 1) and the shared selectors
-// then leave that source to its holder. With no holds, selection is unchanged.
+string smmRPBanisherName(skill sk) {
+    if (sk.to_int()==7587) return "Heartstone %banish";
+    switch (sk.to_string()) {
+    case "Show them your ring": return "mafia middle finger ring";
+    case "Asdon Martin: Spring-Loaded Front Bumper": return "Spring-Loaded Front Bumper";
+    case "%fn, Release the Patriotic Screech!": return "Patriotic Screech";
+    case "Sea *dent: Throw a Lightning Bolt": return "Sea *dent";
+    case "Use the Force": return "Saber Force";
+    }
+    return sk.to_string();
+}
+
+skill [int] smmRPBanisherSkills() {
+    skill [int] skills={$skill[Batter Up!],$skill[KGB tranquilizer dart],$skill[Throw Latte on Opponent],$skill[Reflex Hammer],
+        $skill[Show Your Boring Familiar Pictures],$skill[Show them your ring],$skill[Asdon Martin: Spring-Loaded Front Bumper],
+        $skill[Snokebomb],$skill[Feel Hatred],$skill[Breathe Out],$skill[Bowl a Curveball],$skill[%fn\, Release the Patriotic Screech!],
+        $skill[Spring Kick],$skill[licorice rope],$skill[Sea *dent: Throw a Lightning Bolt],$skill[Banishing Shout],$skill[Howl of the Alpha]};
+    return skills;
+}
+
+string smmRPBanishSlot(skill sk) {
+    return banisher_queue_size(smmRPBanisherName(sk))>0 ? "banish.slot."+sk.to_int() : "";
+}
+
+// Compatibility names for the one reusable native-source overwrite permission.
+// Queue positions are not independent: a later cast can evict an earlier target.
 string [string] kSmmRPBanishPools = {
     "Snokebomb": "banish.snokebomb",
     "Feel Hatred": "banish.hatred",
@@ -235,11 +261,23 @@ string smmRPBanishPool(skill sk) {
 
 int smmRPBanishQueue(string name) { return (kSmmRPBanishQueue contains name) ? kSmmRPBanishQueue[name] : 1; }
 
+string smmRPResourceKey(string resource) {
+    if (!resource.starts_with("banish.") || resource.starts_with("banish.slot.")) return resource;
+    if (resource=="banish.heartstone") return "banish.slot.7587";
+    foreach name, pool in kSmmRPBanishPools if (resource==pool) {
+        string canonical=smmRPBanishSlot(to_skill(name));
+        return canonical=="" ? resource : canonical;
+    }
+    return resource;
+}
+
 void smmRPBanishSlots(SmmRPResource [string] p) {
     foreach name, pool in kSmmRPBanishPools {
         boolean owned = smmRPOwns("skill", name);
-        p[pool] = new SmmRPResource(name + " banish slots", owned ? smmRPBanishQueue(name) : 0, true,
+        p[pool] = new SmmRPResource(name + " banish overwrite permission", owned ? 1 : 0, true,
             owned ? "" : "source unavailable in unrestricted aftercore: " + name);
+        string canonical=smmRPBanishSlot(to_skill(name));
+        if (canonical!="") p[canonical]=new SmmRPResource(name+" banish overwrite permission",can_interact() ? 1 : 0,my_id()>0,"");
     }
     boolean heart = can_interact() && have_skill(to_skill(7587));
     p["banish.heartstone"] = new SmmRPResource("Heartstone banish slots", heart ? 1 : 0, true,
@@ -280,6 +318,11 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"bat.rest","Bat recovery","_batWingsRestUsed",11,"used","item","bat wings");
     smmRPPool(p,"bat.cauldron","Bat damage skills","_batWingsCauldronUsed",11,"used","item","bat wings");
     smmRPPool(p,"bat.savings","Bat turn savings","_batWingsFreeFights",5,"used","item","bat wings");
+    smmRPPool(p,"skateboard.duplicate","Skateboard item duplicate","_epicMcTwistUsed",1,"boolean","item","pro skateboard");
+    string mayamUsed=","+get_property("_mayamSymbolsUsed")+",";
+    boolean mayamOwned=active && available_amount($item[Mayam Calendar])>0;
+    foreach symbol in $strings[yam1,sword,vessel,fur,chair,eye,yam2,lightning,bottle,wood,meat,yam3,eyepatch,cheese,wall,yam4,clock,explosion]
+        p["mayam."+symbol]=new SmmRPResource("Mayam "+symbol,mayamOwned && !mayamUsed.contains_text(","+symbol+",") ? 1 : 0,active,active ? "" : "no active character");
     smmRPPool(p,"camera.copies","Camera replacements","_backUpUses",11,"used","item","backup camera");
     smmRPPool(p,"mimic.eggs","Mimic egg creations","_mimicEggsObtained",11,"used","familiar","Chest Mimic");
     smmRPPool(p,"beret.busking","Beret busking","_beretBuskingUses",5,"used","item","prismatic beret");
@@ -307,8 +350,12 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"latte.copy","Latte copy before refill","_latteCopyUsed",1,"boolean","item","latte lovers member's mug");
     smmRPPool(p,"latte.refills","Latte refills","_latteRefillsUsed",3,"used","item","latte lovers member's mug");
     smmRPPool(p,"kgb.darts","Briefcase darts","_kgbTranquilizerDartUses",3,"used","item","Kremlin's Greatest Briefcase");
+    smmRPPool(p,"banish.snoke","Snokebombs","_snokebombUsed",3,"used","skill","Snokebomb");
+    smmRPPool(p,"banish.ring","Middle finger ring","_mafiaMiddleFingerRingUsed",1,"boolean","item","mafia middle finger ring");
     smmRPPool(p,"scrapbook.charges","Scrapbook charges","scrapbookCharges",0,"balance","item","familiar scrapbook");
     smmRPPool(p,"embers","Sept-Embers","availableSeptEmbers",0,"balance","item","Sept-Ember Censer");
+    smmRPPool(p,"leaves.fights","Burning-leaf fights","_leafMonstersFought",5,"used","campground","A Guide to Burning Leaves");
+    smmRPPool(p,"photo.effects","Photo Booth effects","_photoBoothEffects",3,"used","clan","photo booth sized crate");
     smmRPPool(p,"catalog.credits","2002 catalog credits","availableMrStore2002Credits",0,"balance","item","2002 Mr. Store Catalog");
     smmRPPool(p,"taker.spice","TakerSpace spices","takerSpaceSpice",0,"balance","workshed","TakerSpace letter of Marque");
     smmRPPool(p,"taker.rum","TakerSpace rum","takerSpaceRum",0,"balance","workshed","TakerSpace letter of Marque");
@@ -326,6 +373,19 @@ SmmRPResource [string] smmRPLiveResources() {
         pool.remaining = have_effect(to_effect("Everything Looks " + color)) == 0 ? 1 : 0;
         p["color." + color.to_lower_case()] = pool;
     }
+    p["asdon.fuel"]=new SmmRPResource("Asdon fuel",get_workshed()==$item[Asdon Martin keyfob (on ring)] ? max(0,get_fuel()) : 0,active,"");
+    p["fury"]=new SmmRPResource("Fury",active ? max(0,my_fury()) : 0,active,"");
+    p["yeti.xp"]=new SmmRPResource("Cooler Yeti experience",active && have_familiar($familiar[Cooler Yeti]) ? $familiar[Cooler Yeti].experience : 0,active,"");
+    // One exclusive permission per native banisher, rather than inventing
+    // ownership of individual FIFO slots. Reserving it protects existing
+    // monster/phylum records against replacement by another task. It is
+    // reusable and must be explicitly released, not booked as a daily charge.
+    foreach i, sk in smmRPBanisherSkills() {
+        string name=smmRPBanisherName(sk); string id=smmRPBanishSlot(sk);
+        if (id!="") p[id]=new SmmRPResource(name+" overwrite permission ("+banisher_queue_size(name)+" native slots)",active ? 1 : 0,active,active ? "" : "no active character");
+    }
+    skill heart=to_skill(7587);
+    if (smmRPBanishSlot(heart)!="") p[smmRPBanishSlot(heart)]=new SmmRPResource("Heartstone banish overwrite permission",active ? 1 : 0,active,active ? "" : "no active character");
     smmRPBanishSlots(p);
     return p;
 }
@@ -506,10 +566,32 @@ boolean smmRPReservePlan(SmmRPPlan plan, SmmRPAction [string] actions,
     return true;
 }
 
+int [string] smmRPObserved() {
+    int [string] observed;
+    if (get_property("smmPlanner.observationEpoch")!=smmRPEpoch()) return observed;
+    foreach i, pair in get_property("smmPlanner.observed").split_string(",") {
+        string [int] fields=pair.split_string("=");
+        if (count(fields)==2 && smmRPIdentifier(fields[0]) && fields[1].is_integer() && fields[1].to_int()>0)
+            observed[fields[0]]=fields[1].to_int();
+    }
+    return observed;
+}
+
+int [string] smmRPUnattributed(SmmRPResource [string] before,SmmRPResource [string] after,int [string] observedBefore,int [string] observedNow) {
+    int [string] spent;
+    foreach id, previous in before {
+        if (!(after contains id) || !previous.known || !after[id].known) continue;
+        int nested=max(0,observedNow[id]-observedBefore[id]);
+        spent[id]=max(0,previous.remaining-after[id].remaining-nested);
+    }
+    return spent;
+}
+
 SmmRPLease smmRPBegin(string owner) {
     if (!smmRPIdentifier(owner)) abort("Invalid resource planner owner.");
     SmmRPLease lease;
     lease.owner=owner; lease.epoch=smmRPEpoch(); lease.before=smmRPLiveResources();
+    lease.observed=smmRPObserved();
     lease.previous_owner=get_property("smmPlanner.owner");
     set_property("smmPlanner.owner",owner);
     return lease;
@@ -532,21 +614,30 @@ boolean smmRPReserve(string resource, string owner, int units) {
 
 // Commit only observed consumption. Call around the worker's action, not its macro submission.
 // Reservations are promises, never pretend-used Mafia counters.
-void smmRPObserve(string owner, SmmRPResource [string] before, SmmRPResource [string] after) {
+void smmRPCommitObserved(string owner,int [string] spent) {
     SmmRPReservation [int] entries = smmRPReservations();
     foreach i, entry in entries {
         string id = entry.resource;
-        if (entry.owner != owner || !(before contains id) || !(after contains id)
-            || !before[id].known || !after[id].known) continue;
-        int spent = max(0, before[id].remaining - after[id].remaining);
-        entries[i].units = max(0, entry.units - spent);
+        if (entry.owner != owner) continue;
+        entries[i].units = max(0, entry.units - spent[id]);
     }
     smmRPSaveReservations(entries);
+    int [string] observed=smmRPObserved();
+    foreach id, units in spent if (units>0) observed[id]+=units;
+    string packed;
+    foreach id, units in observed packed+=(packed=="" ? "" : ",")+id+"="+units;
+    set_property("smmPlanner.observationEpoch",smmRPEpoch());
+    set_property("smmPlanner.observed",packed);
+}
+
+void smmRPObserve(string owner, SmmRPResource [string] before, SmmRPResource [string] after) {
+    int [string] empty;
+    smmRPCommitObserved(owner,smmRPUnattributed(before,after,empty,empty));
 }
 
 void smmRPFinish(SmmRPLease lease) {
     try {
-        if (lease.epoch == smmRPEpoch()) smmRPObserve(lease.owner,lease.before,smmRPLiveResources());
+        if (lease.epoch == smmRPEpoch()) smmRPCommitObserved(lease.owner,smmRPUnattributed(lease.before,smmRPLiveResources(),lease.observed,smmRPObserved()));
     } finally {
         set_property("smmPlanner.owner",lease.previous_owner);
     }
@@ -612,6 +703,7 @@ string smmRPSkillResource(skill sk) {
     case "Beret Blast": return "beret.blast";
     case "Beret Boast": return "beret.boast";
     case "Swoop like a Bat": return "bat.swoop";
+    case "Do an epic McTwist!": return "skateboard.duplicate";
     case "Rest upside down": return "bat.rest";
     case "Summon Cauldron of Bats": return "bat.cauldron";
     case "Macrometeorite": return "meteor.replacements";
@@ -622,6 +714,8 @@ string smmRPSkillResource(skill sk) {
     case "Feel Envy": return "emotion.envy";
     case "Feel Nostalgic": return "emotion.nostalgic";
     case "Feel Hatred": return "emotion.hatred";
+    case "Snokebomb": return "banish.snoke";
+    case "Show them your ring": return "banish.ring";
     case "Feel Pride": return "emotion.pride";
     case "Use the Force": return "saber.force";
     case "KGB tranquilizer dart": return "kgb.darts";
@@ -672,31 +766,140 @@ int smmRPSkillCost(skill sk) {
     return 1;
 }
 
+string smmRPOwner() {
+    string owner=get_property("smmPlanner.owner");
+    return owner=="" ? "legacy" : owner;
+}
+
+// Only explicit holds constrain legacy callers. Native methods still decide
+// ordinary eligibility, including recovery and deliberate overdrinking.
+int smmRPAllowedUses(int limit, int [string] costs, string owner,
+                     SmmRPResource [string] resources, SmmRPReservation [int] entries) {
+    if (limit<0) return 0;
+    foreach resource, cost in costs {
+        if (cost<0) return 0;
+        if (cost==0 || smmRPReservedForOthers(resource,owner,entries)==0) continue;
+        limit=min(limit,smmRPSpendable(resource,owner,resources,entries)/cost);
+    }
+    return limit;
+}
+
+int smmRPAllowedUses(int limit, int [string] costs) {
+    return smmRPAllowedUses(limit,costs,smmRPOwner(),smmRPLiveResources(),smmRPReservations());
+}
+
+int [string] smmRPItemCosts(item it) {
+    int [string] costs;
+    if (it.fullness>0) costs["organ.stomach"]=it.fullness;
+    if (it.inebriety>0) costs["organ.liver"]=it.inebriety;
+    if (it.spleen>0) costs["organ.spleen"]=it.spleen;
+    return costs;
+}
+
+boolean smmRPMayConsume(int quantity,item it) {
+    return quantity>0 && it!=$item[none] && smmRPAllowedUses(quantity,smmRPItemCosts(it))>=quantity;
+}
+
 // Existing selectors use this only when explicit current-epoch reservations exist.
 // Unmapped skills still honor an explicit MP hold. This is a reservation gate, not
 // an assertion of combat eligibility or support for arbitrary externally-run macros.
-int smmRPAllowedSkillUses(skill sk, int existing_limit,string owner,SmmRPResource [string] resources,SmmRPReservation [int] entries) {
+int [string] smmRPSkillCosts(skill sk) {
     string pool = smmRPSkillResource(sk);
     int [string] costs;
     if (pool!="") costs[pool]=smmRPSkillCost(sk);
-    string banishSlot = smmRPBanishPool(sk);
-    if (banishSlot!="") costs[banishSlot]=1;
     if (sk!=$skill[none] && mp_cost(sk)>0) costs["mp.current"]=mp_cost(sk);
     if (sk == $skill[Sweat Out Some Booze]) costs["sweat.points"]=25;
     if (sk == $skill[Asdon Martin: Missile Launcher]) costs["color.yellow"]=1;
-    foreach resource, cost in costs {
-        if (smmRPReservedForOthers(resource,owner,entries)==0) continue;
-        existing_limit=min(existing_limit,smmRPSpendable(resource,owner,resources,entries)/cost);
+    string source=smmRPBanisherName(sk);
+    string permission=smmRPBanishSlot(sk);
+    if (permission!="") {
+        costs[permission]=1;
+        if (!banisher_is_turn_free(source)) costs["turns.paid"]=1;
     }
-    return existing_limit;
+    if (sk==$skill[Asdon Martin: Spring-Loaded Front Bumper]) costs["asdon.fuel"]=50;
+    if (sk==$skill[Batter Up!]) costs["fury"]=5;
+    return costs;
+}
+
+int smmRPAllowedSkillUses(skill sk, int existing_limit,string owner,SmmRPResource [string] resources,SmmRPReservation [int] entries) {
+    return smmRPAllowedUses(existing_limit,smmRPSkillCosts(sk),owner,resources,entries);
 }
 
 int smmRPAllowedSkillUses(skill sk, int existing_limit) {
     if (get_property("smmPlanner.reservationEpoch") != smmRPEpoch()
         || get_property("smmPlanner.reservations") == "") return existing_limit;
-    string owner=get_property("smmPlanner.owner");
-    if (owner=="") owner="legacy";
-    return smmRPAllowedSkillUses(sk,existing_limit,owner,smmRPLiveResources(),smmRPReservations());
+    return smmRPAllowedSkillUses(sk,existing_limit,smmRPOwner(),smmRPLiveResources(),smmRPReservations());
+}
+
+boolean smmRPUseSkill(int quantity,skill sk) {
+    return quantity>0 && sk!=$skill[none] && smmRPAllowedSkillUses(sk,quantity)>=quantity && use_skill(quantity,sk);
+}
+
+boolean smmRPUseSkill(skill sk,int quantity) { return smmRPUseSkill(quantity,sk); }
+
+// The single-skill native overload returns the combat/skill page. Preserve it
+// for encounter-limit and win checks; denial must not look like an old page.
+string smmRPUseSkill(skill sk) {
+    if (sk==$skill[none] || smmRPAllowedSkillUses(sk,1)<1) abort("Resource planner: skill reserved for another task: "+sk);
+    return use_skill(sk);
+}
+
+record SmmRPBanishNeed {
+    monster target;
+    int horizon;
+    float value;
+    boolean valued;
+};
+record SmmRPBanishPrice {
+    float per_cast;
+    float displaced;
+    boolean valued;
+};
+record SmmRPBanishSource {
+    skill cast;
+    int duration;
+    int casts;
+    boolean available;
+    boolean phylum;
+    float per_cast;
+    float displaced;
+    int [string] costs;
+};
+
+int smmRPBanishCasts(int horizon,int duration) {
+    if (horizon<1 || horizon>10000 || duration==0 || duration< -1) return 0;
+    return duration== -1 ? 1 : 1+(horizon-1)/duration;
+}
+
+SmmRPAction [string] smmRPBanishCandidates(SmmRPBanishNeed [string] needs,SmmRPBanishSource [string] sources) {
+    SmmRPAction [string] actions;
+    foreach id, need in needs {
+        if (!smmRPIdentifier(id) || !need.valued || need.target==$monster[none] || need.target.boss || need.value<0 || need.value>1000000000.0) continue;
+        foreach sourceId, source in sources {
+            if (!smmRPIdentifier(sourceId) || !source.available || source.phylum || source.cast==$skill[none]
+                || source.per_cast<0 || source.displaced<0) continue;
+            int casts=smmRPBanishCasts(need.horizon,source.duration);
+            if (casts<1 || casts>source.casts) continue;
+            SmmRPAction action=smmRPNewAction("Banish "+need.target+" across "+need.horizon+" encounters with "+casts+" × "+source.cast,1,need.value);
+            action.input_cost=casts*source.per_cast;
+            action.displaced_value=source.displaced;
+            action.choice_group="banish.target."+need.target.to_int(); action.choice=id+":"+sourceId;
+            boolean valid=true;
+            boolean permission;
+            foreach pool, cost in source.costs {
+                // A source's FIFO overwrite permission is held once; its
+                // physical charges, MP/fuel/fury and paid turns repeat.
+                int repeats=pool.starts_with("banish.slot.") ? 1 : casts;
+                if (pool.starts_with("banish.slot.")) permission=true;
+                if (cost<1 || cost>2000000000/repeats) { valid=false; break; }
+                action.costs[pool]=cost*repeats;
+            }
+            if (!valid || !permission) continue;
+            action.adventure_delta=-action.costs["turns.paid"];
+            actions[id+":"+sourceId]=action;
+        }
+    }
+    return actions;
 }
 
 void smmRPReport(SmmRPPlan plan, SmmRPAction [string] actions, SmmRPContext context) {
@@ -705,4 +908,38 @@ void smmRPReport(SmmRPPlan plan, SmmRPAction [string] actions, SmmRPContext cont
         + " Meat; objective " + plan.objective_value + "; " + plan.nodes + " search nodes; "
         + (plan.optimal ? "optimal within supplied model" : "bounded feasible result; search limit reached"), "blue");
     foreach id, action in actions print(id + ": " + plan.quantity[id] + " / " + action.limit + " — " + plan.reason[id]);
+}
+
+record SmmRPMarginal { boolean known; float economic; float objective; string reason; };
+SmmRPMarginal [string] smmRPMarginals(SmmRPAction [string] actions,SmmRPResource [string] resources,
+ SmmRPReservation [int] reservations,SmmRPContext context) {
+ SmmRPMarginal [string] result;
+ SmmRPPlan baseline=smmRPSolve(actions,resources,reservations,context);
+ foreach pool, resource in resources {
+  SmmRPMarginal quote; boolean modeled; boolean complete=true;
+  foreach id, action in actions if (action.eligible && action.limit>0 && (action.costs contains pool)
+      && (action.goal=="" || (context.collection && action.missing>0))) {
+   modeled=true;
+   if (!action.valued) complete=false;
+   foreach costPool, units in action.costs if (!(resources contains costPool) || !resources[costPool].known || units<1) complete=false;
+  }
+  if (!modeled) quote.reason="no modeled compatible use; actual value unknown";
+  else if (!complete || !resource.known) quote.reason="incomplete competing values or resource capacities";
+  else if (smmRPSpendable(pool,context.owner,resources,reservations)<1) quote.reason="no unreserved unit available to value";
+  else if (!baseline.valid || !baseline.optimal) quote.reason="baseline search did not establish an optimum";
+  else {
+   SmmRPResource [string] reduced;
+   foreach id, original in resources reduced[id]=new SmmRPResource(original.label,original.remaining,original.known,original.reason);
+   reduced[pool].remaining-=1;
+   SmmRPPlan without=smmRPSolve(actions,reduced,reservations,context);
+   if (!without.valid || !without.optimal) quote.reason="reduced-capacity search did not establish an optimum";
+   else {
+    quote.known=true; quote.economic=baseline.economic_value-without.economic_value;
+    quote.objective=max(0.0,baseline.objective_value-without.objective_value);
+    quote.reason="loss from removing one unreserved unit within the complete supplied model";
+   }
+  }
+  result[pool]=quote;
+ }
+ return result;
 }
