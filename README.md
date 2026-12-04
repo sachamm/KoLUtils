@@ -515,14 +515,12 @@ setup needs a separate model. The utility fixture passes 268 offline checks.
 
 Spacegate energy reads require a native terminal energy count or the native
 undialed form. Unreadable/access-error pages remain unknown and abort rather
-than manufacturing 20 turns or exhaustion from cached coordinates. The current
-mechanics fixture passes 277 offline checks, including six terminal cases.
+than manufacturing 20 turns or exhaustion from cached coordinates. Six terminal cases cover these reads.
 
 The shared Lucky helpers expose four guaranteed simple item rewards and their
 quantities. Selection excludes locked/unsupported zones and preserves explicit
 Oasis hydration work. The main route and incidental redirects share this table;
-no arbitrary historical quest values become automatic destinations. The current
-mechanics fixture passes 285 offline checks.
+no arbitrary historical quest values become automatic destinations. Eight cases cover selection and quantities.
 
 `smmAcquisitionCraftAdapter` is an interpreter-local `(quantity,item)->boolean`
 preflight for owned-input crafting. It runs before ingredient preparation and
