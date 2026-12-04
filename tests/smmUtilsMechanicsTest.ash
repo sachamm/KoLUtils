@@ -11,6 +11,8 @@ void main() {
 	check(burnMPHonorHold(-300,500,200)==-300 && burnMPHonorHold(-100,500,200)==-200,"a reserve is at least the hold");
 	check(burnMPHonorHold(400,500,200)==300 && burnMPHonorHold(100,500,200)==100,"a positive burn is cut to what lies above the hold");
 	check(burnMPHonorHold(100,150,200)==-200,"MP under the hold: nothing is burned");
+	check(smmCastCount(5,5)==5 && smmCastCount(5,9)==5 && smmCastCount(5,2)==2 && smmCastCount(5,-3)==0,"smmCast: a hold cuts the casts, never below zero");
+	check(smmCast(0,$skill[none]),"smmCast: zero casts is a no-op");
 	foreach name, pool in kSmmRPBanishPools {
 		check(to_skill(name)!=$skill[none],"banish slot source resolves to a skill: "+name);
 		check(smmRPBanishPool(to_skill(name))==pool && smmRPIdentifier(pool),"banish slot pool for "+name);

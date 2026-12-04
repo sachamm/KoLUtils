@@ -2267,6 +2267,24 @@ SmmMoodCast smmMoodCast(string row) {
 	return result;
 }
 
+// How many of the wanted casts a planner hold leaves, never below zero.
+int smmCastCount(int wanted, int allowed) { return max(0, min(wanted, allowed)); }
+
+// Cast a skill out of combat, honouring the planner holds other owners keep on
+// what the skill spends (current MP, banish slots, daily pools such as Cincho
+// or sweat). With no reservations this is plain use_skill(). Casts fewer, or
+// none, rather than break a hold, and says so. Not for recovery casts or
+// combat skills.
+boolean smmCast(int casts, skill sk) {
+	if (casts <= 0) return true;
+	int n = smmCastCount(casts, smmRPAllowedSkillUses(sk, casts));
+	if (n < casts) print("smmCast: a planner hold allows " + n + " of " + casts + " casts of " + sk, "orange");
+	if (n <= 0) return false;
+	return use_skill(n, sk);
+}
+boolean smmCast(skill sk, int casts) { return smmCast(casts, sk); }
+boolean smmCast(skill sk) { return smmCast(1, sk); }
+
 boolean smmMoodCanCast(int mp,int reserve,int quantity,int cost) {
 	return reserve>=0 && mp>=reserve && quantity>0 && cost>=0 && quantity*to_float(cost)<=mp-reserve;
 }
@@ -2284,7 +2302,7 @@ void smmMoodExecute(int reserve,boolean bounded) {
 				print("moodExecute: preserving "+reserve+" MP; cannot afford "+action.cast,"orange");
 				continue;
 			}
-			if (!use_skill(action.quantity,action.cast)) print("moodExecute: could not cast "+action.cast,"orange");
+			if (!smmCast(action.quantity,action.cast)) print("moodExecute: could not cast "+action.cast,"orange");
 		}
 		if (unsupported>0) print("moodExecute: left "+unsupported+" nonstandard mood actions to ordinary mood processing; they have no bounded MP model.","gray");
 	}
@@ -5903,7 +5921,7 @@ int fernswarthy_level() {
 
 
 void getDefaultPastaThrall() {
-	use_skill($skill[bind spice ghost]);
+	smmCast($skill[bind spice ghost]);
 }
 
 
@@ -7363,7 +7381,7 @@ boolean getLucky() {
 		return cli_execute("pillkeeper lucky");
 
 	if (nextLuck == $item[august scepter])
-		return use_skill(1, $skill[Aug. 2nd: Find an Eleven-Leaf Clover Day]);
+		return smmCast(1, $skill[Aug. 2nd: Find an Eleven-Leaf Clover Day]);
 
 	if (nextLuck != $item[11-leaf clover])
 		abort("unknown lucky-getting mechanism");
