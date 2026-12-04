@@ -541,3 +541,18 @@ The integrated planner accepts named banish hold pools as aliases of the native
 the entire source from another owner; native FIFO queue positions are not
 independent reservable objects. Skill costs use the canonical permission once.
 The integrated mechanics fixture passes 354 checks on both supported revisions.
+`smmRPSolveFundedPrepared` extends staged forecasts to explicit cash and paid-turn
+setup, keeping the original free-only entrypoint strict. A paid preparation
+needs known existing `meat.current`, separately funded `budget.setup`, and paid
+turn capacity; forecast proceeds never replenish them. `opportunity` includes
+all setup costs and must cover at least cash plus paid turns at the turn value.
+Collection mode charges full setup opportunity loss and downstream negative
+goal actions against one budget. Every priced setup names a modeled beneficiary,
+and the downstream solver must actually select that goal. This conservative
+financing model does not spend money or infer an account's allowance.
+
+`SmmRPPlan.feasible` distinguishes a valid but infeasible required-goal model
+from a successful empty plan. Required-goal fingerprints cannot be reserved as
+unconstrained physical plans. Intermediate prefixes may be infeasible until a
+later setup supplies their capped resources. All stages share the search bound.
+The mechanics fixture passes 379 checks, including 25 funded/constraint cases.
