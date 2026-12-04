@@ -4842,10 +4842,10 @@ boolean smmMuseumMaySpendIngredients(item product, int quantity) {
 	return true;
 }
 
-boolean museumSafeEat(int quantity, item it) { return smmMuseumMaySpend(it, quantity) && eat(quantity, it); }
-boolean museumSafeDrink(int quantity, item it) { return smmMuseumMaySpend(it, quantity) && drink(quantity, it); }
-boolean museumSafeOverdrink(int quantity, item it) { return smmMuseumMaySpend(it, quantity) && overdrink(quantity, it); }
-boolean museumSafeChew(int quantity, item it) { return smmMuseumMaySpend(it, quantity) && chew(quantity, it); }
+boolean museumSafeEat(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && eat(quantity, it); }
+boolean museumSafeDrink(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && drink(quantity, it); }
+boolean museumSafeOverdrink(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && overdrink(quantity, it); }
+boolean museumSafeChew(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && chew(quantity, it); }
 // Reusable items (tools, eternal batteries, ...) are not spent by using them.
 boolean museumSafeUse(int quantity, item it) { return (it.reusable || smmMuseumMaySpend(it, quantity)) && use(quantity, it); }
 boolean museumSafeCreate(int quantity, item it) { return smmMuseumMaySpendIngredients(it, quantity) && create(quantity, it); }
@@ -6217,7 +6217,7 @@ boolean use_skill_if_needed(int minimumNumberOfTurns, skill aSkill) {
 	effect theEffect = to_effect(aSkill);
 	while (have_effect(theEffect) < minimumNumberOfTurns && executed) {
 		int effectTurns = have_effect(theEffect);
-		executed = use_skill(1, aSkill); // this is not returning false under all circumstances where the skill fails
+		executed = smmRPUseSkill(1, aSkill); // verify the effect as native casts can report success without progress
 		if (have_effect(theEffect) == effectTurns) // no extra turns_per_cast
 			break;
 	}
@@ -6288,6 +6288,7 @@ boolean haveRoom(item checkMe) {
 // uses "drink", so will give a user-confirm warning when overdrinking
 boolean consume(int quantity, item itemToConsume) {
 	print("consuming: " + quantity + " X " + itemToConsume, "green");
+	if (!smmRPMayConsume(quantity,itemToConsume)) return false;
 	if (!itemToConsume.reusable && !smmMuseumMaySpend(itemToConsume, quantity)) return false;
 
 	if (itemToConsume.fullness > 0) {

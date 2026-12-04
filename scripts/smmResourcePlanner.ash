@@ -622,6 +622,40 @@ int smmRPSkillCost(skill sk) {
     return 1;
 }
 
+string smmRPOwner() {
+    string owner=get_property("smmPlanner.owner");
+    return owner=="" ? "legacy" : owner;
+}
+
+// Only explicit holds constrain legacy callers. Native methods still decide
+// ordinary eligibility, including recovery and deliberate overdrinking.
+int smmRPAllowedUses(int limit, int [string] costs, string owner,
+                     SmmRPResource [string] resources, SmmRPReservation [int] entries) {
+    if (limit<0) return 0;
+    foreach resource, cost in costs {
+        if (cost<0) return 0;
+        if (cost==0 || smmRPReservedForOthers(resource,owner,entries)==0) continue;
+        limit=min(limit,smmRPSpendable(resource,owner,resources,entries)/cost);
+    }
+    return limit;
+}
+
+int smmRPAllowedUses(int limit, int [string] costs) {
+    return smmRPAllowedUses(limit,costs,smmRPOwner(),smmRPLiveResources(),smmRPReservations());
+}
+
+int [string] smmRPItemCosts(item it) {
+    int [string] costs;
+    if (it.fullness>0) costs["organ.stomach"]=it.fullness;
+    if (it.inebriety>0) costs["organ.liver"]=it.inebriety;
+    if (it.spleen>0) costs["organ.spleen"]=it.spleen;
+    return costs;
+}
+
+boolean smmRPMayConsume(int quantity,item it) {
+    return quantity>0 && it!=$item[none] && smmRPAllowedUses(quantity,smmRPItemCosts(it))>=quantity;
+}
+
 // Existing selectors use this only when explicit current-epoch reservations exist.
 // Unmapped skills still honor an explicit MP hold. This is a reservation gate, not
 // an assertion of combat eligibility or support for arbitrary externally-run macros.
@@ -632,19 +666,18 @@ int smmRPAllowedSkillUses(skill sk, int existing_limit,string owner,SmmRPResourc
     if (sk!=$skill[none] && mp_cost(sk)>0) costs["mp.current"]=mp_cost(sk);
     if (sk == $skill[Sweat Out Some Booze]) costs["sweat.points"]=25;
     if (sk == $skill[Asdon Martin: Missile Launcher]) costs["color.yellow"]=1;
-    foreach resource, cost in costs {
-        if (smmRPReservedForOthers(resource,owner,entries)==0) continue;
-        existing_limit=min(existing_limit,smmRPSpendable(resource,owner,resources,entries)/cost);
-    }
-    return existing_limit;
+    if (sk == $skill[Sea *dent: Throw a Lightning Bolt]) costs["turns.paid"]=1;
+    return smmRPAllowedUses(existing_limit,costs,owner,resources,entries);
 }
 
 int smmRPAllowedSkillUses(skill sk, int existing_limit) {
     if (get_property("smmPlanner.reservationEpoch") != smmRPEpoch()
         || get_property("smmPlanner.reservations") == "") return existing_limit;
-    string owner=get_property("smmPlanner.owner");
-    if (owner=="") owner="legacy";
-    return smmRPAllowedSkillUses(sk,existing_limit,owner,smmRPLiveResources(),smmRPReservations());
+    return smmRPAllowedSkillUses(sk,existing_limit,smmRPOwner(),smmRPLiveResources(),smmRPReservations());
+}
+
+boolean smmRPUseSkill(int quantity,skill sk) {
+    return quantity>0 && sk!=$skill[none] && smmRPAllowedSkillUses(sk,quantity)>=quantity && use_skill(quantity,sk);
 }
 
 void smmRPReport(SmmRPPlan plan, SmmRPAction [string] actions, SmmRPContext context) {

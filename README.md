@@ -379,3 +379,13 @@ an active MP reservation they retain their existing eligibility behavior.
 The guarded December 3 live check confirmed all five native balances and
 temporary MP/adventure holds, including a blocked affordable buff. It
 restored the ledger and owner without spending any gameplay resources.
+
+Shared consumption helpers (`museumSafeEat`, `museumSafeDrink`,
+`museumSafeOverdrink`, `museumSafeChew` and `consume`) check the full quantity
+against other owners' stomach, liver and spleen holds before consumption or
+helper preparation. `smmRPItemCosts` supplies native positive organ sizes;
+`smmRPAllowedUses` checks several pools without multiplying large costs.
+Absent a hold, native eligibility and deliberate overdrinking behave as before.
+`smmRPUseSkill` and `use_skill_if_needed` honor MP and mapped daily-source
+holds. Monodent lightning also checks its paid-adventure cost. These checks
+apply at the shared helper boundary; direct native calls need their own gate.
