@@ -389,3 +389,17 @@ Absent a hold, native eligibility and deliberate overdrinking behave as before.
 `smmRPUseSkill` and `use_skill_if_needed` honor MP and mapped daily-source
 holds. Monodent lightning also checks its paid-adventure cost. These checks
 apply at the shared helper boundary; direct native calls need their own gate.
+
+All shared direct casts now pass through `smmRPUseSkill`; its native overload
+shapes are preserved, including the single-skill response page used for
+encounter-limit checks. Mood and MP burning preserve external MP holds.
+`executeScript` also fences explicit macro skills: full straight-line setup
+costs must fit, and an MP check immediately precedes each cast on the server,
+including repeated casts. Repeated/subroutine daily-charge macros with an
+external hold are refused because their use count is unbounded. Conditional
+branches are priced conservatively. Unknown skill expressions refuse under
+applicable holds. Without holds macro text is unchanged. Direct native macro
+submission outside this helper is outside this boundary.
+
+Logged-out validation passes 204 utility mechanics checks, including repeated
+MP casts, shared daily charges and unchanged caller snapshots.

@@ -197,6 +197,35 @@ int smmListedSkillMPCost(string macro) {
 	foreach i, cast in smmListedMacroSkills(macro) if (cast!=$skill[none]) result+=mp_cost(cast);
 	return result;
 }
+
+string smmRPGuardMacro(string macro,string owner,SmmRPResource [string] resources,SmmRPReservation [int] holds) {
+	boolean relevant;
+	foreach i, hold in holds if (hold.owner!=owner && hold.units>0 && !hold.resource.starts_with("organ.")) relevant=true;
+	if (!relevant) return macro;
+	int heldMP=smmRPReservedForOthers("mp.current",owner,holds);
+	int [string] remaining;
+	foreach id, pool in resources remaining[id]=smmRPSpendable(id,owner,resources,holds);
+	boolean loops=create_matcher("(?i)(?:^|;)\\s*(?:repeat|goto|while|sub|call)\\b",macro).find();
+	string guarded;
+	foreach i, command in split_string(macro,";") {
+		matcher cast=create_matcher("(?i)^\\s*skill\\s+(.+?)\\s*$",command);
+		if (cast.find()) {
+			skill sk=cast.group(1).to_skill();
+			if (sk==$skill[none]) return "abort Resource planner: unrecognized skill in a reserved macro;";
+			foreach id, cost in smmRPSkillCosts(sk) {
+				if (cost<1 || smmRPReservedForOthers(id,owner,holds)==0) continue;
+				if (id!="mp.current" && loops) return "abort Resource planner: repeated daily-resource skill needs a bounded worker;";
+				if (remaining[id]<cost) return "abort Resource planner: macro would spend held "+id+";";
+				remaining[id]-=cost;
+			}
+			// This server-side guard is inside the loop/conditional, immediately
+			// before each cast, so repetition cannot cross an MP hold.
+			if (heldMP>0 && mp_cost(sk)>0) guarded+="abort mpbelow "+(heldMP+mp_cost(sk))+";";
+		}
+		guarded+=command+";";
+	}
+	return guarded;
+}
 string kForceDressupKey = "_smm.DressupForce";
 string kDressupLocationKey = "_smm.DressupLocation";
 string kDressupSelectorKey = "_smm.DressupSelector";
@@ -1742,6 +1771,8 @@ void unequipAll() {
 // executes the given Custom Combat Script
 string executeScript(string script) {
 	if (script != "") {
+		script=smmRPGuardMacro(script,smmRPOwner(),smmRPLiveResources(),smmRPReservations());
+		if (script.starts_with("abort Resource planner:")) abort(script);
 		print("executing script: " + script, "blue");
 		return visit_url("fight.php?action=macro&macrotext=" + url_encode(script), true, true);
 	}
@@ -2272,6 +2303,9 @@ boolean smmMoodCanCast(int mp,int reserve,int quantity,int cost) {
 }
 
 void smmMoodExecute(int reserve,boolean bounded) {
+    SmmRPReservation [int] holds=smmRPReservations();
+    reserve=max(reserve,smmRPReservedForOthers("mp.current",smmRPOwner(),holds));
+    if (count(holds)>0) bounded=true;
 	if (!bounded) {
 		if (!cli_execute("mood execute")) print("moodExecute: the native mood did not finish; continuing after its reported failure.","orange");
 	} else {
@@ -2284,7 +2318,7 @@ void smmMoodExecute(int reserve,boolean bounded) {
 				print("moodExecute: preserving "+reserve+" MP; cannot afford "+action.cast,"orange");
 				continue;
 			}
-			if (!use_skill(action.quantity,action.cast)) print("moodExecute: could not cast "+action.cast,"orange");
+			if (!smmRPUseSkill(action.quantity,action.cast)) print("moodExecute: could not cast "+action.cast,"orange");
 		}
 		if (unsupported>0) print("moodExecute: left "+unsupported+" nonstandard mood actions to ordinary mood processing; they have no bounded MP model.","gray");
 	}
@@ -2298,7 +2332,7 @@ void smmMoodExecute(int reserve,boolean bounded) {
 		if (activeFacialExpression() == $skill[none] && expression!=$skill[none] && have_skill(expression)) {
 			if (!smmMoodCanCast(my_mp(),reserve,1,mp_cost(expression)))
 				print("moodExecute: not enough unreserved MP to fill facial expression with " + expression, "red");
-			else if (!use_skill(1, expression))
+			else if (!smmRPUseSkill(1, expression))
 				print("moodExecute: could not fill facial expression with " + expression, "red");
 		}
 
@@ -2312,7 +2346,7 @@ void smmMoodExecute(int reserve,boolean bounded) {
 					print("moodExecute: not enough mp to fill song space with " + buffSkill, "red");
 					continue;
 				}
-				if (use_skill(1, buffSkill))
+				if (smmRPUseSkill(1, buffSkill))
 					songSpace--;
 				else
 					print("moodExecute: could not fill song space with " + buffSkill, "red");
@@ -2321,7 +2355,7 @@ void smmMoodExecute(int reserve,boolean bounded) {
 
 		// SOUL SAUCE
 		if (my_soulsauce() >= 95) {
-			if (!use_skill(1, defaultSoulsauce())) print("moodExecute: could not spend soul sauce on " + defaultSoulsauce(), "red");
+			if (!smmRPUseSkill(1, defaultSoulsauce())) print("moodExecute: could not spend soul sauce on " + defaultSoulsauce(), "red");
 		}
 	}
 }
@@ -2488,12 +2522,12 @@ boolean burnHP(int buffTurns) {
 				int numberOfCasts = min(castAccumulator, floor(my_hp() / 30.0));
 				print("casting " + aSkill + " " + numberOfCasts + " times", "blue");
 
-				success = use_skill(numberOfCasts, aSkill) && success;
+				success = smmRPUseSkill(numberOfCasts, aSkill) && success;
 				castAccumulator -= numberOfCasts;
 
 				// recover HP only if we have more casting to do
 				if (castAccumulator > 0)
-					success = success && use_skill(1, $skill[Cannelloni Cocoon]); // won't cast unless the bloody skill cast was successful
+					success = success && smmRPUseSkill(1, $skill[Cannelloni Cocoon]); // won't cast unless the bloody skill cast was successful
 
 				if (!success)
 					return false;
@@ -2523,7 +2557,7 @@ void hpMood() {
 		}
 
 		if (lowestBloodyEffectDuration < 1000)
-			use_skill(lowestBloodySkill);
+			smmRPUseSkill(lowestBloodySkill);
 	}
 }
 
@@ -2561,6 +2595,8 @@ void burnMP(int burnAmount) {
 	if (currentMood == "" || currentMood == kNoMood)
 		return;
 
+	int heldMP=smmRPReservedForOthers("mp.current",smmRPOwner(),smmRPReservations());
+	if (heldMP>0) burnAmount=-max(heldMP,burnMPTarget(burnAmount,my_mp()));
 	int targetMP = burnMPTarget(burnAmount, my_mp());
 
 	// The reserve comes first. Under it, the mood is not run here: KoLmafia runs
@@ -2614,14 +2650,14 @@ void burnMP(int burnAmount) {
 	}
 
 	// burn as much of the rest as we can on Gygaxian Libram
-	while (have_skill($skill[Summon Dice]) && (my_mp() - mp_cost($skill[Summon Dice])) > targetMP && use_skill(1, $skill[Summon Dice]));
+	while (have_skill($skill[Summon Dice]) && (my_mp() - mp_cost($skill[Summon Dice])) > targetMP && smmRPUseSkill(1, $skill[Summon Dice]));
 
 	// if we still have mp to burn here, dump it all on one buff to avoid wasting it -- this also makes future burning quicker since it will have 1 less buff to top up
 // 	if (targetMP == 0 || my_mp() > smm_abs(targetMP)) {
 // 		sort defaultMoodSkills by have_effect(value.to_effect());
 // 		foreach i, aSkill in defaultMoodSkills
 // 			if (have_effect(aSkill.to_effect()) > 1000 && mp_cost(aSkill) > 0 && have_skill(aSkill)) {
-// 				use_skill(floor((my_mp() - targetMP) / to_float(mp_cost(aSkill))), aSkill);
+// 				smmRPUseSkill(floor((my_mp() - targetMP) / to_float(mp_cost(aSkill))), aSkill);
 // 				break;
 // 			}
 // 	}
@@ -2660,7 +2696,7 @@ void ensure_not_beaten_up() {
 	// Reserve hot-tub soaks for effects such as Coated in Slime. Do not let
 	// casting an unavailable cure trigger implicit MP recovery or purchases.
 	skill cure=$skill[Tongue of the Walrus];
-	if (have_skill(cure) && my_mp()>=mp_cost(cure)) use_skill(1,cure);
+	if (have_skill(cure) && my_mp()>=mp_cost(cure)) smmRPUseSkill(1,cure);
 	if (isBeatenUp()) print("Beaten Up remains: Tongue of the Walrus could not cure it with MP on hand; hot-tub soaks are reserved.","orange");
 }
 
@@ -2712,19 +2748,21 @@ boolean ensureNotDebuffed() {
 // heal up to the given hp or higher
 void haveAtLeastHP(int minHP) {
 	int cocoCasts = floor(minHP / 1000.0);
-	use_skill(cocoCasts, $skill[Cannelloni Cocoon]);
+	smmRPUseSkill(cocoCasts, $skill[Cannelloni Cocoon]);
 
 	while (my_hp() < minHP && my_hp() < my_maxhp()) {
+		int hpBefore=my_hp();
 		int hp_needed = minHP - my_hp();
 		if (hp_needed <= 10 && my_mp() >= 6)
-			use_skill($skill[Lasagna Bandages]);
+			smmRPUseSkill($skill[Lasagna Bandages]);
 // 		else if (hp_needed <= 30 && my_mp() >= 10) // this removes Beaten Up when we most need it (Pirate Realm, Fantasy Realm)
-// 			use_skill($skill[Tongue of the Walrus]);
+// 			smmRPUseSkill($skill[Tongue of the Walrus]);
 		else if (my_mp() < 20)
 			abort("don't have mp to heal");
 		else
-			// use_skill(ceil(hp_needed/kCocoonHealing)), $skill[Cannelloni Cocoon]); // SHOULD WORK but borks mafia itself!!
-			use_skill($skill[Cannelloni Cocoon]);
+			// smmRPUseSkill(ceil(hp_needed/kCocoonHealing)), $skill[Cannelloni Cocoon]); // SHOULD WORK but borks mafia itself!!
+			smmRPUseSkill($skill[Cannelloni Cocoon]);
+		if (my_hp()<=hpBefore) abort("Healing made no HP progress; check skill availability and resource reservations.");
 	}
 }
 
@@ -3262,7 +3300,7 @@ string takeAction(ActionRecord theAction) {
 	else if (theAction.pickpocket)
 		return steal();
 	else if (theAction.skillToUse != $skill[none])
-		return use_skill(theAction.skillToUse);
+		return smmRPUseSkill(theAction.skillToUse);
 	else if (theAction.item2ToUse == $item[none])
 		return throw_item(theAction.itemToUse);
 	else
@@ -5857,7 +5895,7 @@ int fernswarthy_level() {
 
 
 void getDefaultPastaThrall() {
-	use_skill($skill[bind spice ghost]);
+	smmRPUseSkill($skill[bind spice ghost]);
 }
 
 
@@ -7318,7 +7356,7 @@ boolean getLucky() {
 		return cli_execute("pillkeeper lucky");
 
 	if (nextLuck == $item[august scepter])
-		return use_skill(1, $skill[Aug. 2nd: Find an Eleven-Leaf Clover Day]);
+		return smmRPUseSkill(1, $skill[Aug. 2nd: Find an Eleven-Leaf Clover Day]);
 
 	if (nextLuck != $item[11-leaf clover])
 		abort("unknown lucky-getting mechanism");

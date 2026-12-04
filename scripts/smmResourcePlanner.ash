@@ -659,7 +659,7 @@ boolean smmRPMayConsume(int quantity,item it) {
 // Existing selectors use this only when explicit current-epoch reservations exist.
 // Unmapped skills still honor an explicit MP hold. This is a reservation gate, not
 // an assertion of combat eligibility or support for arbitrary externally-run macros.
-int smmRPAllowedSkillUses(skill sk, int existing_limit,string owner,SmmRPResource [string] resources,SmmRPReservation [int] entries) {
+int [string] smmRPSkillCosts(skill sk) {
     string pool = smmRPSkillResource(sk);
     int [string] costs;
     if (pool!="") costs[pool]=smmRPSkillCost(sk);
@@ -667,7 +667,11 @@ int smmRPAllowedSkillUses(skill sk, int existing_limit,string owner,SmmRPResourc
     if (sk == $skill[Sweat Out Some Booze]) costs["sweat.points"]=25;
     if (sk == $skill[Asdon Martin: Missile Launcher]) costs["color.yellow"]=1;
     if (sk == $skill[Sea *dent: Throw a Lightning Bolt]) costs["turns.paid"]=1;
-    return smmRPAllowedUses(existing_limit,costs,owner,resources,entries);
+    return costs;
+}
+
+int smmRPAllowedSkillUses(skill sk, int existing_limit,string owner,SmmRPResource [string] resources,SmmRPReservation [int] entries) {
+    return smmRPAllowedUses(existing_limit,smmRPSkillCosts(sk),owner,resources,entries);
 }
 
 int smmRPAllowedSkillUses(skill sk, int existing_limit) {
@@ -678,6 +682,15 @@ int smmRPAllowedSkillUses(skill sk, int existing_limit) {
 
 boolean smmRPUseSkill(int quantity,skill sk) {
     return quantity>0 && sk!=$skill[none] && smmRPAllowedSkillUses(sk,quantity)>=quantity && use_skill(quantity,sk);
+}
+
+boolean smmRPUseSkill(skill sk,int quantity) { return smmRPUseSkill(quantity,sk); }
+
+// The single-skill native overload returns the combat/skill page. Preserve it
+// for encounter-limit and win checks; denial must not look like an old page.
+string smmRPUseSkill(skill sk) {
+    if (sk==$skill[none] || smmRPAllowedSkillUses(sk,1)<1) abort("Resource planner: skill reserved for another task: "+sk);
+    return use_skill(sk);
 }
 
 void smmRPReport(SmmRPPlan plan, SmmRPAction [string] actions, SmmRPContext context) {
