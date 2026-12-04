@@ -417,5 +417,4 @@ Expiry calculations use native post-cast durations and each target's own
 record. A different target's newer record cannot extend a banish, and an
 expired first record cannot hide a later active one. The implementation follows
 [Mafia's banisher metadata](https://github.com/kolmafia/kolmafia/blob/main/src/main/java/net/sourceforge/kolmafia/session/BanishManager.java).
-The utility suite passes 216 checks on current Mafia and the new metadata
-boundaries also pass on the pinned revision.
+The utility suite passes 217 checks on both current r29502 and pinned r29462.
