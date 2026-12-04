@@ -17,6 +17,21 @@ int acquisitionReentry(int quantity,item it,int limit) {
  return smmAcquisitionBuy(quantity,it,limit)+quantity+1;
 }
 void main() {
+ float [location] luckyValues; boolean [location] luckyAccess;
+ luckyAccess[$location[The Oasis]]=true; luckyAccess[$location[The Hidden Temple]]=true; luckyAccess[$location[The Black Forest]]=true;
+ luckyValues[$location[The Hidden Temple]]=300; luckyValues[$location[The Black Forest]]=400;
+ check(smmLuckyPick(luckyValues,luckyAccess,$location[Noob Cave],false)==$location[The Black Forest],"an incidental Lucky use selects the best reachable supported reward");
+ check(smmLuckyPick(luckyValues,luckyAccess,$location[The Oasis],false)==$location[The Oasis],"an explicit missing-hydration setup preserves Oasis");
+ check(smmLuckyPick(luckyValues,luckyAccess,$location[The Oasis],true)==$location[The Black Forest],"already active hydration does not force another unvalued refresh");
+ luckyAccess[$location[The Black Forest]]=false;
+ check(smmLuckyPick(luckyValues,luckyAccess,$location[Noob Cave],false)==$location[The Hidden Temple],"a high-priced locked Lucky destination is excluded");
+ luckyValues[$location[Noob Cave]]=1000000; luckyAccess[$location[Noob Cave]]=true;
+ check(smmLuckyPick(luckyValues,luckyAccess,$location[Noob Cave],false)==$location[The Hidden Temple],"an arbitrary ordinary-combat zone is not a Lucky reward model");
+ luckyValues[$location[The Hidden Temple]]=0;
+ check(smmLuckyPick(luckyValues,luckyAccess,$location[Noob Cave],false)==$location[The Oasis],"unknown item values retain the reachable established fallback");
+ luckyAccess[$location[The Oasis]]=false;
+ check(smmLuckyPick(luckyValues,luckyAccess,$location[Noob Cave],false)==$location[none],"no reachable positively valued reward yields no invented destination");
+ check(smmLuckyQuantity($location[The Hidden Temple])==3 && smmLuckyQuantity($location[The Black Forest])==1 && smmLuckyQuantity($location[Noob Cave])==0,"native simple Lucky rewards use exact supported quantities");
  check(smmSpacegateEnergyFromPage("Spacegate Terminal<p>Spacegate Energy remaining: <b><font size=+2>20 </font> Adventures")==20,"native terminal energy is read without depending on the plural suffix");
  check(smmSpacegateEnergyFromPage("Spacegate Terminal<p>Spacegate Energy remaining: <b><font size=+2>1 </font> Adventure")==1,"one remaining Spacegate turn is not exhaustion");
  check(smmSpacegateEnergyFromPage("Spacegate Terminal<p>Spacegate Energy remaining: <b><font size=+2>0 </font>")==0,"an explicit zero is a confirmed Spacegate endpoint");

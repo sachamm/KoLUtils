@@ -7616,6 +7616,28 @@ int [location] luckyAdventuresByMeatGainMap() {
 	};
 }
 
+// Guaranteed simple item rewards shared by the daily route and redirects.
+// The larger historical economics table includes conditional outcomes and
+// quest utilities, so it is not an automatic destination whitelist.
+item [location] smmLuckyPrizes() {
+ return item [location] {
+  $location[The Hidden Temple]:$item[stone wool],
+  $location[The Black Forest]:$item[black picnic basket],
+  $location[The Unquiet Garves]:$item[poltergeist-in-the-jar-o],
+  $location[The Batrat and Ratbat Burrow]:$item[Dogsgotnonoz pills]
+ };
+}
+
+int smmLuckyQuantity(location zone) { return zone==$location[The Hidden Temple] ? 3 : ((smmLuckyPrizes() contains zone) ? 1 : 0); }
+
+location smmLuckyPick(float [location] values,boolean [location] reachable,location requested,boolean hydrated) {
+ if (requested==$location[The Oasis] && !hydrated && reachable[requested]) return requested;
+ location best=reachable[$location[The Oasis]] ? $location[The Oasis] : $location[none];
+ float gain;
+ foreach zone, prize in smmLuckyPrizes() if (reachable[zone] && values[zone]>gain) { best=zone; gain=values[zone]; }
+ return best;
+}
+
 
 location [] luckyEconomics(boolean shouldPrint) {
 	int [location] luckyAdventuresByMeatGainMap = luckyAdventuresByMeatGainMap();
