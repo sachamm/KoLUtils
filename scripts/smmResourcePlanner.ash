@@ -199,6 +199,30 @@ void smmRPPool(SmmRPResource [string] pools, string id, string label, string pro
     pools[id] = pool;
 }
 
+string smmRPBanisherName(skill sk) {
+    if (sk.to_int()==7587) return "Heartstone %banish";
+    switch (sk.to_string()) {
+    case "Show them your ring": return "mafia middle finger ring";
+    case "Asdon Martin: Spring-Loaded Front Bumper": return "Spring-Loaded Front Bumper";
+    case "%fn, Release the Patriotic Screech!": return "Patriotic Screech";
+    case "Sea *dent: Throw a Lightning Bolt": return "Sea *dent";
+    case "Use the Force": return "Saber Force";
+    }
+    return sk.to_string();
+}
+
+skill [int] smmRPBanisherSkills() {
+    skill [int] skills={$skill[Batter Up!],$skill[KGB tranquilizer dart],$skill[Throw Latte on Opponent],$skill[Reflex Hammer],
+        $skill[Show Your Boring Familiar Pictures],$skill[Show them your ring],$skill[Asdon Martin: Spring-Loaded Front Bumper],
+        $skill[Snokebomb],$skill[Feel Hatred],$skill[Breathe Out],$skill[Bowl a Curveball],$skill[%fn\, Release the Patriotic Screech!],
+        $skill[Spring Kick],$skill[licorice rope],$skill[Sea *dent: Throw a Lightning Bolt],$skill[Banishing Shout],$skill[Howl of the Alpha]};
+    return skills;
+}
+
+string smmRPBanishSlot(skill sk) {
+    return banisher_queue_size(smmRPBanisherName(sk))>0 ? "banish.slot."+sk.to_int() : "";
+}
+
 SmmRPResource [string] smmRPLiveResources() {
     SmmRPResource [string] p;
     boolean active=my_id()>0;
@@ -260,6 +284,8 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"latte.copy","Latte copy before refill","_latteCopyUsed",1,"boolean","item","latte lovers member's mug");
     smmRPPool(p,"latte.refills","Latte refills","_latteRefillsUsed",3,"used","item","latte lovers member's mug");
     smmRPPool(p,"kgb.darts","Briefcase darts","_kgbTranquilizerDartUses",3,"used","item","Kremlin's Greatest Briefcase");
+    smmRPPool(p,"banish.snoke","Snokebombs","_snokebombUsed",3,"used","skill","Snokebomb");
+    smmRPPool(p,"banish.ring","Middle finger ring","_mafiaMiddleFingerRingUsed",1,"boolean","item","mafia middle finger ring");
     smmRPPool(p,"scrapbook.charges","Scrapbook charges","scrapbookCharges",0,"balance","item","familiar scrapbook");
     smmRPPool(p,"embers","Sept-Embers","availableSeptEmbers",0,"balance","item","Sept-Ember Censer");
     smmRPPool(p,"leaves.fights","Burning-leaf fights","_leafMonstersFought",5,"used","campground","A Guide to Burning Leaves");
@@ -281,6 +307,18 @@ SmmRPResource [string] smmRPLiveResources() {
         pool.remaining = have_effect(to_effect("Everything Looks " + color)) == 0 ? 1 : 0;
         p["color." + color.to_lower_case()] = pool;
     }
+    p["asdon.fuel"]=new SmmRPResource("Asdon fuel",get_workshed()==$item[Asdon Martin keyfob (on ring)] ? max(0,get_fuel()) : 0,active,"");
+    p["fury"]=new SmmRPResource("Fury",active ? max(0,my_fury()) : 0,active,"");
+    // One exclusive permission per native banisher, rather than inventing
+    // ownership of individual FIFO slots. Reserving it protects existing
+    // monster/phylum records against replacement by another task. It is
+    // reusable and must be explicitly released, not booked as a daily charge.
+    foreach i, sk in smmRPBanisherSkills() {
+        string name=smmRPBanisherName(sk); string id=smmRPBanishSlot(sk);
+        if (id!="") p[id]=new SmmRPResource(name+" overwrite permission ("+banisher_queue_size(name)+" native slots)",active ? 1 : 0,active,active ? "" : "no active character");
+    }
+    skill heart=to_skill(7587);
+    if (smmRPBanishSlot(heart)!="") p[smmRPBanishSlot(heart)]=new SmmRPResource("Heartstone banish overwrite permission",active ? 1 : 0,active,active ? "" : "no active character");
     return p;
 }
 
@@ -576,6 +614,8 @@ string smmRPSkillResource(skill sk) {
     case "Feel Envy": return "emotion.envy";
     case "Feel Nostalgic": return "emotion.nostalgic";
     case "Feel Hatred": return "emotion.hatred";
+    case "Snokebomb": return "banish.snoke";
+    case "Show them your ring": return "banish.ring";
     case "Feel Pride": return "emotion.pride";
     case "Use the Force": return "saber.force";
     case "KGB tranquilizer dart": return "kgb.darts";
@@ -670,7 +710,14 @@ int [string] smmRPSkillCosts(skill sk) {
     if (sk!=$skill[none] && mp_cost(sk)>0) costs["mp.current"]=mp_cost(sk);
     if (sk == $skill[Sweat Out Some Booze]) costs["sweat.points"]=25;
     if (sk == $skill[Asdon Martin: Missile Launcher]) costs["color.yellow"]=1;
-    if (sk == $skill[Sea *dent: Throw a Lightning Bolt]) costs["turns.paid"]=1;
+    string source=smmRPBanisherName(sk);
+    string permission=smmRPBanishSlot(sk);
+    if (permission!="") {
+        costs[permission]=1;
+        if (!banisher_is_turn_free(source)) costs["turns.paid"]=1;
+    }
+    if (sk==$skill[Asdon Martin: Spring-Loaded Front Bumper]) costs["asdon.fuel"]=50;
+    if (sk==$skill[Batter Up!]) costs["fury"]=5;
     return costs;
 }
 

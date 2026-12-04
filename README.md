@@ -403,3 +403,19 @@ submission outside this helper is outside this boundary.
 
 Logged-out validation passes 204 utility mechanics checks, including repeated
 MP casts, shared daily charges and unchanged caller snapshots.
+
+Banish costs now use Mafia's native banisher metadata, including paid turns
+for Batter Up, Patriotic Screech, Monodent lightning and Heartstone. Asdon fuel,
+fury, Snokebomb charges and ring charges are shared pools. `banish.slot.<skill
+id>` is an exclusive reusable overwrite permission: reserve its one unit to
+protect that banisher's existing FIFO monster/phylum records from another
+owner, and explicitly release it when finished. This is source ownership,
+not invented ownership of a particular native FIFO entry; finishing a worker
+does not silently release the permission.
+
+Expiry calculations use native post-cast durations and each target's own
+record. A different target's newer record cannot extend a banish, and an
+expired first record cannot hide a later active one. The implementation follows
+[Mafia's banisher metadata](https://github.com/kolmafia/kolmafia/blob/main/src/main/java/net/sourceforge/kolmafia/session/BanishManager.java).
+The utility suite passes 216 checks on current Mafia and the new metadata
+boundaries also pass on the pinned revision.

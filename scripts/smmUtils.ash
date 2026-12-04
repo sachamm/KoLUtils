@@ -9694,6 +9694,11 @@ int [skill] banishSkillMapData() {
 
 // returns the turns a given banish skill is in effect for
 int banishedTurnsPerCast(skill banish_skill) {
+	string source=smmRPBanisherName(banish_skill);
+	if (banisher_queue_size(source)>0) {
+		int duration=banisher_duration(source);
+		return duration<0 ? kIndefiniteBanish : duration;
+	}
 	return banishSkillMapData()[banish_skill];
 }
 
@@ -9705,6 +9710,8 @@ skill smmBanishSkill(string source) {
 	case "spring-loaded front bumper": return $skill[Asdon Martin: Spring-Loaded Front Bumper];
 	case "patriotic screech": return $skill[%fn\, Release the Patriotic Screech!];
 	case "sea *dent": return $skill[Sea *dent: Throw a Lightning Bolt];
+	case "heartstone %banish": return to_skill(7587);
+	case "saber force": return $skill[Use the Force];
 	}
 	return to_skill(source);
 }
@@ -9759,23 +9766,30 @@ boolean smmBanishAffectsLocation(BanishTrackRecord br, location zone) {
 	return false;
 }
 
+int smmBanishSourceRemaining(skill source,location zone,int turn,BanishTrackRecord [int] records) {
+	int remaining=-1;
+	foreach i, br in records if (br.skillUsed==source && smmBanishAffectsLocation(br,zone))
+		remaining=max(remaining,smmBanishRemaining(br,turn));
+	return remaining;
+}
+
+int smmMonsterBanishRemaining(monster foe,int turn,BanishTrackRecord [int] monsters,BanishTrackRecord [int] phyla) {
+	int remaining=-1;
+	foreach i, br in monsters if (br.targettedMonster==foe) remaining=max(remaining,smmBanishRemaining(br,turn));
+	foreach i, br in phyla if (br.targettedPhylum==foe.phylum) remaining=max(remaining,smmBanishRemaining(br,turn));
+	return remaining;
+}
+
+int smmMonsterBanishRemaining(monster foe) {
+	return smmMonsterBanishRemaining(foe,my_turncount(),parseBanishedMonsters(),parseBanishedPhyla());
+}
+
 // returns the number of turns remaining in the banish, or -1 if it is not in effect
 // based on the property "banishedMonsters" and "banishedPhyla"
 int turnsRemainingInBanish(skill aBanisher, location aLocation) {
 	if (aBanisher==$skill[none]) return -1;
-	BanishTrackRecord [] banishedMonsters = parseBanishedMonsters();
-	foreach i, br in banishedMonsters {
-		if (br.skillUsed == aBanisher && smmBanishAffectsLocation(br,aLocation))
-			return smmBanishRemaining(br,my_turncount());
-	}
-
-	BanishTrackRecord [] banishedPhyla = parseBanishedPhyla();
-	foreach i, br in banishedPhyla {
-		if (br.skillUsed == aBanisher && smmBanishAffectsLocation(br,aLocation))
-			return smmBanishRemaining(br,my_turncount());
-	}
-
-	return -1;
+	return max(smmBanishSourceRemaining(aBanisher,aLocation,my_turncount(),parseBanishedMonsters()),
+		smmBanishSourceRemaining(aBanisher,aLocation,my_turncount(),parseBanishedPhyla()));
 }
 
 
@@ -9787,7 +9801,7 @@ skill monsterBanisherAtLocation(monster amon, location aLocation) {
 	int longestBanish = 0;
 
 	foreach i, br in banishedPhyla {
-		int banishDuration = turnsRemainingInBanish(br.skillUsed, aLocation);
+		int banishDuration = smmBanishRemaining(br,my_turncount());
 		if (br.targettedPhylum == amon.phylum && banishDuration > longestBanish) {
 			rval = br.skillUsed;
 			longestBanish = banishDuration;
@@ -9795,7 +9809,7 @@ skill monsterBanisherAtLocation(monster amon, location aLocation) {
 	}
 
 	foreach i, br in banishedMonsters {
-		int banishDuration = turnsRemainingInBanish(br.skillUsed, aLocation);
+		int banishDuration = smmBanishRemaining(br,my_turncount());
 		if (br.targettedMonster == amon && banishDuration > longestBanish) {
 			rval = br.skillUsed;
 			longestBanish = banishDuration;
@@ -9813,7 +9827,7 @@ skill [monster] monsterBanishedMap(location aLocation, boolean shouldPrint) {
 
 	foreach idx, mon in get_monsters(aLocation) {
 		skill banishSkill = monsterBanisherAtLocation(mon, aLocation);
-		int turnsRemainingInBanish = turnsRemainingInBanish(banishSkill, aLocation);
+		int turnsRemainingInBanish = smmMonsterBanishRemaining(mon);
 // 		print(mon + ": " + turnsRemainingInBanish);
 		if (turnsRemainingInBanish > 0) {
 			monsterBanishedMap[mon] = banishSkill;
@@ -10128,7 +10142,7 @@ int banishesAvailable(int maxPerTurnCost) {
 int turnsUntilBanishNeeded(location aLocation) {
 	int rval = kMaxInt;
 	foreach amon, banisher in monsterBanishedMap(aLocation, false) {
-		int banishDuration = turnsRemainingInBanish(banisher, aLocation);
+		int banishDuration = smmMonsterBanishRemaining(amon);
 		print(amon + " banished for " + banishDuration + " turns");
 		if (banishDuration > 0 && banishDuration < rval)
 			rval = banishDuration;
