@@ -202,6 +202,8 @@ string smmRPGuardMacro(string macro,string owner,SmmRPResource [string] resource
 	boolean relevant;
 	foreach i, hold in holds if (hold.owner!=owner && hold.units>0 && !hold.resource.starts_with("organ.")) relevant=true;
 	if (!relevant) return macro;
+	macro=replace_all(create_matcher("(?m)^\\s*#[^\\r\\n]*(?:\\r?\\n|$)",macro),"");
+	macro=replace_string(replace_string(replace_string(macro,"\r\n",";"),"\n",";"),"\r",";");
 	int heldMP=smmRPReservedForOthers("mp.current",owner,holds);
 	int [string] remaining;
 	foreach id, pool in resources remaining[id]=smmRPSpendable(id,owner,resources,holds);
@@ -2622,6 +2624,12 @@ void burnMP(int burnAmount) {
 		burnAmount -= (mpBefore - my_mp());
 		if (burnAmount <= 0)
 			return;
+	}
+	// Native bulk burning invokes its own casts and CLI hooks. While any
+	// reservation exists, only the checked mood casts above are authorized.
+	if (count(smmRPReservations())>0) {
+		print("burnMP: deferred native bulk burning while shared resources are reserved","blue");
+		return;
 	}
 
 	// then, switch to the default mood and "burn" all mp on that -- this should get us to about 1000 adv of each effect in the default mood

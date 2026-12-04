@@ -84,6 +84,8 @@ void main() {
 	body["mp.current"]=new SmmRPResource("MP",100,true,"");
 	string guarded=smmRPGuardMacro("skill Saucestorm;repeat;","body.test",body,bodyReservations);
 	check(guarded.starts_with("abort mpbelow "+(50+mp_cost($skill[Saucestorm]))+";skill Saucestorm;"),"each repeated combat cast checks the actual MP reserve on the server");
+	guarded=smmRPGuardMacro("# setup\r\nskill Saucestorm\r\nskill Saucegeyser\nrepeat","body.test",body,bodyReservations);
+	check(guarded.contains_text("abort mpbelow "+(50+mp_cost($skill[Saucegeyser]))+";skill Saucegeyser;"),"newline-delimited macros retain per-cast guards after stripping comment lines");
 	body["mp.current"].remaining=50;
 	check(smmRPGuardMacro("skill Saucestorm;repeat;","body.test",body,bodyReservations).starts_with("abort Resource planner:"),"an unaffordable combat setup refuses before submission");
 	body["mp.current"].remaining=100;
