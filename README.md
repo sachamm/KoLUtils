@@ -430,3 +430,8 @@ still uses native recipe quantities conservatively; this is stock protection,
 not an economic optimizer for every crafting method. The offline utility suite
 now passes 222 checks, using an injected settings boundary because logged-out
 Mafia does not retain user preference writes.
+
+Cooler Yeti XP is now a shared `yeti.xp` pool. Owners can hold XP for another
+consumer; the diet's preparation checks that spendable balance before selecting
+a menu option. This pool is unknown while logged out, like other character
+resources.

@@ -309,6 +309,7 @@ SmmRPResource [string] smmRPLiveResources() {
     }
     p["asdon.fuel"]=new SmmRPResource("Asdon fuel",get_workshed()==$item[Asdon Martin keyfob (on ring)] ? max(0,get_fuel()) : 0,active,"");
     p["fury"]=new SmmRPResource("Fury",active ? max(0,my_fury()) : 0,active,"");
+    p["yeti.xp"]=new SmmRPResource("Cooler Yeti experience",active && have_familiar($familiar[Cooler Yeti]) ? $familiar[Cooler Yeti].experience : 0,active,"");
     // One exclusive permission per native banisher, rather than inventing
     // ownership of individual FIFO slots. Reserving it protects existing
     // monster/phylum records against replacement by another task. It is
