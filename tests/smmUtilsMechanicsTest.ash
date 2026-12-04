@@ -6,6 +6,26 @@ void check(boolean ok,string why) {
 	if (!ok) { failures+=1; print("FAIL: "+why); }
 }
 void main() {
+	check(burnMPHonorHold(0,500,0)==0 && burnMPHonorHold(-50,500,0)==-50 && burnMPHonorHold(100,500,0)==100,"no MP hold: burnMP unchanged");
+	check(burnMPHonorHold(0,500,200)==-200,"burn everything keeps another owner's 200 MP");
+	check(burnMPHonorHold(-300,500,200)==-300 && burnMPHonorHold(-100,500,200)==-200,"a reserve is at least the hold");
+	check(burnMPHonorHold(400,500,200)==300 && burnMPHonorHold(100,500,200)==100,"a positive burn is cut to what lies above the hold");
+	check(burnMPHonorHold(100,150,200)==-200,"MP under the hold: nothing is burned");
+	foreach name, pool in kSmmRPBanishPools {
+		check(to_skill(name)!=$skill[none],"banish slot source resolves to a skill: "+name);
+		check(smmRPBanishPool(to_skill(name))==pool && smmRPIdentifier(pool),"banish slot pool for "+name);
+	}
+	check(smmRPBanishPool(to_skill(7587))=="banish.heartstone","Heartstone banish by skill id");
+	check(smmRPBanishPool($skill[Saucestorm])=="","not a banish: no slot pool");
+	check(smmRPBanishQueue("Beancannon")==5 && smmRPBanishQueue("Snokebomb")==1,"queue sizes");
+	SmmRPResource [string] slots;
+	slots["banish.snokebomb"]=new SmmRPResource("Snokebomb banish slots",1,true,"");
+	slots["emotion.hatred"]=new SmmRPResource("hatred",3,true,"");
+	SmmRPReservation [int] held;
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"science",slots,held)==3,"no slot hold: the source stays available");
+	held[0]=new SmmRPReservation("banish.snokebomb","bounty",1);
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"science",slots,held)==0,"another owner's slot hold keeps its banish from being replaced");
+	check(smmRPAllowedSkillUses($skill[Snokebomb],3,"bounty",slots,held)==3,"the holder may still use its own slot");
 	check(smmOrganFits(5,0,5),"a drink that fits the free liver may be drunk");
 	check(!smmOrganFits(5,2,4),"another owner's two-liver hold leaves three for this drink");
 	check(smmOrganFits(5,2,3),"the drink fits beside the hold");

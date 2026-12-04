@@ -197,6 +197,55 @@ void smmRPPool(SmmRPResource [string] pools, string id, string label, string pro
     pools[id] = pool;
 }
 
+// Banish slots: how many monsters a source keeps banished at once (KoLmafia
+// r29462 BanishManager queue sizes). Using a source whose slots are full
+// replaces its oldest banish, so work that needs its banish kept holds the
+// slot (resources reserve banish.snokebomb quest 1) and the shared selectors
+// then leave that source to its holder. With no holds, selection is unchanged.
+string [string] kSmmRPBanishPools = {
+    "Snokebomb": "banish.snokebomb",
+    "Feel Hatred": "banish.hatred",
+    "Reflex Hammer": "banish.hammer",
+    "KGB tranquilizer dart": "banish.kgb",
+    "Throw Latte on Opponent": "banish.latte",
+    "Breathe Out": "banish.breathe",
+    "Bowl a Curveball": "banish.curveball",
+    "Spring Kick": "banish.springkick",
+    "Batter Up!": "banish.batter",
+    "Asdon Martin: Spring-Loaded Front Bumper": "banish.bumper",
+    "Show Your Boring Familiar Pictures": "banish.scrapbook",
+    "Beancannon": "banish.beancannon",
+    "Banishing Shout": "banish.shout",
+    "Howl of the Alpha": "banish.howl",
+    "Monkey Slap": "banish.monkeyslap",
+    "Sea *dent: Throw a Lightning Bolt": "banish.lightning",
+    "Use the Force": "banish.saber",
+    "Punch Out your Foe": "banish.punchout",
+    "System Sweep": "banish.sweep",
+    "Baleful Howl": "banish.baleful"
+};
+int [string] kSmmRPBanishQueue = {"Beancannon": 5, "Banishing Shout": 3, "Howl of the Alpha": 3};
+
+string smmRPBanishPool(skill sk) {
+    if (sk == $skill[none]) return "";
+    if (sk.to_int() == 7587) return "banish.heartstone"; // its name follows the Heartstone words
+    foreach name, pool in kSmmRPBanishPools if (to_skill(name) == sk) return pool;
+    return "";
+}
+
+int smmRPBanishQueue(string name) { return (kSmmRPBanishQueue contains name) ? kSmmRPBanishQueue[name] : 1; }
+
+void smmRPBanishSlots(SmmRPResource [string] p) {
+    foreach name, pool in kSmmRPBanishPools {
+        boolean owned = smmRPOwns("skill", name);
+        p[pool] = new SmmRPResource(name + " banish slots", owned ? smmRPBanishQueue(name) : 0, true,
+            owned ? "" : "source unavailable in unrestricted aftercore: " + name);
+    }
+    boolean heart = can_interact() && have_skill(to_skill(7587));
+    p["banish.heartstone"] = new SmmRPResource("Heartstone banish slots", heart ? 1 : 0, true,
+        heart ? "" : "source unavailable in unrestricted aftercore: Heartstone banish");
+}
+
 SmmRPResource [string] smmRPLiveResources() {
     SmmRPResource [string] p;
     boolean active=my_id()>0;
@@ -277,6 +326,7 @@ SmmRPResource [string] smmRPLiveResources() {
         pool.remaining = have_effect(to_effect("Everything Looks " + color)) == 0 ? 1 : 0;
         p["color." + color.to_lower_case()] = pool;
     }
+    smmRPBanishSlots(p);
     return p;
 }
 
@@ -629,6 +679,8 @@ int smmRPAllowedSkillUses(skill sk, int existing_limit,string owner,SmmRPResourc
     string pool = smmRPSkillResource(sk);
     int [string] costs;
     if (pool!="") costs[pool]=smmRPSkillCost(sk);
+    string banishSlot = smmRPBanishPool(sk);
+    if (banishSlot!="") costs[banishSlot]=1;
     if (sk!=$skill[none] && mp_cost(sk)>0) costs["mp.current"]=mp_cost(sk);
     if (sk == $skill[Sweat Out Some Booze]) costs["sweat.points"]=25;
     if (sk == $skill[Asdon Martin: Missile Launcher]) costs["color.yellow"]=1;
