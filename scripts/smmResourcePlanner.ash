@@ -258,6 +258,7 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"bat.rest","Bat recovery","_batWingsRestUsed",11,"used","item","bat wings");
     smmRPPool(p,"bat.cauldron","Bat damage skills","_batWingsCauldronUsed",11,"used","item","bat wings");
     smmRPPool(p,"bat.savings","Bat turn savings","_batWingsFreeFights",5,"used","item","bat wings");
+    smmRPPool(p,"skateboard.duplicate","Skateboard item duplicate","_epicMcTwistUsed",1,"boolean","item","pro skateboard");
     smmRPPool(p,"camera.copies","Camera replacements","_backUpUses",11,"used","item","backup camera");
     smmRPPool(p,"mimic.eggs","Mimic egg creations","_mimicEggsObtained",11,"used","familiar","Chest Mimic");
     smmRPPool(p,"beret.busking","Beret busking","_beretBuskingUses",5,"used","item","prismatic beret");
@@ -637,6 +638,7 @@ string smmRPSkillResource(skill sk) {
     case "Beret Blast": return "beret.blast";
     case "Beret Boast": return "beret.boast";
     case "Swoop like a Bat": return "bat.swoop";
+    case "Do an epic McTwist!": return "skateboard.duplicate";
     case "Rest upside down": return "bat.rest";
     case "Summon Cauldron of Bats": return "bat.cauldron";
     case "Macrometeorite": return "meteor.replacements";

@@ -17,6 +17,7 @@ int acquisitionReentry(int quantity,item it,int limit) {
  return smmAcquisitionBuy(quantity,it,limit)+quantity+1;
 }
 void main() {
+ check(smmRPSkillCosts($skill[Do an epic McTwist!])["skateboard.duplicate"]==1,"the one-use skateboard duplicate has a shared native counter cost");
  SmmRPAction [string] marginalActions;
  marginalActions["best"]=smmRPNewAction("best single use",1,100); marginalActions["best"].costs["shared"]=1;
  marginalActions["second"]=smmRPNewAction("remaining alternative",1,60); marginalActions["second"].costs["shared"]=1;
