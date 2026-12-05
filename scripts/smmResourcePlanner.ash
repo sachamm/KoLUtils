@@ -290,6 +290,7 @@ SmmRPResource [string] smmRPLiveResources() {
     boolean active=my_id()>0;
     p["mp.current"]=new SmmRPResource("MP on hand",active ? max(0,my_mp()) : 0,active,active ? "" : "no active character");
     p["turns.paid"]=new SmmRPResource("Adventures on hand",active ? max(0,my_adventures()) : 0,active,active ? "" : "no active character");
+    p["food.sausage"]=new SmmRPResource("Magical sausage daily uses",active ? max(0,23-get_property("_sausagesEaten").to_int()) : 0,active,active ? "" : "no active character");
     p["organ.stomach"]=new SmmRPResource("Unfilled stomach",active ? max(0,fullness_limit()-my_fullness()) : 0,active,active ? "" : "no active character");
     p["organ.liver"]=new SmmRPResource("Unfilled liver",active ? max(0,inebriety_limit()-my_inebriety()) : 0,active,active ? "" : "no active character");
     p["organ.spleen"]=new SmmRPResource("Unfilled spleen",active ? max(0,spleen_limit()-my_spleen_use()) : 0,active,active ? "" : "no active character");
@@ -811,6 +812,7 @@ int smmRPAllowedUses(int limit, int [string] costs) {
 
 int [string] smmRPItemCosts(item it) {
     int [string] costs;
+    if (it==$item[magical sausage]) costs["food.sausage"]=1;
     if (it.fullness>0) costs["organ.stomach"]=it.fullness;
     if (it.inebriety>0) costs["organ.liver"]=it.inebriety;
     if (it.spleen>0) costs["organ.spleen"]=it.spleen;
@@ -852,17 +854,33 @@ int smmRPAllowedSkillUses(skill sk, int existing_limit) {
     return smmRPAllowedSkillUses(sk,existing_limit,smmRPOwner(),smmRPLiveResources(),smmRPReservations());
 }
 
-boolean smmRPUseSkill(int quantity,skill sk) {
-    return quantity>0 && sk!=$skill[none] && smmRPAllowedSkillUses(sk,quantity)>=quantity && use_skill(quantity,sk);
+// Interpreter-local preparation hook. Cooperative callers cast one at a time
+// so escalating costs (including librams) are re-read before native recovery.
+string smmRPCastAdapter;
+boolean smmRPCastPreparing;
+boolean smmRPPrepareCast(skill sk) {
+ if (smmRPCastPreparing || sk==$skill[none]) return false;
+ if (smmRPCastAdapter=="") return true;
+ try {
+  smmRPCastPreparing=true;
+  string adapter=smmRPCastAdapter;
+  return call boolean adapter(sk);
+ } finally { smmRPCastPreparing=false; }
 }
-
+boolean smmRPUseSkill(int quantity,skill sk) {
+ if (quantity<1 || sk==$skill[none] || smmRPAllowedSkillUses(sk,quantity)<quantity) return false;
+ if (smmRPCastAdapter=="") return use_skill(quantity,sk);
+ for i from 1 to quantity
+  if (!smmRPPrepareCast(sk) || smmRPAllowedSkillUses(sk,1)<1 || !use_skill(1,sk)) return false;
+ return true;
+}
 boolean smmRPUseSkill(skill sk,int quantity) { return smmRPUseSkill(quantity,sk); }
 
-// The single-skill native overload returns the combat/skill page. Preserve it
-// for encounter-limit and win checks; denial must not look like an old page.
+// Keep the native page-returning overload for combat and receipt callers.
 string smmRPUseSkill(skill sk) {
-    if (sk==$skill[none] || smmRPAllowedSkillUses(sk,1)<1) abort("Resource planner: skill reserved for another task: "+sk);
-    return use_skill(sk);
+ if (sk==$skill[none] || !smmRPPrepareCast(sk) || smmRPAllowedSkillUses(sk,1)<1)
+  abort("Resource planner: skill preparation or reservation refused: "+sk);
+ return use_skill(sk);
 }
 
 record SmmRPBanishNeed {
