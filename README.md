@@ -594,3 +594,11 @@ The fifteen maximum alternatives occupy separate source stages, respect holds,
 and cap physical and route MP without changing either snapshot. Daily charge
 costs also cover License to Chill and the eternal car battery. The expanded
 fixture passes 441 checks on r29462 and r29502.
+
+`readyCinch` now refills only usable Cinch above other owners' holds, and
+preserves reservations on the shared `rest.free` pool. Each rest must confirm
+one free-rest charge and increased Cinch with unchanged cash, turns, adventures
+and epoch. Refused, stalled, untracked or unexpectedly costly rests stop after
+one request. Invalid/impossible targets and absent equipment cannot waste
+rests. The fixture passes 462 checks on both supported revisions, including
+21 rest-progress, budget, reservation and interruption cases.
