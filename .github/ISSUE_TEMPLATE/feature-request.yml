@@ -1,0 +1,29 @@
+name: Feature request
+description: Describe an improvement and how to verify it.
+title: "[Feature] "
+labels:
+  - enhancement
+  - status:backlog
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Desired behavior
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Alternatives and existing backlog entry

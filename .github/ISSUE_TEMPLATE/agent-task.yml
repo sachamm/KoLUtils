@@ -1,0 +1,40 @@
+name: Agent task
+description: Define a bounded task, acceptance criteria and ownership.
+title: "[Task] "
+labels:
+  - task
+  - status:backlog
+body:
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Outcome
+      description: What observable behavior should change?
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: List the results that must be demonstrated.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Scope and dependencies
+      description: Components in scope, boundaries, prerequisites and existing backlog entry.
+    validations:
+      required: true
+  - type: input
+    id: owner
+    attributes:
+      label: Owning agent or chat
+      description: Claim this task before editing. Include a chat link or unique name.
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification
+      description: Commands, fixtures or manual checks that establish the result.
+    validations:
+      required: true
