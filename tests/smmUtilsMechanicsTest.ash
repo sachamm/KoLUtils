@@ -19,6 +19,46 @@ int acquisitionReentry(int quantity,item it,int limit) {
 int craftCalls;
 boolean craftRefusal(int quantity,item product) { craftCalls+=1; return false; }
 boolean craftReentry(int quantity,item product) { craftCalls+=1; return smmAcquisitionMayCreate(quantity,product); }
+int recoveryCalls; int recoveryTarget; boolean recoveryScoped; boolean recoveryPaid; boolean recoveryPartial;
+boolean recoveryFixture(int target) {
+ recoveryCalls+=1; recoveryTarget=target;
+ recoveryScoped=smmRecoveryProperty("autoSatisfyWithMall")=="false" && smmRecoveryProperty("autoBuyPriceLimit")=="-1"
+     && smmRecoveryProperty("buyScript")=="" && smmRecoveryProperty("recoveryScript")=="" && smmRecoveryProperty("mpAutoRecoveryItems")=="";
+ if (smmRestoreOwnedMP(target)) recoveryScoped=false;
+ smmRecoveryTestState.mp=target-(recoveryPartial ? 1 : 0);
+ if (recoveryPaid) smmRecoveryTestState.meat-=1;
+ return true;
+}
+void testRecoveryPolicy() {
+ check(smmRecoveryConfiguredTarget(4,100,0,0.05,0.8)==80,"a default recovery request below the native threshold aims for the configured target");
+ check(smmRecoveryConfiguredTarget(6,100,0,0.05,0.8)==0,"a default request above its trigger does not spend another restorer");
+ check(smmRecoveryConfiguredTarget(0,100,0,-0.05,0.8)==0,"disabled automatic recovery is a no-op");
+ check(smmRecoveryConfiguredTarget(5,100,20,0.05,0.8)==20,"an explicit request remains an absolute target rather than a missing amount");
+ check(smmRecoveryConfiguredTarget(5,100,200,0.05,0.8)==100,"an explicit request is bounded by current maximum MP");
+ check(smmRecoveryConfiguredTarget(0,100,0,0.5,0.1)==51,"a target below the trigger cannot report success below the required threshold");
+ check(smmRecoveryConfiguredTarget(0,100,-1,0,1)==-1 && smmRecoveryConfiguredTarget(0,100,0,2,1)==-1,"invalid requested or configured recovery bounds remain unknown");
+ check(smmHealingCastsNeeded(900,1000,900,1000)==0 && smmHealingCastsNeeded(1500,2000,1800,1000)==1,"healing counts only the missing HP, with no cast when already ready");
+ check(smmHealingCastsNeeded(0,2000,5000,1000)==2,"healing never plans HP above the current maximum");
+ check(smmOwnedRecoveryItemReady($item[Doc Galaktik's Invigorating Tonic],3,3,0,3),"a configured, wholly spare, physically owned potion may supply native MP recovery");
+ check(!smmOwnedRecoveryItemReady($item[Doc Galaktik's Invigorating Tonic],3,3,1,3),"native recovery cannot draw an unbounded batch from partially protected stock");
+ check(!smmOwnedRecoveryItemReady($item[Doc Galaktik's Invigorating Tonic],3,3,0,2),"a resource hold that does not cover the full native batch excludes its source");
+ check(!smmOwnedRecoveryItemReady($item[Platinum Yendorian Express Card],1,1,0,1) && !smmOwnedRecoveryItemReady($item[magical sausage],1,1,0,1),"reusable daily tools and organ consumption require their own modeled workers");
+ check(smmRecoveryScriptOwnedSafe("smmRecovery.ash") && !smmRecoveryScriptOwnedSafe("some-other-script.ash"),"independent recovery scripts do not inherit a cooperative spending grant");
+ smmRecoveryPolicyTestMode=true;
+ smmRecoveryTestState=new SmmRecoveryState(60,100,1000,10,50,true); smmRecoveryTestAction="recoveryFixture";
+ smmRecoveryTestProperties["autoSatisfyWithMall"]="true"; smmRecoveryTestProperties["autoBuyPriceLimit"]="5000";
+ smmRecoveryTestProperties["buyScript"]="fixture-buy"; smmRecoveryTestProperties["recoveryScript"]="fixture-independent";
+ check(restoreAllMP() && recoveryTarget==100 && recoveryCalls==1,"restoreAllMP requests the full absolute maximum instead of the missing forty MP");
+ check(recoveryScoped && !smmRecoveryRunning,"the native call is scoped against purchases, delegation and reentry");
+ check(smmRecoveryTestProperties["autoSatisfyWithMall"]=="true" && smmRecoveryTestProperties["autoBuyPriceLimit"]=="5000" && smmRecoveryTestProperties["recoveryScript"]=="fixture-independent","recovery settings restore after success");
+ smmRecoveryTestState.mp=60; recoveryPaid=true;
+ check(!smmRestoreOwnedMP(100) && !smmRecoveryRunning,"unexpected cash loss cannot confirm owned-only recovery");
+ recoveryPaid=false; recoveryPartial=true; smmRecoveryTestState.mp=60;
+ check(!smmRestoreOwnedMP(100) && smmRecoveryTestProperties["buyScript"]=="fixture-buy","a native success return below the target stays incomplete and restores settings");
+ recoveryPartial=false; smmRecoveryTestState.mp=100;
+ check(smmRestoreOwnedMP(100) && recoveryCalls==3,"already sufficient MP never invokes another recovery action");
+ smmRecoveryPolicyTestMode=false;
+}
 void testFundedPreparations() {
  SmmRPAction [string] actions; actions["cast"]=smmRPNewAction("enabled return",1,300);
  actions["cast"].costs["mp.current"]=10;
@@ -107,6 +147,7 @@ void testFundedPreparations() {
  check(result.valid && !result.optimal,"preparation and constrained downstream searches still share one bounded node allowance");
 }
 void main() {
+ testRecoveryPolicy();
  testFundedPreparations();
  SmmRPResource [string] aliasPools;
  string snoke=smmRPBanishSlot($skill[Snokebomb]);

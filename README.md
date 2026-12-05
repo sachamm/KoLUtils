@@ -556,3 +556,18 @@ from a successful empty plan. Required-goal fingerprints cannot be reserved as
 unconstrained physical plans. Intermediate prefixes may be infeasible until a
 later setup supplies their capped resources. All stages share the search bound.
 The mechanics fixture passes 379 checks, including 25 funded/constraint cases.
+Recovery requests are absolute MP targets: `restoreAllMP` now requests maximum
+MP rather than only the missing amount. `smmRestoreMP` preserves standalone
+native behavior; with the cooperative purchase callback installed it restricts
+native recovery to configured, physically owned, wholly unreserved consumable
+potions. Reusable daily tools, organ consumption, rests and unknown services do
+not acquire an implicit spending grant. Automatic sourcing, box repair and
+purchase scripts are scoped off; only the known repository recovery hook may
+remain delegated. `smmRestoreOwnedMP` explicitly selects the same policy.
+
+Success requires the requested MP and unchanged cash/turns/adventures. Scoped
+settings and the reentry guard restore on every exit. Unknown or partly protected
+stock is held rather than letting native recovery choose an unbounded batch.
+This is a boundary for cooperative repository calls, not arbitrary external
+scripts or KoLmafia's independent recovery. The current fixture passes 399
+checks on r29462 and r29502, including 20 recovery contract/scope cases.

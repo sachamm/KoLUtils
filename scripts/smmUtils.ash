@@ -3,6 +3,7 @@ import <smmResourcePlanner.ash>
 import <smmBanishTimeline.ash>
 import <smmResourcePreparation.ash>
 import <smmValue.ash>
+import <smmRecoveryPolicy.ash>
 
 string __smm_utils_version = "1.0";
 
@@ -50,6 +51,8 @@ boolean museumSafeCreate(int quantity, item it);
 boolean museumSafeUse(int quantity, item it);
 boolean smmMuseumMaySpend(item it, int quantity);
 boolean smmMuseumFoldSourcesSpare(item into);
+boolean smmRestoreMP(int target);
+boolean smmRestoreOwnedMP(int target);
 string smmMuseumGuardMacro(string macro);
 
 
@@ -732,7 +735,7 @@ boolean isMe(string name) {
 
 
 boolean restoreAllMP() {
-	return restore_mp(my_maxmp() - my_mp());
+	return smmRestoreMP(smmRecoveryState().maxmp);
 }
 
 
@@ -5067,6 +5070,45 @@ boolean museumSafeChew(int quantity, item it) { return smmRPMayConsume(quantity,
 boolean museumSafeUse(int quantity, item it) { return (it.reusable || smmMuseumMaySpend(it, quantity)) && use(quantity, it); }
 boolean museumSafeUse(item it) { return museumSafeUse(1,it); }
 boolean museumSafeUse(item it,int quantity) { return museumSafeUse(quantity,it); }
+
+boolean smmRestoreMP(int target,boolean ownedOnly) {
+ if (target<0 || smmRecoveryRunning) return false;
+ if (!ownedOnly && smmAcquisitionBuyAdapter=="" && !smmRecoveryPolicyTestMode) return restore_mp(target);
+ SmmRecoveryState before=smmRecoveryState();
+ target=min(before.maxmp,target);
+ if (before.mp>=target) return true;
+ if (!before.active || (!smmRecoveryPolicyTestMode && (current_round()>0 || handling_choice()))) return false;
+ string [string] saved;
+ foreach pref in $strings[autoSatisfyWithMall,autoSatisfyWithNPCs,autoSatisfyWithCoinmasters,autoSatisfyWithCloset,autoSatisfyWithStorage,autoSatisfyWithStash,autoSatisfyWithShop,autoRepairBoxServants,autoBuyPriceLimit,buyScript,recoveryScript,mpAutoRecoveryItems]
+  saved[pref]=smmRecoveryProperty(pref);
+ string permitted;
+ foreach i, entry in saved["mpAutoRecoveryItems"].split_string(";") {
+  item it=to_item(entry);
+  if (it==$item[none]) continue;
+  int physical=item_amount(it);
+  if (smmOwnedRecoveryItemReady(it,physical,smmMuseumOwnedCopies(it),smmMuseumReservedCopies(it,false),smmRPAllowedUses(physical,smmRPItemCosts(it))))
+   permitted+=(permitted=="" ? "" : ";")+entry;
+ }
+ int cash=before.meat; int turns=before.turns; int adventures=before.adventures;
+ string epoch=smmRPEpoch();
+ smmRecoveryRunning=true;
+ try {
+  foreach pref, value in saved smmRecoverySetProperty(pref,pref=="autoBuyPriceLimit" ? "-1" : pref=="buyScript" ? "" : pref=="recoveryScript" ? (smmRecoveryScriptOwnedSafe(value) ? value : "") : pref=="mpAutoRecoveryItems" ? permitted : "false");
+  boolean ok;
+  if (smmRecoveryPolicyTestMode) {
+   if (smmRecoveryTestAction=="") abort("Recovery fixture callback is required");
+   ok=call boolean smmRecoveryTestAction(target);
+  } else ok=restore_mp(target);
+  SmmRecoveryState after=smmRecoveryState();
+  return ok && after.mp>=target && after.meat==cash && after.turns==turns && after.adventures==adventures && smmRPEpoch()==epoch;
+ } finally {
+  foreach pref, value in saved smmRecoverySetProperty(pref,value);
+  smmRecoveryRunning=false;
+ }
+}
+
+boolean smmRestoreMP(int target) { return smmRestoreMP(target,false); }
+boolean smmRestoreOwnedMP(int target) { return smmRestoreMP(target,true); }
 // Prepare an owned-input chain from the leaves upward. Never let native
 // retrieval choose a hidden recipe or spend a protected intermediate for us.
 boolean smmMuseumCreateOwned(int quantity,item product,string ancestors,int depth) {
