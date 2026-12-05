@@ -618,3 +618,17 @@ Both supported jars have `_distentionPillUsed` but no `distentionPillActive`
 preference; native distention-pill use refreshes character status. The guard
 therefore uses the refreshed capacity without inventing an extra fullness
 allowance beyond what native eating accepts.
+
+Native preparation feasibility uses the guaranteed 200 MP from Oscus soda,
+rather than its 250-MP average. An owned eternal car battery adds a separate
+45-MP minimum stage, with an explicit opportunity price and unreserved daily
+charge. These match Mafia's [200–300 and 45–55 restore ranges](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/restores.txt).
+The sixteen available alternatives remain within the solver's existing bound;
+building the forecast never consumes or reserves them. The mechanics fixture
+passes 483 checks on r29508, including minimum-roll feasibility and battery
+ownership, pricing, holds, daily exhaustion and MP cap cases.
+
+The old `postAdventure` familiar-minigame notice was removed from the central
+TODO at Sacha's direction on December 5. Its original imported comment named
+neither a familiar nor a completion condition; repository history and native
+source searches did not establish an implementable notification.

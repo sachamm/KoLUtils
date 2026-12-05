@@ -11598,7 +11598,7 @@ SmmBTSource smmBTNativeSource(skill sk) {
  return source;
 }
 
-record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; };
+record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; };
 
 SmmRPPreparation smmRPMPPreparation(string description,string pool,int quantity,int restored,int order,int maxmp,float price,SmmRPResource [string] resources) {
  SmmRPPreparation preparation;
@@ -11629,7 +11629,12 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  if (state.oscus && (prices contains "mp.oscus") && prices["mp.oscus"].known
      && prices["mp.oscus"].opportunity>=0 && prices["mp.oscus"].opportunity<=1000000000.0
      && smmRPSpendable("mp.oscus",owner,resources,holds)>0)
-  result["oscus-soda"]=smmRPMPPreparation("Use the already-owned Oscus soda before the block","mp.oscus",1,250,2,state.maxmp,prices["mp.oscus"].opportunity,resources);
+  // Feasibility needs a guaranteed restore, not Mafia's 250-MP average.
+  result["oscus-soda"]=smmRPMPPreparation("Use the already-owned Oscus soda before the block","mp.oscus",1,200,2,state.maxmp,prices["mp.oscus"].opportunity,resources);
+ if (state.battery && (prices contains "mp.battery") && prices["mp.battery"].known
+     && prices["mp.battery"].opportunity>=0 && prices["mp.battery"].opportunity<=1000000000.0
+     && smmRPSpendable("mp.battery",owner,resources,holds)>0)
+  result["eternal-battery"]=smmRPMPPreparation("Use the already-owned eternal car battery before the block","mp.battery",1,45,3,state.maxmp,prices["mp.battery"].opportunity,resources);
  return result;
 }
 
@@ -11638,6 +11643,7 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  state.active=my_id()>0 && can_interact(); state.maxmp=my_maxmp();
  state.bat=equipped_item($slot[back])==$item[bat wings] && have_skill($skill[Rest upside down]);
  state.oscus=item_amount($item[Oscus's neverending soda])>0;
+ state.battery=item_amount($item[eternal car battery])>0;
  state.nuns=smmRPOwns("nuns","");
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }
