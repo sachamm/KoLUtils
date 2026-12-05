@@ -425,6 +425,20 @@ void main() {
      && smmBTBlocked($monster[dairy goat],0,fifo.entries) && fifo.sequence[0]=="a" && fifo.sequence[2]=="c",
      "multiple free casts at one paid offset retain their true FIFO order and a replayable event sequence");
  smmAcquisitionBuyAdapter="acquisitionFixture";
+ smmConsumeSpaceTestMode=true; smmConsumeTestStomachRoom=0; smmConsumeTestSpleenRoom=0;
+ check(!consume(1,$item[fortune cookie]) && acquisitionCalls==0,"a full stomach refuses generic food before buying food or milk");
+ check(!consume(1,$item[twinkly wad]) && acquisitionCalls==0,"a full spleen refuses generic consumption before acquisition");
+ check(!consume(0,$item[seal tooth]) && !consume(1,$item[none]) && acquisitionCalls==0,"invalid generic consumption never means use all or invokes a purchase");
+ smmConsumeTestStomachRoom=15; smmConsumeTestSpleenRoom=15;
+ check(!consume(1,$item[fortune cookie]) && acquisitionCalls==1 && acquisitionQuantity==1,"generic food honors a finished-item refusal before optional milk preparation");
+ acquisitionCalls=0;
+ check(!consume(1,$item[bottle of whiskey]) && acquisitionCalls==1,"generic booze honors the same refusal before casting Ode");
+ acquisitionCalls=0;
+ check(!consume(1,$item[seal tooth]) && acquisitionCalls==1,"generic use cannot bypass the cooperative finished-item policy");
+ acquisitionCalls=0;
+ check(smmConsumeFitsSpace(2,$item[fortune cookie],2,0) && !smmConsumeFitsSpace(3,$item[fortune cookie],2,0),"food capacity accounts for the whole requested batch");
+ check(smmConsumeFitsSpace(1,$item[bottle of whiskey],0,0),"the generic drink path retains native overdrink confirmation semantics");
+ smmConsumeSpaceTestMode=false;
  check(newAcquire($item[seal tooth],2,100)==0 && acquisitionCalls==1 && acquisitionQuantity==2 && acquisitionLimit==100,"new acquisition uses one explicit policy buy and never falls through to native retrieval");
  acquisitionCalls=0;
  check(fullAcquire($item[seal tooth],2,100)==0 && acquisitionCalls==1,"full acquisition cannot bypass a refusal with native implicit sourcing");
