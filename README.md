@@ -571,3 +571,16 @@ stock is held rather than letting native recovery choose an unbounded batch.
 This is a boundary for cooperative repository calls, not arbitrary external
 scripts or KoLmafia's independent recovery. The current fixture passes 399
 checks on r29462 and r29502, including 20 recovery contract/scope cases.
+Cooperative consumption now requires finished inventory through the acquisition
+callback before entering native use/eat/drink/overdrink/chew. A refused buy cannot
+fall through to native sourcing. Zero quantities are refused. Magical sausages
+declare one `food.sausage` daily use despite their zero fullness; other owners
+can reserve the remaining allowance independently of physical stock.
+
+`smmRPCastAdapter` optionally prepares each individual cast. The daily caller
+uses owned MP only and refuses unmodeled Meat fees; escalating costs are reread
+between casts. Both public cast overload families honor it; empty adapters keep
+standalone behavior. Legacy healing now estimates missing HP, uses actual skill
+costs, checks holds and available MP before every cast, and stops on failed or
+non-progressing healing. Default MP request zero applies the configured trigger
+and target. The expanded fixture passes 416 checks on r29462 and r29502.

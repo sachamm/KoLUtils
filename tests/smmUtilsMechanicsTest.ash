@@ -16,6 +16,9 @@ int acquisitionReentry(int quantity,item it,int limit) {
  acquisitionCalls+=1;
  return smmAcquisitionBuy(quantity,it,limit)+quantity+1;
 }
+int castPreparations;
+boolean castRefusal(skill sk) { castPreparations+=1; return false; }
+boolean castReentry(skill sk) { castPreparations+=1; return smmRPPrepareCast(sk); }
 int craftCalls;
 boolean craftRefusal(int quantity,item product) { craftCalls+=1; return false; }
 boolean craftReentry(int quantity,item product) { craftCalls+=1; return smmAcquisitionMayCreate(quantity,product); }
@@ -30,6 +33,13 @@ boolean recoveryFixture(int target) {
  return true;
 }
 void testRecoveryPolicy() {
+ smmRPCastAdapter="castRefusal";
+ check(!smmRPUseSkill(2,$skill[Cannelloni Cocoon]) && castPreparations==1,"a cooperative preparation refusal stops before any native batch cast or MP sourcing");
+ check(!smmCast(2,$skill[Cannelloni Cocoon]) && castPreparations==2,"the public smmCast helper uses the same preparation boundary");
+ smmRPCastAdapter="castReentry";
+ check(!smmRPPrepareCast($skill[Cannelloni Cocoon]) && castPreparations==3 && !smmRPCastPreparing,"cast preparation refuses reentry and restores its guard");
+ smmRPCastAdapter="";
+ check(smmRPPrepareCast($skill[Cannelloni Cocoon]) && castPreparations==3,"standalone preparation remains native without an installed policy");
  check(smmRecoveryConfiguredTarget(4,100,0,0.05,0.8)==80,"a default recovery request below the native threshold aims for the configured target");
  check(smmRecoveryConfiguredTarget(6,100,0,0.05,0.8)==0,"a default request above its trigger does not spend another restorer");
  check(smmRecoveryConfiguredTarget(0,100,0,-0.05,0.8)==0,"disabled automatic recovery is a no-op");
@@ -57,6 +67,11 @@ void testRecoveryPolicy() {
  check(!smmRestoreOwnedMP(100) && smmRecoveryTestProperties["buyScript"]=="fixture-buy","a native success return below the target stays incomplete and restores settings");
  recoveryPartial=false; smmRecoveryTestState.mp=100;
  check(smmRestoreOwnedMP(100) && recoveryCalls==3,"already sufficient MP never invokes another recovery action");
+ smmRecoveryTestState.mp=0; smmRecoveryTestProperties["mpAutoRecovery"]="0.05"; smmRecoveryTestProperties["mpAutoRecoveryTarget"]="0.8";
+ check(smmRestoreOwnedMP(0) && recoveryTarget==80 && recoveryCalls==4,"a zero request applies the configured recovery trigger and target");
+ smmRecoveryTestState.active=false; smmRecoveryTestState.maxmp=0; smmRecoveryTestState.mp=0;
+ check(!smmRestoreOwnedMP(20) && recoveryCalls==4,"an inactive character cannot confirm a clamped positive recovery request");
+ check(smmHealToHP(0,true) && recoveryCalls==4,"already sufficient HP does not ask for MP recovery");
  smmRecoveryPolicyTestMode=false;
 }
 void testFundedPreparations() {
@@ -307,10 +322,28 @@ void main() {
  acquisitionCalls=0;
  check(!smmAcquisitionRetrieve(2,$item[seal tooth]) && acquisitionCalls==1 && acquisitionLimit==0,"retrieval reports its exact finished-item deficit to the policy");
  acquisitionCalls=0;
+ check(!museumSafeUse(1,$item[seal tooth]) && acquisitionCalls==1,"native use cannot acquire a missing finished item after the policy refuses");
+ acquisitionCalls=0;
+ check(!museumSafeEat(1,$item[fortune cookie]) && acquisitionCalls==1,"native eating cannot bypass a finished-food refusal");
+ acquisitionCalls=0;
+ check(!museumSafeDrink(1,$item[bottle of whiskey]) && acquisitionCalls==1,"native drinking cannot bypass a finished-booze refusal");
+ acquisitionCalls=0;
+ check(!museumSafeOverdrink(1,$item[bottle of whiskey]) && acquisitionCalls==1,"native overdrinking also honors the acquisition refusal");
+ acquisitionCalls=0;
+ check(!museumSafeChew(1,$item[twinkly wad]) && acquisitionCalls==1,"native chewing cannot bypass a finished-spleen-item refusal");
+ acquisitionCalls=0;
+ check(!museumSafeUse(0,$item[seal tooth]) && acquisitionCalls==0,"zero consumption requests do not invoke sourcing or native use-all behavior");
  check(smmAcquisitionBuy(0,$item[seal tooth],1)==0 && smmAcquisitionBuy(1,$item[none],1)==0 && acquisitionCalls==0,"invalid purchases refuse before invoking the policy");
  smmAcquisitionBuyAdapter="acquisitionReentry";
  check(smmAcquisitionBuy(2,$item[seal tooth],10)==2 && acquisitionCalls==1 && !smmAcquisitionBuying,"a reentrant policy cannot recurse through native buying and its receipt is bounded");
  smmAcquisitionBuyAdapter="";
+ SmmRPResource [string] foodPools; foodPools["food.sausage"]=new SmmRPResource("daily sausage capacity",3,true,"");
+ SmmRPReservation [int] foodHolds; foodHolds[0]=new SmmRPReservation("food.sausage","recovery",2);
+ check(smmRPItemCosts($item[magical sausage])["food.sausage"]==1,"zero-fullness sausages still cost one daily consumption use");
+ check(smmRPAllowedUses(3,smmRPItemCosts($item[magical sausage]),"diet",foodPools,foodHolds)==1,"diet cannot consume sausage uses held for recovery");
+ check(smmRPAllowedUses(3,smmRPItemCosts($item[magical sausage]),"recovery",foodPools,foodHolds)==3,"the owner retains its own sausage allowance");
+ foodPools["food.sausage"].known=false;
+ check(smmRPAllowedUses(1,smmRPItemCosts($item[magical sausage]),"diet",foodPools,foodHolds)==0,"unknown sausage capacity cannot satisfy another owner's hold");
  check(familiarBreatheWaterTurns($familiar[Robortender])==kMaxInt && familiarBreatheWaterTurns($familiar[Barrrnacle])==kMaxInt,"intrinsic underwater familiars retain a full-horizon breathing guarantee");
  SmmRPBanishNeed [string] needs;
  needs["long"]=new SmmRPBanishNeed($monster[fluffy bunny],20,100,true);

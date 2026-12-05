@@ -2416,7 +2416,7 @@ boolean smmCast(int casts, skill sk) {
 	int n = smmCastCount(casts, smmRPAllowedSkillUses(sk, casts));
 	if (n < casts) print("smmCast: a planner hold allows " + n + " of " + casts + " casts of " + sk, "orange");
 	if (n <= 0) return false;
-	return use_skill(n, sk);
+	return smmRPUseSkill(n, sk);
 }
 boolean smmCast(skill sk, int casts) { return smmCast(casts, sk); }
 boolean smmCast(skill sk) { return smmCast(1, sk); }
@@ -2881,7 +2881,8 @@ boolean ensureNotPoisoned() {
 boolean ensureNoTeleportitis() {
 	if (have_effect($effect[Teleportitis]) > 0) {
 		fullAcquire($item[soft green echo eyedrop antidote]);
-		cli_execute("uneffect Teleportitis");
+		if (item_amount($item[soft green echo eyedrop antidote])>0 && smmMuseumMaySpend($item[soft green echo eyedrop antidote],1))
+			cli_execute("uneffect Teleportitis");
 	}
 	return have_effect($effect[Teleportitis]) == 0;
 }
@@ -2898,30 +2899,35 @@ boolean ensureNotDebuffed() {
 
 
 // heal up to the given hp or higher
-void haveAtLeastHP(int minHP) {
-	int cocoCasts = floor(minHP / 1000.0);
-	smmRPUseSkill(cocoCasts, $skill[Cannelloni Cocoon]);
+boolean smmHealToHP(int target, boolean allowRestore) {
+ target=min(target,my_maxhp());
+ while (my_hp()<target) {
+  skill healer=$skill[none];
+  if (target-my_hp()<=10 && have_skill($skill[Lasagna Bandages])) healer=$skill[Lasagna Bandages];
+  else if (have_skill($skill[Cannelloni Cocoon])) healer=$skill[Cannelloni Cocoon];
+  else if (have_skill($skill[Lasagna Bandages])) healer=$skill[Lasagna Bandages];
+  if (healer==$skill[none]) return false;
+  int cost=mp_cost(healer);
+  int held=burnMPHeldForOthers();
+  if (cost<0 || held+cost>my_maxmp()) return false;
+  if (allowRestore && my_mp()<held+cost) {
+   int casts=smmHealingCastsNeeded(my_hp(),my_maxhp(),target,healer==$skill[Cannelloni Cocoon] ? 1000 : 10);
+   if (!smmRestoreMP(min(my_maxmp(),held+casts*cost))) return false;
+  }
+  // Native use_skill can recover MP itself: refuse before calling it.
+  if (my_mp()<held+cost || smmRPAllowedSkillUses(healer,1)<1) return false;
+  int before=my_hp();
+  if (!smmRPUseSkill(1,healer) || my_hp()<=before) return false;
+ }
+ return true;
+}
 
-	while (my_hp() < minHP && my_hp() < my_maxhp()) {
-		int hpBefore=my_hp();
-		int hp_needed = minHP - my_hp();
-		if (hp_needed <= 10 && my_mp() >= 6)
-			smmRPUseSkill($skill[Lasagna Bandages]);
-// 		else if (hp_needed <= 30 && my_mp() >= 10) // this removes Beaten Up when we most need it (Pirate Realm, Fantasy Realm)
-// 			smmRPUseSkill($skill[Tongue of the Walrus]);
-		else if (my_mp() < 20)
-			abort("don't have mp to heal");
-		else
-			// smmRPUseSkill(ceil(hp_needed/kCocoonHealing)), $skill[Cannelloni Cocoon]); // SHOULD WORK but borks mafia itself!!
-			smmRPUseSkill($skill[Cannelloni Cocoon]);
-		if (my_hp()<=hpBefore) abort("Healing made no HP progress; check skill availability and resource reservations.");
-	}
+void haveAtLeastHP(int minHP) {
+ if (!smmHealToHP(minHP,false)) abort("Healing needs an available skill and unreserved MP, with observed HP progress.");
 }
 
 void haveAtLeastHPWithMPRestore(int minHP) {
-	int cocoCasts = ceil((minHP - my_hp()) / kCocoonHealing);
-	restore_mp(20 * cocoCasts);
-	haveAtLeastHP(minHP);
+ if (!smmHealToHP(minHP,true)) abort("Healing could not reach its target with the permitted MP sources.");
 }
 
 void healIfRequired(float hpFractionMin) {
@@ -2937,9 +2943,7 @@ void healIfRequired() {
 
 // restores enough mp to heal to max hp
 void healIfRequiredWithMPRestore(float hpFractionMin) {
-	int cocoCasts = ceil((my_maxhp() * hpFractionMin) / kCocoonHealing);
-	restore_mp(20 * cocoCasts);
-	healIfRequired(hpFractionMin);
+ haveAtLeastHPWithMPRestore(my_maxhp()*hpFractionMin);
 }
 
 void healIfRequiredWithMPRestore() {
@@ -2976,9 +2980,12 @@ void healAndRemoveDebuffs() {
 }
 
 void healAndRemoveDebuffsWithMPRestore(float hpFractionMin) {
-	int cocoCasts = ceil((my_maxhp() * hpFractionMin) / kCocoonHealing);
-	restore_mp(20 * cocoCasts);
-	healAndRemoveDebuffs(hpFractionMin);
+ if (have_effect($effect[Beaten Up])>0 && have_skill($skill[Tongue of the Walrus])) {
+  int needed=burnMPHeldForOthers()+mp_cost($skill[Tongue of the Walrus]);
+  if (needed<=my_maxmp() && my_mp()<needed) smmRestoreMP(needed);
+ }
+ ensureNotDebuffed();
+ haveAtLeastHPWithMPRestore(my_maxhp()*hpFractionMin);
 }
 
 void healAndRemoveDebuffsWithMPRestore() {
@@ -5062,12 +5069,19 @@ boolean smmOrganMaySpend(string pool, int free, int need) {
 	return false;
 }
 
-boolean museumSafeEat(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && eat(quantity, it); }
-boolean museumSafeDrink(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && drink(quantity, it); }
-boolean museumSafeOverdrink(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && overdrink(quantity, it); }
-boolean museumSafeChew(int quantity, item it) { return smmRPMayConsume(quantity,it) && smmMuseumMaySpend(it, quantity) && chew(quantity, it); }
-// Reusable items (tools, eternal batteries, ...) are not spent by using them.
-boolean museumSafeUse(int quantity, item it) { return (it.reusable || smmMuseumMaySpend(it, quantity)) && use(quantity, it); }
+// Cooperative callers acquire finished inventory through their policy before
+// entering native consumption, which otherwise retrieves missing items itself.
+boolean smmConsumptionReady(int quantity,item it,boolean spent) {
+ if (quantity<1 || it==$item[none] || !smmRPMayConsume(quantity,it)) return false;
+ if (spent && !smmMuseumMaySpend(it,quantity)) return false;
+ if (smmAcquisitionBuyAdapter!="" && !smmAcquisitionRetrieve(spent ? quantity : 1,it)) return false;
+ return smmRPMayConsume(quantity,it);
+}
+boolean museumSafeEat(int quantity, item it) { return smmConsumptionReady(quantity,it,true) && eat(quantity, it); }
+boolean museumSafeDrink(int quantity, item it) { return smmConsumptionReady(quantity,it,true) && drink(quantity, it); }
+boolean museumSafeOverdrink(int quantity, item it) { return smmConsumptionReady(quantity,it,true) && overdrink(quantity, it); }
+boolean museumSafeChew(int quantity, item it) { return smmConsumptionReady(quantity,it,true) && chew(quantity, it); }
+boolean museumSafeUse(int quantity, item it) { return smmConsumptionReady(quantity,it,!it.reusable) && use(quantity, it); }
 boolean museumSafeUse(item it) { return museumSafeUse(1,it); }
 boolean museumSafeUse(item it,int quantity) { return museumSafeUse(quantity,it); }
 
@@ -5075,7 +5089,9 @@ boolean smmRestoreMP(int target,boolean ownedOnly) {
  if (target<0 || smmRecoveryRunning) return false;
  if (!ownedOnly && smmAcquisitionBuyAdapter=="" && !smmRecoveryPolicyTestMode) return restore_mp(target);
  SmmRecoveryState before=smmRecoveryState();
- target=min(before.maxmp,target);
+ if (!before.active) return target==0;
+ target=smmRecoveryConfiguredTarget(before.mp,before.maxmp,target,smmRecoveryProperty("mpAutoRecovery").to_float(),smmRecoveryProperty("mpAutoRecoveryTarget").to_float());
+ if (target<0) return false;
  if (before.mp>=target) return true;
  if (!before.active || (!smmRecoveryPolicyTestMode && (current_round()>0 || handling_choice()))) return false;
  string [string] saved;
@@ -10874,7 +10890,7 @@ PrioritySkillRecord [int] yellowRaySkillData() {
 void prepForYellowRay(PrioritySkillRecord selected) {
 	if (inCombat() || isEmpty(selected)) return;
 	int needed=selected.theSkill==$skill[none] ? 0 : max(selected.mpCost,mp_cost(selected.theSkill));
-	if (my_mp()<needed) restore_mp(needed);
+	if (my_mp()<needed) smmRestoreMP(needed);
 	if (selected.theSkill==$skill[Asdon Martin: Missile Launcher] && isAsdonWorkshed())
 		ensureAsdonMartinFuel(100);
 }
