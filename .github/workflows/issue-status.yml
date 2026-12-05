@@ -1,0 +1,52 @@
+name: Issue status
+"on":
+  issues:
+    types:
+      - opened
+      - labeled
+      - closed
+      - reopened
+permissions:
+  issues: write
+concurrency:
+  group: issue-status-${{ github.event.issue.number }}
+  cancel-in-progress: false
+jobs:
+  status:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: >
+            const statuses = ['status:backlog', 'status:ready', 'status:in-progress', 'status:review',
+            'status:blocked'];
+
+            const params = {owner: context.repo.owner, repo: context.repo.repo, issue_number:
+            context.issue.number};
+
+            const {data: issue} = await github.rest.issues.get(params);
+
+            const names = issue.labels.map(label => typeof label === 'string' ? label : label.name);
+
+            if (names.includes('coordination')) return;
+
+            const selected = context.payload.label?.name;
+
+            let desired;
+
+            if (issue.state === 'closed') desired = null;
+
+            else if (context.payload.action === 'reopened') desired = 'status:backlog';
+
+            else if (statuses.includes(selected) && names.includes(selected)) desired = selected;
+
+            else desired = statuses.find(label => names.includes(label)) || 'status:backlog';
+
+            for (const name of statuses.filter(label => names.includes(label) && label !== desired)) {
+              try { await github.rest.issues.removeLabel({...params, name}); }
+              catch (error) { if (error.status !== 404) throw error; }
+            }
+
+            if (desired && !names.includes(desired)) await github.rest.issues.addLabels({...params,
+            labels:[desired]});
