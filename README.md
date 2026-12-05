@@ -602,3 +602,12 @@ and epoch. Refused, stalled, untracked or unexpectedly costly rests stop after
 one request. Invalid/impossible targets and absent equipment cannot waste
 rests. The fixture passes 462 checks on both supported revisions, including
 21 rest-progress, budget, reservation and interruption cases.
+
+The generic `consume` helper now uses the same cooperative finished-inventory
+check as the Museum consumption wrappers before optional milk or Ode setup.
+Food and spleen batches that cannot fit refuse before acquisition or preparation,
+and capacity, holds, inventory and epoch are rechecked afterward. The check
+preserves native drink/overdrink confirmation behavior. Newly funded Museum
+replacement copies are not acquired a second time during preparation. The
+fixture passes 470 checks on r29462 and r29508, including full-organ rejection
+and policy refusal before milk/Ode.
