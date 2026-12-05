@@ -584,3 +584,13 @@ standalone behavior. Legacy healing now estimates missing HP, uses actual skill
 costs, checks holds and available MP before every cast, and stops on failed or
 non-progressing healing. Default MP request zero applies the configured trigger
 and target. The expanded fixture passes 416 checks on r29462 and r29502.
+
+Native MP setup forecasts now combine already-equipped bat rests, available
+fratboy nuns visits in normal unrestricted mode, and a physically owned Oscus
+soda. Each source needs a supplied known opportunity price, known remaining
+charges and current MP. Nuns restore 1,000 MP per visit and soda 250 MP, following
+[Mafia's recovery source](https://github.com/kolmafia/kolmafia/blob/main/src/main/java/net/sourceforge/kolmafia/moods/MPRestoreItemList.java).
+The fifteen maximum alternatives occupy separate source stages, respect holds,
+and cap physical and route MP without changing either snapshot. Daily charge
+costs also cover License to Chill and the eternal car battery. The expanded
+fixture passes 441 checks on r29462 and r29502.
