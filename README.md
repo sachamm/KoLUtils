@@ -611,3 +611,10 @@ preserves native drink/overdrink confirmation behavior. Newly funded Museum
 replacement copies are not acquired a second time during preparation. The
 fixture passes 470 checks on r29462 and r29508, including full-organ rejection
 and policy refusal before milk/Ode.
+
+Capacity uses Mafia's current `fullness_limit() - my_fullness()`, matching
+[`EatItemRequest.maximumUses`](https://github.com/kolmafia/kolmafia/blob/4838933/src/main/java/net/sourceforge/kolmafia/request/EatItemRequest.java).
+Both supported jars have `_distentionPillUsed` but no `distentionPillActive`
+preference; native distention-pill use refreshes character status. The guard
+therefore uses the refreshed capacity without inventing an extra fullness
+allowance beyond what native eating accepts.
