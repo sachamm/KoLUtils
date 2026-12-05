@@ -32,6 +32,55 @@ boolean recoveryFixture(int target) {
  if (recoveryPaid) smmRecoveryTestState.meat-=1;
  return true;
 }
+int cinchRests;
+string cinchFailure;
+boolean cinchRestFixture() {
+ cinchRests+=1;
+ if (cinchFailure=="refused") return false;
+ if (cinchFailure=="stalled") return true;
+ smmCinchRecoveryTestState.free-=1; smmCinchRecoveryTestState.allowed-=1;
+ if (cinchFailure!="noCinch") smmCinchRecoveryTestState.cinch=min(100,smmCinchRecoveryTestState.cinch+10);
+ if (cinchFailure=="cash") smmCinchRecoveryTestState.meat-=1;
+ if (cinchFailure=="turn") smmCinchRecoveryTestState.turns+=1;
+ if (cinchFailure=="adventure") smmCinchRecoveryTestState.adventures-=1;
+ if (cinchFailure=="epoch") smmCinchRecoveryTestState.epoch="changed";
+ if (cinchFailure=="gear") smmCinchRecoveryTestState.equipped=false;
+ if (cinchFailure=="inactive") smmCinchRecoveryTestState.active=false;
+ if (cinchFailure=="untracked") smmCinchRecoveryTestState.free+=1;
+ return true;
+}
+void freshCinch() {
+ smmCinchRecoveryTestState=new SmmCinchRecoveryState(40,5,5,0,true,true,1000,10,20,"fixture");
+ smmCinchRecoveryTestAction="cinchRestFixture"; cinchRests=0; cinchFailure="";
+}
+void testCinchRecovery() {
+ smmCinchRecoveryTestMode=true; freshCinch();
+ check(readyCinch(60) && cinchRests==2 && smmCinchRecoveryTestState.free==3,"Cincho refill confirms each free-rest charge and stops at its requested target");
+ check(readyCinch(60) && cinchRests==2,"already sufficient Cinch never rests again");
+ freshCinch(); check(!readyCinch(-1) && !readyCinch(101) && cinchRests==0,"invalid or impossible physical targets do not consume free rests");
+ smmCinchRecoveryTestState.active=false; check(readyCinch(0) && !readyCinch(20) && cinchRests==0,"zero is a no-op while an inactive character cannot confirm positive Cinch readiness");
+ freshCinch(); smmCinchRecoveryTestState.equipped=false;
+ check(!readyCinch(60) && cinchRests==0,"a missing equipped Cincho cannot trigger a free rest");
+ freshCinch(); smmCinchRecoveryTestState.allowed=0;
+ check(!readyCinch(60) && cinchRests==0,"free rests held for another task are preserved");
+ freshCinch(); smmCinchRecoveryTestState.free=0;
+ check(!readyCinch(60) && cinchRests==0,"no free rests cannot fall through to a paid rest");
+ freshCinch(); smmCinchRecoveryTestState.held=50;
+ check(!readyCinch(60) && cinchRests==0,"a target plus another owner's Cinch hold above 100 refuses before wasting rests");
+ freshCinch(); smmCinchRecoveryTestState.held=10;
+ check(readyCinch(60) && cinchRests==3 && smmCinchRecoveryTestState.cinch==70,"refill preserves the other owner's Cinch in addition to the usable target");
+ freshCinch(); smmCinchRecoveryTestState.allowed=1;
+ check(!readyCinch(60) && cinchRests==1 && smmCinchRecoveryTestState.free==4,"partial available rests never consume the remaining held allowance");
+ foreach mode in $strings[refused,stalled,noCinch,cash,turn,adventure,epoch,gear,inactive,untracked] {
+  freshCinch(); cinchFailure=mode;
+  check(!readyCinch(60) && cinchRests==1,"Cincho refill stops after one "+mode+" result instead of retrying an uncertain rest");
+ }
+ SmmRPResource [string] pools; pools["rest.free"]=new SmmRPResource("free rests",5,true,"");
+ SmmRPReservation [int] holds; holds[0]=new SmmRPReservation("rest.free","another.task",4);
+ int [string] costs; costs["rest.free"]=1;
+ check(smmRPAllowedUses(5,costs,"cincho",pools,holds)==1,"the shared free-rest pool leaves only the unreserved rest available");
+ smmCinchRecoveryTestMode=false;
+}
 void testRecoveryPolicy() {
  smmRPCastAdapter="castRefusal";
  check(!smmRPUseSkill(2,$skill[Cannelloni Cocoon]) && castPreparations==1,"a cooperative preparation refusal stops before any native batch cast or MP sourcing");
@@ -220,6 +269,7 @@ void testNativeMPPreparations() {
  check(!(smmRPNativePreparations(pools,prices,"farm",holds,state) contains "nuns-visit.1"),"unpriced nuns visits are held rather than assumed free of opportunity cost");
 }
 void main() {
+ testCinchRecovery();
  testNativeMPPreparations();
  testRecoveryPolicy();
  testFundedPreparations();

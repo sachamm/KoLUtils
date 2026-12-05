@@ -159,6 +159,7 @@ int smmRPSpendable(string resource, string owner, SmmRPResource [string] resourc
 // Pure snapshots: never refresh, pull, acquire, maximize or query the Mall here.
 boolean smmRPOwns(string kind, string name) {
     if (!can_interact()) return false; // initial scope is unrestricted aftercore
+    if (kind == "aftercore") return true;
     if (kind == "nuns") return (limit_mode()=="" || limit_mode()=="none") && get_property("sidequestNunsCompleted")=="fratboy";
     if (kind == "item") {
         item it = to_item(name);
@@ -318,6 +319,7 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"heart.luck","Heartstone Lucky","_heartstoneLuckUsed",1,"boolean","item","Heartstone");
     smmRPPool(p,"pasta.crafts","Pasta wand free crafts","_legendaryPastaWandCrafting",5,"used","item","legendary pasta wand");
     smmRPPool(p,"bat.swoop","Bat pickpockets","_batWingsSwoopUsed",11,"used","item","bat wings");
+    smmRPPool(p,"rest.free","Free campground rests","timesRested",total_free_rests(),"used","aftercore","");
     smmRPPool(p,"mp.nuns","Nuns MP visits","nunsVisits",3,"used","nuns","");
     smmRPPool(p,"mp.chill","License to Chill daily restore","_licenseToChillUsed",1,"boolean","item","License to Chill");
     smmRPPool(p,"mp.battery","Eternal car battery daily restore","_eternalCarBatteryUsed",1,"boolean","item","eternal car battery");

@@ -9870,14 +9870,51 @@ int cinchRestsUsed() {
 }
 
 
-// ensure the Cincho de Mayo has at least minCinch cinch
-boolean readyCinch(int minCinch) {
-	while ((100 - cinchUsed()) < minCinch && total_free_rests() > "timesRested".get_property().to_int()) {
-		assert(equipped_amount($item[Cincho de Mayo]) >= 1, "we'd like to get more cinch but we're not wearing the Cincho de Mayo");
-		cli_execute("rest free");
-	}
+record SmmCinchRecoveryState {
+ int cinch; int free; int allowed; int held; boolean equipped; boolean active;
+ int meat; int turns; int adventures; string epoch;
+};
+boolean smmCinchRecoveryTestMode;
+SmmCinchRecoveryState smmCinchRecoveryTestState;
+string smmCinchRecoveryTestAction;
+SmmCinchRecoveryState smmCinchRecoveryState() {
+ if (smmCinchRecoveryTestMode) return smmCinchRecoveryTestState;
+ SmmCinchRecoveryState state;
+ state.cinch=100-cinchUsed(); state.free=max(0,total_free_rests()-get_property("timesRested").to_int());
+ int [string] costs; costs["rest.free"]=1;
+ state.allowed=smmRPAllowedUses(state.free,costs);
+ state.held=smmRPReservedForOthers("cinch.points",smmRPOwner(),smmRPReservations());
+ state.equipped=equipped_amount($item[Cincho de Mayo])>0;
+ state.active=my_id()>0 && can_interact() && current_round()==0 && !handling_choice();
+ state.meat=my_meat(); state.turns=total_turns_played(); state.adventures=my_adventures(); state.epoch=smmRPEpoch();
+ return state;
+}
+boolean smmCinchRecoveryRest() {
+ if (!smmCinchRecoveryTestMode) return cli_execute("rest free");
+ if (smmCinchRecoveryTestAction=="") abort("Cincho recovery fixture requires an action callback");
+ string action=smmCinchRecoveryTestAction;
+ return call boolean action();
+}
 
-	return (100 - cinchUsed()) >= minCinch;
+// Refill only usable Cinch, preserving held points and free rests. Each step
+// must confirm both a free-rest charge and Cinch gain before another request.
+boolean readyCinch(int minCinch) {
+ if (minCinch<0 || minCinch>100) return false;
+ if (minCinch==0) return true;
+ while (true) {
+  SmmCinchRecoveryState state=smmCinchRecoveryState();
+  if (!state.active || state.cinch<0 || state.cinch>100 || state.held<0 || state.held+minCinch>100) return false;
+  if (state.cinch-state.held>=minCinch) return true;
+  if (!state.active || !state.equipped || state.free<1 || state.allowed<1) return false;
+  // Snapshot scalars: ASH record assignment aliases mutable fixture/native state.
+  int cinch=state.cinch; int free=state.free; int meat=state.meat;
+  int turns=state.turns; int adventures=state.adventures; string epoch=state.epoch;
+  if (!smmCinchRecoveryRest()) return false;
+  state=smmCinchRecoveryState();
+  if (!state.active || !state.equipped || state.cinch<=cinch || state.free!=free-1
+      || state.meat!=meat || state.turns!=turns || state.adventures!=adventures || state.epoch!=epoch) return false;
+ }
+ return false;
 }
 
 
