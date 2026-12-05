@@ -11598,7 +11598,7 @@ SmmBTSource smmBTNativeSource(skill sk) {
  return source;
 }
 
-record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; };
+record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; };
 
 SmmRPPreparation smmRPMPPreparation(string description,string pool,int quantity,int restored,int order,int maxmp,float price,SmmRPResource [string] resources) {
  SmmRPPreparation preparation;
@@ -11635,6 +11635,13 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
      && prices["mp.battery"].opportunity>=0 && prices["mp.battery"].opportunity<=1000000000.0
      && smmRPSpendable("mp.battery",owner,resources,holds)>0)
   result["eternal-battery"]=smmRPMPPreparation("Use the already-owned eternal car battery before the block","mp.battery",1,45,3,state.maxmp,prices["mp.battery"].opportunity,resources);
+ if (state.chill && (prices contains "mp.chill") && prices["mp.chill"].known
+     && prices["mp.chill"].opportunity>=0 && prices["mp.chill"].opportunity<=1000000000.0
+     && smmRPSpendable("mp.chill",owner,resources,holds)>0)
+  // The supplied preparation model bounds each gain at one million. A larger
+  // native full restore can safely promise that lower bound without making
+  // the other preparations invalid or relaxing the model's numeric limits.
+  result["license-to-chill"]=smmRPMPPreparation("Use the already-owned License to Chill before the block","mp.chill",1,min(state.maxmp,1000000),4,state.maxmp,prices["mp.chill"].opportunity,resources);
  return result;
 }
 
@@ -11644,6 +11651,7 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  state.bat=equipped_item($slot[back])==$item[bat wings] && have_skill($skill[Rest upside down]);
  state.oscus=item_amount($item[Oscus's neverending soda])>0;
  state.battery=item_amount($item[eternal car battery])>0;
+ state.chill=item_amount($item[License to Chill])>0;
  state.nuns=smmRPOwns("nuns","");
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }

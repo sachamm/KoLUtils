@@ -632,3 +632,12 @@ The old `postAdventure` familiar-minigame notice was removed from the central
 TODO at Sacha's direction on December 5. Its original imported comment named
 neither a familiar nor a completion condition; repository history and native
 source searches did not establish an implementable notification.
+
+License to Chill now has its own owned-stock preparation stage, spending the
+unreserved `mp.chill` charge at an explicit opportunity price. It promises MP
+up to the current maximum, capped at the preparation model's one-million-MP
+gain bound for unusually large characters. Its other rewards are not credited
+to the MP forecast. The existing daily worker already uses it as a full restore;
+the December 5 session also records the 32,156-MP refill from 293/32,449 MP.
+All five sources require at most seventeen alternatives. The model accepts
+seventeen and refuses eighteen while preserving its total node limit.

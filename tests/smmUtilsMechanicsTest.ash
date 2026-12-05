@@ -303,6 +303,35 @@ void testNativeMPPreparations() {
  actions["cast"].costs["mp.current"]=1501;
  plan=smmRPSolvePrepared(actions,choices,pools,holds,new SmmRPContext("farm",100,false,0,10000));
  check(plan.valid && plan.optimal && plan.allocation.quantity["cast"]==0,"battery restoration caps at max MP rather than making excess MP spendable");
+ state.bat=true; state.oscus=true; state.nuns=true; state.chill=true;
+ pools["mp.current"].remaining=100;
+ pools["mp.chill"]=new SmmRPResource("daily full restore",1,true,"");
+ prices["mp.chill"]=new SmmRPPrepPrice(2,true);
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(count(choices)==17 && choices["license-to-chill"].gains["mp.current"]==1500 && choices["license-to-chill"].costs["mp.chill"]==1,"all five native sources fit the seventeen-choice bound with one full-restore charge");
+ actions["cast"].costs["mp.current"]=1500;
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,new SmmRPContext("farm",100,false,0,10000));
+ check(plan.valid && plan.optimal && plan.economic==98 && count(plan.preparations)==1 && plan.preparations[0]=="license-to-chill","a priced full restore can beat several smaller restores without extrapolating future income");
+ check(choices["license-to-chill"].caps["route.mp"]==1440 && pools["mp.chill"].remaining==1 && pools["mp.current"].remaining==100,"full restore uses the existing route cap and leaves current physical resources untouched");
+ holds[0]=new SmmRPReservation("mp.chill","healing",1);
+ check(!(smmRPNativePreparations(pools,prices,"farm",holds,state) contains "license-to-chill") && (smmRPNativePreparations(pools,prices,"healing",holds,state) contains "license-to-chill"),"a full-restore reservation protects its owner while excluding competing setups");
+ clear(holds); state.chill=false;
+ check(!(smmRPNativePreparations(pools,prices,"farm",holds,state) contains "license-to-chill"),"an accessible or purchasable license cannot replace owned finished inventory");
+ state.chill=true; prices["mp.chill"].known=false;
+ check(!(smmRPNativePreparations(pools,prices,"farm",holds,state) contains "license-to-chill"),"a full restore needs an explicit opportunity price");
+ prices["mp.chill"].known=true; pools["mp.chill"].remaining=0;
+ check(!(smmRPNativePreparations(pools,prices,"farm",holds,state) contains "license-to-chill"),"a used full restore cannot fund another block");
+ pools["mp.chill"].remaining=1;
+ choices["extra"]=choices["license-to-chill"];
+ check(!smmRPSolvePrepared(actions,choices,pools,holds,new SmmRPContext("farm",100,false,0,10000)).valid,"an eighteenth supplied setup is still refused before starting the bounded search");
+ remove choices["extra"];
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,new SmmRPContext("farm",100,false,0,1));
+ check(plan.valid && !plan.optimal && plan.nodes<=1,"the expanded native menu retains the caller's strict total search bound");
+ state.maxmp=2000000;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ actions["cast"].costs["mp.current"]=1000100;
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,new SmmRPContext("farm",100,false,0,10000));
+ check(plan.valid && choices["license-to-chill"].gains["mp.current"]==1000000,"very large full restores promise a conservative bounded gain without invalidating the complete native menu");
 }
 void main() {
  testCinchRecovery();
