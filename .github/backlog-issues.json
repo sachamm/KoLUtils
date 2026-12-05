@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "issues": [
+    {
+      "id": "6773856bbea82ca780e6",
+      "title": "Low-MP whole-day buff maintenance",
+      "repository": "sachamm/KoLUtils",
+      "issue": 24,
+      "url": "https://github.com/sachamm/KoLUtils/issues/24",
+      "sources": [
+        {
+          "project": "kol-automation",
+          "file": "docs/TODO.md",
+          "start": 62,
+          "end": 62,
+          "sha": "95a6cad191433aa257055d5aecec284db5c3c3f5",
+          "section": "1. Check in the game first",
+          "url": "https://github.com/sachamm/KoL/blob/95a6cad191433aa257055d5aecec284db5c3c3f5/docs/TODO.md#L62-L62"
+        }
+      ],
+      "aliases": [],
+      "unmergedSource": false
+    },
+    {
+      "id": "96213f8f54a645949c73",
+      "title": "Remaining planner coverage",
+      "repository": "sachamm/KoLUtils",
+      "issue": 25,
+      "url": "https://github.com/sachamm/KoLUtils/issues/25",
+      "sources": [
+        {
+          "project": "kol-automation",
+          "file": "docs/TODO.md",
+          "start": 87,
+          "end": 87,
+          "sha": "95a6cad191433aa257055d5aecec284db5c3c3f5",
+          "section": "4. The daily run (smmdaily)",
+          "url": "https://github.com/sachamm/KoL/blob/95a6cad191433aa257055d5aecec284db5c3c3f5/docs/TODO.md#L87-L87"
+        }
+      ],
+      "aliases": [],
+      "unmergedSource": false
+    }
+  ]
+}

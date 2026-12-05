@@ -642,3 +642,7 @@ the December 5 session also records the 32,156-MP refill from 293/32,449 MP.
 All five sources require at most seventeen alternatives. The model accepts
 seventeen and refuses eighteen while preserving its total node limit.
 The expanded mechanics fixture passes 493 checks on r29462 and r29508.
+
+## GitHub task tracking
+
+Use [the backlog issue index](.github/BACKLOG_ISSUES.md) to find existing work and its original source entries. GitHub issues track ownership and execution status; search open and closed issues before opening a duplicate.
