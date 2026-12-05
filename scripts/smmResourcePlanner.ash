@@ -159,6 +159,7 @@ int smmRPSpendable(string resource, string owner, SmmRPResource [string] resourc
 // Pure snapshots: never refresh, pull, acquire, maximize or query the Mall here.
 boolean smmRPOwns(string kind, string name) {
     if (!can_interact()) return false; // initial scope is unrestricted aftercore
+    if (kind == "nuns") return (limit_mode()=="" || limit_mode()=="none") && get_property("sidequestNunsCompleted")=="fratboy";
     if (kind == "item") {
         item it = to_item(name);
         return it != $item[none] && is_unrestricted(it) && available_amount(it) > 0;
@@ -317,6 +318,10 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"heart.luck","Heartstone Lucky","_heartstoneLuckUsed",1,"boolean","item","Heartstone");
     smmRPPool(p,"pasta.crafts","Pasta wand free crafts","_legendaryPastaWandCrafting",5,"used","item","legendary pasta wand");
     smmRPPool(p,"bat.swoop","Bat pickpockets","_batWingsSwoopUsed",11,"used","item","bat wings");
+    smmRPPool(p,"mp.nuns","Nuns MP visits","nunsVisits",3,"used","nuns","");
+    smmRPPool(p,"mp.chill","License to Chill daily restore","_licenseToChillUsed",1,"boolean","item","License to Chill");
+    smmRPPool(p,"mp.battery","Eternal car battery daily restore","_eternalCarBatteryUsed",1,"boolean","item","eternal car battery");
+    smmRPPool(p,"mp.oscus","Oscus soda daily restore","oscusSodaUsed",1,"boolean","item","Oscus's neverending soda");
     smmRPPool(p,"bat.rest","Bat recovery","_batWingsRestUsed",11,"used","item","bat wings");
     smmRPPool(p,"bat.cauldron","Bat damage skills","_batWingsCauldronUsed",11,"used","item","bat wings");
     smmRPPool(p,"bat.savings","Bat turn savings","_batWingsFreeFights",5,"used","item","bat wings");
@@ -813,6 +818,9 @@ int smmRPAllowedUses(int limit, int [string] costs) {
 int [string] smmRPItemCosts(item it) {
     int [string] costs;
     if (it==$item[magical sausage]) costs["food.sausage"]=1;
+    if (it==$item[Oscus's neverending soda]) costs["mp.oscus"]=1;
+    if (it==$item[License to Chill]) costs["mp.chill"]=1;
+    if (it==$item[eternal car battery]) costs["mp.battery"]=1;
     if (it.fullness>0) costs["organ.stomach"]=it.fullness;
     if (it.inebriety>0) costs["organ.liver"]=it.inebriety;
     if (it.spleen>0) costs["organ.spleen"]=it.spleen;

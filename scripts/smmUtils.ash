@@ -11545,22 +11545,46 @@ SmmBTSource smmBTNativeSource(skill sk) {
  return source;
 }
 
-SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resources,SmmRPPrepPrice [string] prices,string owner,SmmRPReservation [int] holds) {
- SmmRPPreparation [string] result;
- if (my_id()<1 || equipped_item($slot[back])!=$item[bat wings] || !have_skill($skill[Rest upside down])
-     || !(prices contains "bat.rest") || !prices["bat.rest"].known || prices["bat.rest"].opportunity<0
-     || !resources["mp.current"].known || resources["mp.current"].remaining>=my_maxmp()) return result;
- int uses=min(11,smmRPSpendable("bat.rest",owner,resources,holds));
- if (uses<1) return result;
- for quantity from 1 to uses {
-  SmmRPPreparation preparation; preparation.description=quantity+" already-equipped bat-wing rests before the block";
-  preparation.order=0; preparation.known=true; preparation.opportunity=quantity*prices["bat.rest"].opportunity;
-  preparation.costs["bat.rest"]=quantity; preparation.gains["mp.current"]=quantity*1000; preparation.caps["mp.current"]=my_maxmp();
-  if ((resources contains "route.mp") && resources["route.mp"].known) {
-   int cap=max(0,my_maxmp()-resources["mp.current"].remaining+resources["route.mp"].remaining);
-   if (cap>0) { preparation.gains["route.mp"]=quantity*1000; preparation.caps["route.mp"]=cap; }
-  }
-  result["bat-rest."+quantity]=preparation;
+record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; };
+
+SmmRPPreparation smmRPMPPreparation(string description,string pool,int quantity,int restored,int order,int maxmp,float price,SmmRPResource [string] resources) {
+ SmmRPPreparation preparation;
+ preparation.description=description; preparation.order=order; preparation.known=true; preparation.opportunity=quantity*price;
+ preparation.costs[pool]=quantity; preparation.gains["mp.current"]=quantity*restored; preparation.caps["mp.current"]=maxmp;
+ if ((resources contains "route.mp") && resources["route.mp"].known) {
+  int cap=max(0,maxmp-resources["mp.current"].remaining+resources["route.mp"].remaining);
+  if (cap>0) { preparation.gains["route.mp"]=quantity*restored; preparation.caps["route.mp"]=cap; }
  }
+ return preparation;
+}
+
+SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resources,SmmRPPrepPrice [string] prices,string owner,SmmRPReservation [int] holds,SmmRPNativeMPState state) {
+ SmmRPPreparation [string] result;
+ if (!state.active || state.maxmp<1 || !resources["mp.current"].known || resources["mp.current"].remaining>=state.maxmp) return result;
+ if (state.bat && (prices contains "bat.rest") && prices["bat.rest"].known
+     && prices["bat.rest"].opportunity>=0 && prices["bat.rest"].opportunity<=1000000000.0) {
+  int uses=min(11,smmRPSpendable("bat.rest",owner,resources,holds));
+  if (uses>0) for quantity from 1 to uses
+   result["bat-rest."+quantity]=smmRPMPPreparation(quantity+" already-equipped bat-wing rests before the block","bat.rest",quantity,1000,0,state.maxmp,prices["bat.rest"].opportunity,resources);
+ }
+ if (state.nuns && (prices contains "mp.nuns") && prices["mp.nuns"].known
+     && prices["mp.nuns"].opportunity>=0 && prices["mp.nuns"].opportunity<=1000000000.0) {
+  int visits=min(3,smmRPSpendable("mp.nuns",owner,resources,holds));
+  if (visits>0) for quantity from 1 to visits
+   result["nuns-visit."+quantity]=smmRPMPPreparation(quantity+" available fratboy nuns visits before the block","mp.nuns",quantity,1000,1,state.maxmp,prices["mp.nuns"].opportunity,resources);
+ }
+ if (state.oscus && (prices contains "mp.oscus") && prices["mp.oscus"].known
+     && prices["mp.oscus"].opportunity>=0 && prices["mp.oscus"].opportunity<=1000000000.0
+     && smmRPSpendable("mp.oscus",owner,resources,holds)>0)
+  result["oscus-soda"]=smmRPMPPreparation("Use the already-owned Oscus soda before the block","mp.oscus",1,250,2,state.maxmp,prices["mp.oscus"].opportunity,resources);
  return result;
+}
+
+SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resources,SmmRPPrepPrice [string] prices,string owner,SmmRPReservation [int] holds) {
+ SmmRPNativeMPState state;
+ state.active=my_id()>0 && can_interact(); state.maxmp=my_maxmp();
+ state.bat=equipped_item($slot[back])==$item[bat wings] && have_skill($skill[Rest upside down]);
+ state.oscus=item_amount($item[Oscus's neverending soda])>0;
+ state.nuns=smmRPOwns("nuns","");
+ return smmRPNativePreparations(resources,prices,owner,holds,state);
 }
