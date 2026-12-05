@@ -6606,24 +6606,40 @@ boolean haveRoom(item checkMe) {
 // consume (eat/drink/chew/use) any item.
 // will Ode To Booze or milk of magnesium as necessary
 // uses "drink", so will give a user-confirm warning when overdrinking
+boolean smmConsumeSpaceTestMode;
+int smmConsumeTestStomachRoom;
+int smmConsumeTestSpleenRoom;
+boolean smmConsumeFitsSpace(int quantity,item it,int stomach,int spleen) {
+ if (quantity<1 || it==$item[none]) return false;
+ return (it.fullness<=0 || quantity*it.fullness.to_float()<=stomach)
+     && (it.spleen<=0 || quantity*it.spleen.to_float()<=spleen);
+}
+boolean smmConsumeFitsSpace(int quantity,item it) {
+ return smmConsumeFitsSpace(quantity,it,smmConsumeSpaceTestMode ? smmConsumeTestStomachRoom : fullnessRoom(),
+     smmConsumeSpaceTestMode ? smmConsumeTestSpleenRoom : spleenRoom());
+}
+
 boolean consume(int quantity, item itemToConsume) {
 	print("consuming: " + quantity + " X " + itemToConsume, "green");
-	if (!smmRPMayConsume(quantity,itemToConsume)) return false;
-	if (!itemToConsume.reusable && !smmMuseumMaySpend(itemToConsume, quantity)) return false;
+	if (!smmConsumeFitsSpace(quantity,itemToConsume)) return false;
+	// Check finished inventory before optional milk/Ode preparation. Native
+	// consumption must not source a refused deficit behind the callback.
+	if (!smmConsumptionReady(quantity,itemToConsume,!itemToConsume.reusable)) return false;
+	string epoch=smmRPEpoch();
 
 	if (itemToConsume.fullness > 0) {
 		useMoMifNeeded();
-		return eat(quantity, itemToConsume);
-
 	} else if (itemToConsume.inebriety > 0) {
 		useOdeToBoozeIfNeeded(itemToConsume.inebriety * quantity);
-		return drink(quantity, itemToConsume);
-
-	} else if (itemToConsume.spleen > 0)
-		return chew(quantity, itemToConsume);
-
-	else
-		return use(quantity, itemToConsume);
+	}
+	// Preparation may alter the state. Do not repeat Museum replenishment:
+	// fresh copies were already funded above, relative to the original reserve.
+	if (epoch!=smmRPEpoch() || !smmConsumeFitsSpace(quantity,itemToConsume) || !smmRPMayConsume(quantity,itemToConsume)) return false;
+	if (smmAcquisitionBuyAdapter!="" && item_amount(itemToConsume)<(itemToConsume.reusable ? 1 : quantity)) return false;
+	if (itemToConsume.fullness>0) return eat(quantity,itemToConsume);
+	if (itemToConsume.inebriety>0) return drink(quantity,itemToConsume);
+	if (itemToConsume.spleen>0) return chew(quantity,itemToConsume);
+	return use(quantity,itemToConsume);
 }
 
 
