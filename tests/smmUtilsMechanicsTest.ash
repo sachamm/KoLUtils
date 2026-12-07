@@ -416,12 +416,20 @@ void testExpressCardPreparation() {
  remove choices["extra"]; context.node_limit=1;
  plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
  check(plan.valid && !plan.optimal && plan.nodes<=1,"eighteen choices retain the caller's shared strict node cutoff");
- foreach flag in $strings[false,true,malformed] {
-  set_property("expressCardUsed",flag);
-  SmmRPResource [string] native=smmRPLiveResources();
-  check((native contains "mp.pyec") && native["mp.pyec"].known==(property_exists("expressCardUsed") && flag!="malformed") && native["mp.pyec"].remaining==0,"native snapshots treat unknown or malformed daily flags conservatively and logged-out inventory grants no charge");
+ SmmRPResource daily=smmRPExpressCardResource(true,true,true,"false");
+ check(daily.known && daily.remaining==1,"a known unused daily flag grants exactly one inventory-owned card charge");
+ daily=smmRPExpressCardResource(true,true,true,"true");
+ check(daily.known && daily.remaining==0,"a known used daily flag grants no second card charge");
+ check(!smmRPExpressCardResource(true,true,true,"").known,"an empty native card flag is unknown rather than unused");
+ foreach flag in $strings[malformed,False,0] {
+  daily=smmRPExpressCardResource(true,true,true,flag);
+  check(!daily.known && daily.remaining==0,"empty or malformed card flags cannot grant a charge");
  }
- set_property("expressCardUsed",originalFlag);
+ daily=smmRPExpressCardResource(true,true,false,"false");
+ check(!daily.known && daily.remaining==0,"an unknown flag cannot borrow the default false value");
+ check(smmRPExpressCardResource(false,true,true,"false").remaining==0 && smmRPExpressCardResource(true,false,true,"false").remaining==0,"inactive or non-inventory snapshots grant no card charge");
+ SmmRPResource [string] native=smmRPLiveResources();
+ check((native contains "mp.pyec") && native["mp.pyec"].remaining==0,"native logged-out snapshots register but cannot spend the daily card pool");
  check(count(smmRPNativePreparations(pools,prices,"farm",holds))==0,"the native adapter cannot prepare a logged-out character");
  check(item_amount(card)==inventoryBefore && get_property("expressCardUsed")==originalFlag && pools["mp.pyec"].remaining==1,"forecasts perform no card use acquisition zap or native counter/inventory mutation");
 }

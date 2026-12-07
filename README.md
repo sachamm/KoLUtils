@@ -639,8 +639,8 @@ up to the current maximum, capped at the preparation model's one-million-MP
 gain bound for unusually large characters. Its other rewards are not credited
 to the MP forecast. The existing daily worker already uses it as a full restore;
 the December 5 session also records the 32,156-MP refill from 293/32,449 MP.
-All five sources require at most seventeen alternatives. The model accepts
-seventeen and refuses eighteen while preserving its total node limit.
+At that checkpoint, the five sources required at most seventeen alternatives;
+the model accepted seventeen and refused eighteen with its total node limit.
 The expanded mechanics fixture passes 493 checks on r29462 and r29508.
 
 ## GitHub task tracking

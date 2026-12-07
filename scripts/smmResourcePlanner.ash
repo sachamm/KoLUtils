@@ -161,10 +161,9 @@ boolean smmRPOwns(string kind, string name) {
     if (!can_interact()) return false; // initial scope is unrestricted aftercore
     if (kind == "aftercore") return true;
     if (kind == "nuns") return (limit_mode()=="" || limit_mode()=="none") && get_property("sidequestNunsCompleted")=="fratboy";
-    if (kind == "item" || kind == "inventory") {
+    if (kind == "item") {
         item it = to_item(name);
-        return it != $item[none] && is_unrestricted(it)
-            && (kind == "inventory" ? (my_id()>0 && item_amount(it)>0) : available_amount(it)>0);
+        return it != $item[none] && is_unrestricted(it) && available_amount(it) > 0;
     }
     if (kind == "familiar") {
         familiar fam = to_familiar(name);
@@ -204,6 +203,16 @@ void smmRPPool(SmmRPResource [string] pools, string id, string label, string pro
         pool.reason = "source unavailable in unrestricted aftercore: " + source;
     }
     pools[id] = pool;
+}
+
+// Supplied snapshot seam: daily-flag parsing and physical ownership stay pure.
+SmmRPResource smmRPExpressCardResource(boolean active, boolean inventoryOwned, boolean flagKnown, string flag) {
+    SmmRPResource pool; pool.label="Express Card daily charge";
+    pool.known=flagKnown && (flag=="true" || flag=="false");
+    if (!pool.known) pool.reason=flagKnown ? "invalid value for expressCardUsed" : "unknown Mafia property expressCardUsed";
+    else if (!active || !inventoryOwned) pool.reason="inventory-owned Express Card unavailable in unrestricted aftercore";
+    else if (flag=="false") pool.remaining=1;
+    return pool;
 }
 
 string smmRPBanisherName(skill sk) {
@@ -322,7 +331,8 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"bat.swoop","Bat pickpockets","_batWingsSwoopUsed",11,"used","item","bat wings");
     smmRPPool(p,"rest.free","Free campground rests","timesRested",total_free_rests(),"used","aftercore","");
     smmRPPool(p,"mp.nuns","Nuns MP visits","nunsVisits",3,"used","nuns","");
-    smmRPPool(p,"mp.pyec","Express Card daily charge","expressCardUsed",1,"boolean","inventory","Platinum Yendorian Express Card");
+    p["mp.pyec"]=smmRPExpressCardResource(active && can_interact() && is_unrestricted($item[Platinum Yendorian Express Card]),
+        item_amount($item[Platinum Yendorian Express Card])>0,property_exists("expressCardUsed"),get_property("expressCardUsed"));
     smmRPPool(p,"mp.chill","License to Chill daily restore","_licenseToChillUsed",1,"boolean","item","License to Chill");
     smmRPPool(p,"mp.battery","Eternal car battery daily restore","_eternalCarBatteryUsed",1,"boolean","item","eternal car battery");
     smmRPPool(p,"mp.oscus","Oscus soda daily restore","oscusSodaUsed",1,"boolean","item","Oscus's neverending soda");
