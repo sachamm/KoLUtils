@@ -205,6 +205,16 @@ void smmRPPool(SmmRPResource [string] pools, string id, string label, string pro
     pools[id] = pool;
 }
 
+// Supplied snapshot seam: daily-flag parsing and physical ownership stay pure.
+SmmRPResource smmRPExpressCardResource(boolean active, boolean inventoryOwned, boolean flagKnown, string flag) {
+    SmmRPResource pool; pool.label="Express Card daily charge";
+    pool.known=flagKnown && (flag=="true" || flag=="false");
+    if (!pool.known) pool.reason=flagKnown ? "invalid value for expressCardUsed" : "unknown Mafia property expressCardUsed";
+    else if (!active || !inventoryOwned) pool.reason="inventory-owned Express Card unavailable in unrestricted aftercore";
+    else if (flag=="false") pool.remaining=1;
+    return pool;
+}
+
 string smmRPBanisherName(skill sk) {
     if (sk.to_int()==7587) return "Heartstone %banish";
     switch (sk.to_string()) {
@@ -321,6 +331,8 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"bat.swoop","Bat pickpockets","_batWingsSwoopUsed",11,"used","item","bat wings");
     smmRPPool(p,"rest.free","Free campground rests","timesRested",total_free_rests(),"used","aftercore","");
     smmRPPool(p,"mp.nuns","Nuns MP visits","nunsVisits",3,"used","nuns","");
+    p["mp.pyec"]=smmRPExpressCardResource(active && can_interact() && is_unrestricted($item[Platinum Yendorian Express Card]),
+        item_amount($item[Platinum Yendorian Express Card])>0,property_exists("expressCardUsed"),get_property("expressCardUsed"));
     smmRPPool(p,"mp.chill","License to Chill daily restore","_licenseToChillUsed",1,"boolean","item","License to Chill");
     smmRPPool(p,"mp.battery","Eternal car battery daily restore","_eternalCarBatteryUsed",1,"boolean","item","eternal car battery");
     smmRPPool(p,"mp.oscus","Oscus soda daily restore","oscusSodaUsed",1,"boolean","item","Oscus's neverending soda");
@@ -822,6 +834,7 @@ int [string] smmRPItemCosts(item it) {
     if (it==$item[magical sausage]) costs["food.sausage"]=1;
     if (it==$item[Oscus's neverending soda]) costs["mp.oscus"]=1;
     if (it==$item[License to Chill]) costs["mp.chill"]=1;
+    if (it==$item[Platinum Yendorian Express Card]) costs["mp.pyec"]=1;
     if (it==$item[eternal car battery]) costs["mp.battery"]=1;
     if (it.fullness>0) costs["organ.stomach"]=it.fullness;
     if (it.inebriety>0) costs["organ.liver"]=it.inebriety;

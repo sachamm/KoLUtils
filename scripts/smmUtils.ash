@@ -11598,7 +11598,7 @@ SmmBTSource smmBTNativeSource(skill sk) {
  return source;
 }
 
-record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; };
+record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; boolean pyec; };
 
 SmmRPPreparation smmRPMPPreparation(string description,string pool,int quantity,int restored,int order,int maxmp,float price,SmmRPResource [string] resources) {
  SmmRPPreparation preparation;
@@ -11642,6 +11642,12 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
   // native full restore can safely promise that lower bound without making
   // the other preparations invalid or relaxing the model's numeric limits.
   result["license-to-chill"]=smmRPMPPreparation("Use the already-owned License to Chill before the block","mp.chill",1,min(state.maxmp,1000000),4,state.maxmp,prices["mp.chill"].opportunity,resources);
+ if (state.pyec && (prices contains "mp.pyec") && prices["mp.pyec"].known
+     && prices["mp.pyec"].opportunity>=0 && prices["mp.pyec"].opportunity<=1000000000.0
+     && smmRPSpendable("mp.pyec",owner,resources,holds)>0)
+  // Price the daily multi-benefit charge's timing, including effect extension
+  // and zap reset. Only the capped MP restore is credited to this forecast.
+  result["express-card"]=smmRPMPPreparation("Use the inventory-owned Express Card before the block","mp.pyec",1,min(state.maxmp,1000000),5,state.maxmp,prices["mp.pyec"].opportunity,resources);
  return result;
 }
 
@@ -11652,6 +11658,7 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  state.oscus=item_amount($item[Oscus's neverending soda])>0;
  state.battery=item_amount($item[eternal car battery])>0;
  state.chill=item_amount($item[License to Chill])>0;
+ state.pyec=item_amount($item[Platinum Yendorian Express Card])>0 && is_unrestricted($item[Platinum Yendorian Express Card]);
  state.nuns=smmRPOwns("nuns","");
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }

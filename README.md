@@ -639,10 +639,39 @@ up to the current maximum, capped at the preparation model's one-million-MP
 gain bound for unusually large characters. Its other rewards are not credited
 to the MP forecast. The existing daily worker already uses it as a full restore;
 the December 5 session also records the 32,156-MP refill from 293/32,449 MP.
-All five sources require at most seventeen alternatives. The model accepts
-seventeen and refuses eighteen while preserving its total node limit.
+At that checkpoint, the five sources required at most seventeen alternatives;
+the model accepted seventeen and refused eighteen with its total node limit.
 The expanded mechanics fixture passes 493 checks on r29462 and r29508.
 
 ## GitHub task tracking
 
 Use [the backlog issue index](.github/BACKLOG_ISSUES.md) to find existing work and its original source entries. GitHub issues track ownership and execution status; search open and closed issues before opening a duplicate.
+
+## Express Card MP forecast
+
+The native setup menu includes an inventory-owned **Platinum Yendorian Express
+Card**, using the shared `mp.pyec` daily pool (`expressCardUsed`) and item-use
+cost. The native snapshot requires unrestricted aftercore, physical inventory
+and a valid unused daily flag. Unknown capacity/current MP, full MP, missing
+inventory or a missing/unknown/negative opportunity price excludes the choice.
+Accessible, closeted, purchasable and clan-stash cards are not borrowed or retrieved.
+
+Supply `mp.pyec` in the existing price map explicitly, including a justified zero.
+Its opportunity price must account for spending the multi-benefit daily charge
+now rather than later, including effect-extension and zap-reset timing. The
+forecast credits only MP, never invented economic value for those other effects.
+A different owner's hold protects the daily charge through both preparation and
+cooperative item-use gates; the same owner can use its own hold.
+
+The optional `express-card` stage forecasts a full restore capped by native maximum
+MP, the route MP reserve and the model's one-million-MP gain bound. Its daily
+charge is simulated once; no use, acquisition, stash request, zap or reservation
+mutation occurs. The appended `SmmRPNativeMPState.pyec` field preserves existing
+shorter record constructors. All six native sources need at most **18** alternatives;
+19 are refused and the caller's total node limit and funded/free-only rules remain.
+
+Source contract: [KoLmafia r29508 restores](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/restores.txt),
+[native recovery eligibility](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/java/net/sourceforge/kolmafia/moods/MPRestoreItemList.java)
+and [daily-use handling](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/java/net/sourceforge/kolmafia/request/UseItemRequest.java).
+This is one bounded adapter under [#25](https://github.com/sachamm/KoLUtils/issues/25);
+remaining adapters and live acceptance retain their own scope and gates.
