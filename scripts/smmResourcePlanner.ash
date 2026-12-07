@@ -161,9 +161,10 @@ boolean smmRPOwns(string kind, string name) {
     if (!can_interact()) return false; // initial scope is unrestricted aftercore
     if (kind == "aftercore") return true;
     if (kind == "nuns") return (limit_mode()=="" || limit_mode()=="none") && get_property("sidequestNunsCompleted")=="fratboy";
-    if (kind == "item") {
+    if (kind == "item" || kind == "inventory") {
         item it = to_item(name);
-        return it != $item[none] && is_unrestricted(it) && available_amount(it) > 0;
+        return it != $item[none] && is_unrestricted(it)
+            && (kind == "inventory" ? (my_id()>0 && item_amount(it)>0) : available_amount(it)>0);
     }
     if (kind == "familiar") {
         familiar fam = to_familiar(name);
@@ -321,6 +322,7 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"bat.swoop","Bat pickpockets","_batWingsSwoopUsed",11,"used","item","bat wings");
     smmRPPool(p,"rest.free","Free campground rests","timesRested",total_free_rests(),"used","aftercore","");
     smmRPPool(p,"mp.nuns","Nuns MP visits","nunsVisits",3,"used","nuns","");
+    smmRPPool(p,"mp.pyec","Express Card daily charge","expressCardUsed",1,"boolean","inventory","Platinum Yendorian Express Card");
     smmRPPool(p,"mp.chill","License to Chill daily restore","_licenseToChillUsed",1,"boolean","item","License to Chill");
     smmRPPool(p,"mp.battery","Eternal car battery daily restore","_eternalCarBatteryUsed",1,"boolean","item","eternal car battery");
     smmRPPool(p,"mp.oscus","Oscus soda daily restore","oscusSodaUsed",1,"boolean","item","Oscus's neverending soda");
@@ -822,6 +824,7 @@ int [string] smmRPItemCosts(item it) {
     if (it==$item[magical sausage]) costs["food.sausage"]=1;
     if (it==$item[Oscus's neverending soda]) costs["mp.oscus"]=1;
     if (it==$item[License to Chill]) costs["mp.chill"]=1;
+    if (it==$item[Platinum Yendorian Express Card]) costs["mp.pyec"]=1;
     if (it==$item[eternal car battery]) costs["mp.battery"]=1;
     if (it.fullness>0) costs["organ.stomach"]=it.fullness;
     if (it.inebriety>0) costs["organ.liver"]=it.inebriety;
