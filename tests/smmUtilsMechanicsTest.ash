@@ -106,10 +106,14 @@ void testRecoveryPolicy() {
  check(!smmOwnedRecoveryItemReady($item[Platinum Yendorian Express Card],1,1,0,1) && !smmOwnedRecoveryItemReady($item[magical sausage],1,1,0,1),"reusable daily tools and organ consumption require their own modeled workers");
  check(smmRecoveryScriptOwnedSafe("smmRecovery.ash") && !smmRecoveryScriptOwnedSafe("some-other-script.ash"),"independent recovery scripts do not inherit a cooperative spending grant");
  check(smmOwnedRecoveryNunsReady("visit the nuns","fratboy",0,3),"eligible unreserved fratboy Nuns visits are permitted for free MP recovery");
+ check(smmOwnedRecoveryNunsReady(" visit the nuns "," fratboy ",1,2),"surrounding whitespace is trimmed when checking full-batch Nuns eligibility");
+ check(!smmOwnedRecoveryNunsReady("visit the nuns","fratboy",0,1) && !smmOwnedRecoveryNunsReady("visit the nuns","fratboy",1,1),"partial planner holds exclude Nuns so native restore_mp cannot overspend reserved visits");
+ check(!smmOwnedRecoveryNunsReady("visit the nuns","fratboy",-1,3),"negative Nuns visit counts are rejected");
  check(!smmOwnedRecoveryNunsReady("visit the nuns","fratboy",3,0),"exhausted Nuns visits are excluded from MP recovery");
  check(!smmOwnedRecoveryNunsReady("visit the nuns","hippy",0,3),"hippy Nuns restore HP rather than MP and remain excluded");
  check(!smmOwnedRecoveryNunsReady("visit the nuns","fratboy",1,0),"planner-reserved Nuns visits remain excluded from MP recovery");
  check(!smmOwnedRecoveryNunsReady("free rest","fratboy",0,3),"unrelated non-item recovery entries remain excluded");
+ clear(smmRecoveryTestProperties);
  smmRecoveryPolicyTestMode=true;
  smmRecoveryTestState=new SmmRecoveryState(60,100,1000,10,50,true); smmRecoveryTestAction="recoveryFixture";
  smmRecoveryTestProperties["autoSatisfyWithMall"]="true"; smmRecoveryTestProperties["autoBuyPriceLimit"]="5000";
@@ -129,12 +133,13 @@ void testRecoveryPolicy() {
  check(!smmRestoreOwnedMP(20) && recoveryCalls==4,"an inactive character cannot confirm a clamped positive recovery request");
  check(smmHealToHP(0,true) && recoveryCalls==4,"already sufficient HP does not ask for MP recovery");
  smmRecoveryTestState=new SmmRecoveryState(10,100,1000,10,50,true);
- smmRecoveryTestProperties["mpAutoRecoveryItems"]="visit the nuns;magical mystery juice";
+ smmRecoveryTestProperties["mpAutoRecoveryItems"]=" visit the nuns ;magical mystery juice";
  smmRecoveryTestProperties["sidequestNunsCompleted"]="fratboy";
  smmRecoveryTestProperties["nunsVisits"]="1";
- check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="visit the nuns","smmRestoreOwnedMP preserves eligible free fratboy Nuns visits while stripping unowned items");
+ check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="visit the nuns" && smmRecoveryTestProperties["mpAutoRecoveryItems"]==" visit the nuns ;magical mystery juice","smmRestoreOwnedMP preserves eligible free fratboy Nuns visits, strips unowned items, and restores preferences");
  smmRecoveryTestState.mp=10; smmRecoveryTestProperties["nunsVisits"]="3";
- check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="","smmRestoreOwnedMP strips exhausted Nuns visits");
+ check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="" && smmRecoveryTestProperties["mpAutoRecoveryItems"]==" visit the nuns ;magical mystery juice","smmRestoreOwnedMP strips exhausted Nuns visits and restores preferences");
+ clear(smmRecoveryTestProperties);
  smmRecoveryPolicyTestMode=false;
 }
 void testFundedPreparations() {

@@ -5098,13 +5098,15 @@ boolean smmRestoreMP(int target,boolean ownedOnly) {
  foreach pref in $strings[autoSatisfyWithMall,autoSatisfyWithNPCs,autoSatisfyWithCoinmasters,autoSatisfyWithCloset,autoSatisfyWithStorage,autoSatisfyWithStash,autoSatisfyWithShop,autoRepairBoxServants,autoBuyPriceLimit,buyScript,recoveryScript,mpAutoRecoveryItems]
   saved[pref]=smmRecoveryProperty(pref);
  string permitted;
- int [string] nunsCost;
- nunsCost["mp.nuns"]=1;
- int nunsUsed=smmRecoveryProperty("nunsVisits").to_int();
- int nunsRemaining=max(0,3-max(0,nunsUsed));
  foreach i, entry in saved["mpAutoRecoveryItems"].split_string(";") {
-  if (smmOwnedRecoveryNunsReady(entry,smmRecoveryProperty("sidequestNunsCompleted"),nunsUsed,smmRPAllowedUses(nunsRemaining,nunsCost))) {
-   permitted+=(permitted=="" ? "" : ";")+entry;
+  string trimmed=smmRecoveryTrim(entry);
+  if (trimmed.to_lower_case()=="visit the nuns") {
+   int nunsUsed=smmRecoveryProperty("nunsVisits").to_int();
+   int nunsRemaining=nunsUsed<0 ? 0 : max(0,3-nunsUsed);
+   int [string] nunsCost;
+   nunsCost["mp.nuns"]=1;
+   if (smmOwnedRecoveryNunsReady(trimmed,smmRecoveryProperty("sidequestNunsCompleted"),nunsUsed,smmRPAllowedUses(nunsRemaining,nunsCost)))
+    permitted+=(permitted=="" ? "" : ";")+trimmed;
    continue;
   }
   item it=to_item(entry);

@@ -21,10 +21,14 @@ boolean smmOwnedRecoveryItemReady(item it,int physical,int owned,int reserved,in
      && physical>0 && owned>=physical && reserved>=0 && owned-reserved>=physical && allowed>=physical;
 }
 
+string smmRecoveryTrim(string value) {
+ return replace_all(create_matcher("^\\s+|\\s+$",value),"");
+}
+
 boolean smmOwnedRecoveryNunsReady(string entry,string sidequestNunsCompleted,int visitsUsed,int allowedVisits) {
- if (entry.to_lower_case()!="visit the nuns") return false;
- int remaining=max(0,3-max(0,visitsUsed));
- return sidequestNunsCompleted.to_lower_case()=="fratboy" && remaining>0 && allowedVisits>0;
+ if (smmRecoveryTrim(entry).to_lower_case()!="visit the nuns" || visitsUsed<0) return false;
+ int remaining=max(0,3-visitsUsed);
+ return smmRecoveryTrim(sidequestNunsCompleted).to_lower_case()=="fratboy" && remaining>0 && allowedVisits>=remaining;
 }
 
 boolean smmRecoveryScriptOwnedSafe(string script) {
