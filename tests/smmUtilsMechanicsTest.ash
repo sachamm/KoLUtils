@@ -23,10 +23,12 @@ int craftCalls;
 boolean craftRefusal(int quantity,item product) { craftCalls+=1; return false; }
 boolean craftReentry(int quantity,item product) { craftCalls+=1; return smmAcquisitionMayCreate(quantity,product); }
 int recoveryCalls; int recoveryTarget; boolean recoveryScoped; boolean recoveryPaid; boolean recoveryPartial;
+string recoveryItemsSeen;
 boolean recoveryFixture(int target) {
  recoveryCalls+=1; recoveryTarget=target;
+ recoveryItemsSeen=smmRecoveryProperty("mpAutoRecoveryItems");
  recoveryScoped=smmRecoveryProperty("autoSatisfyWithMall")=="false" && smmRecoveryProperty("autoBuyPriceLimit")=="-1"
-     && smmRecoveryProperty("buyScript")=="" && smmRecoveryProperty("recoveryScript")=="" && smmRecoveryProperty("mpAutoRecoveryItems")=="";
+     && smmRecoveryProperty("buyScript")=="" && smmRecoveryProperty("recoveryScript")=="" && recoveryItemsSeen=="";
  if (smmRestoreOwnedMP(target)) recoveryScoped=false;
  smmRecoveryTestState.mp=target-(recoveryPartial ? 1 : 0);
  if (recoveryPaid) smmRecoveryTestState.meat-=1;
@@ -103,6 +105,11 @@ void testRecoveryPolicy() {
  check(!smmOwnedRecoveryItemReady($item[Doc Galaktik's Invigorating Tonic],3,3,0,2),"a resource hold that does not cover the full native batch excludes its source");
  check(!smmOwnedRecoveryItemReady($item[Platinum Yendorian Express Card],1,1,0,1) && !smmOwnedRecoveryItemReady($item[magical sausage],1,1,0,1),"reusable daily tools and organ consumption require their own modeled workers");
  check(smmRecoveryScriptOwnedSafe("smmRecovery.ash") && !smmRecoveryScriptOwnedSafe("some-other-script.ash"),"independent recovery scripts do not inherit a cooperative spending grant");
+ check(smmOwnedRecoveryNunsReady("visit the nuns","fratboy",0,3),"eligible unreserved fratboy Nuns visits are permitted for free MP recovery");
+ check(!smmOwnedRecoveryNunsReady("visit the nuns","fratboy",3,0),"exhausted Nuns visits are excluded from MP recovery");
+ check(!smmOwnedRecoveryNunsReady("visit the nuns","hippy",0,3),"hippy Nuns restore HP rather than MP and remain excluded");
+ check(!smmOwnedRecoveryNunsReady("visit the nuns","fratboy",1,0),"planner-reserved Nuns visits remain excluded from MP recovery");
+ check(!smmOwnedRecoveryNunsReady("free rest","fratboy",0,3),"unrelated non-item recovery entries remain excluded");
  smmRecoveryPolicyTestMode=true;
  smmRecoveryTestState=new SmmRecoveryState(60,100,1000,10,50,true); smmRecoveryTestAction="recoveryFixture";
  smmRecoveryTestProperties["autoSatisfyWithMall"]="true"; smmRecoveryTestProperties["autoBuyPriceLimit"]="5000";
@@ -121,6 +128,13 @@ void testRecoveryPolicy() {
  smmRecoveryTestState.active=false; smmRecoveryTestState.maxmp=0; smmRecoveryTestState.mp=0;
  check(!smmRestoreOwnedMP(20) && recoveryCalls==4,"an inactive character cannot confirm a clamped positive recovery request");
  check(smmHealToHP(0,true) && recoveryCalls==4,"already sufficient HP does not ask for MP recovery");
+ smmRecoveryTestState=new SmmRecoveryState(10,100,1000,10,50,true);
+ smmRecoveryTestProperties["mpAutoRecoveryItems"]="visit the nuns;magical mystery juice";
+ smmRecoveryTestProperties["sidequestNunsCompleted"]="fratboy";
+ smmRecoveryTestProperties["nunsVisits"]="1";
+ check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="visit the nuns","smmRestoreOwnedMP preserves eligible free fratboy Nuns visits while stripping unowned items");
+ smmRecoveryTestState.mp=10; smmRecoveryTestProperties["nunsVisits"]="3";
+ check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="","smmRestoreOwnedMP strips exhausted Nuns visits");
  smmRecoveryPolicyTestMode=false;
 }
 void testFundedPreparations() {

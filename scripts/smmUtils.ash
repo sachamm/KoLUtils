@@ -5098,7 +5098,15 @@ boolean smmRestoreMP(int target,boolean ownedOnly) {
  foreach pref in $strings[autoSatisfyWithMall,autoSatisfyWithNPCs,autoSatisfyWithCoinmasters,autoSatisfyWithCloset,autoSatisfyWithStorage,autoSatisfyWithStash,autoSatisfyWithShop,autoRepairBoxServants,autoBuyPriceLimit,buyScript,recoveryScript,mpAutoRecoveryItems]
   saved[pref]=smmRecoveryProperty(pref);
  string permitted;
+ int [string] nunsCost;
+ nunsCost["mp.nuns"]=1;
+ int nunsUsed=smmRecoveryProperty("nunsVisits").to_int();
+ int nunsRemaining=max(0,3-max(0,nunsUsed));
  foreach i, entry in saved["mpAutoRecoveryItems"].split_string(";") {
+  if (smmOwnedRecoveryNunsReady(entry,smmRecoveryProperty("sidequestNunsCompleted"),nunsUsed,smmRPAllowedUses(nunsRemaining,nunsCost))) {
+   permitted+=(permitted=="" ? "" : ";")+entry;
+   continue;
+  }
   item it=to_item(entry);
   if (it==$item[none]) continue;
   int physical=item_amount(it);
