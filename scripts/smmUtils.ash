@@ -5099,6 +5099,16 @@ boolean smmRestoreMP(int target,boolean ownedOnly) {
   saved[pref]=smmRecoveryProperty(pref);
  string permitted;
  foreach i, entry in saved["mpAutoRecoveryItems"].split_string(";") {
+  string trimmed=smmRecoveryTrim(entry);
+  if (trimmed.to_lower_case()=="visit the nuns") {
+   int nunsUsed=smmRecoveryProperty("nunsVisits").to_int();
+   int nunsRemaining=nunsUsed<0 ? 0 : max(0,3-nunsUsed);
+   int [string] nunsCost;
+   nunsCost["mp.nuns"]=1;
+   if (smmOwnedRecoveryNunsReady(trimmed,smmRecoveryProperty("sidequestNunsCompleted"),nunsUsed,smmRPAllowedUses(nunsRemaining,nunsCost)))
+    permitted+=(permitted=="" ? "" : ";")+trimmed;
+   continue;
+  }
   item it=to_item(entry);
   if (it==$item[none]) continue;
   int physical=item_amount(it);
