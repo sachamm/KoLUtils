@@ -1,0 +1,301 @@
+name: Auto-merge PRs
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+  issue_comment:
+    types: [created, edited]
+  pull_request:
+    types: [ready_for_review, unlabeled]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "Optional PR number to re-evaluate (blank = all open PRs targeting main)"
+        required: false
+        type: string
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  actions: read
+
+concurrency:
+  group: auto-merge-${{ github.event.workflow_run.head_sha || github.event.pull_request.number || github.event.issue.number || github.event.inputs.pr_number || 'all' }}
+  cancel-in-progress: false
+
+jobs:
+  auto-merge:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'pull_request' &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.issue.pull_request != null &&
+       (github.event.comment.user.login == 'sachamm' ||
+        github.event.comment.user.login == 'chatgpt-codex-connector[bot]') &&
+       (contains(github.event.comment.body, 'agent-review-state:v1') ||
+        contains(github.event.comment.body, 'codex-review-state:v1'))) ||
+      (github.event_name == 'pull_request' &&
+       github.event.pull_request.base.ref == 'main' &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.event.pull_request.user.login == 'sachamm' &&
+       (github.event.action == 'ready_for_review' ||
+        (github.event.action == 'unlabeled' &&
+         (github.event.label.name == 'do-not-merge' ||
+          github.event.label.name == 'hold' ||
+          github.event.label.name == 'status:blocked'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      AGENT_OPS_DISPATCH_TOKEN: ${{ secrets.AGENT_OPS_DISPATCH_TOKEN }}
+    steps:
+      - uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const targetBase = 'main';
+            const ciWorkflowName = 'CI';
+            const allowedAuthors = new Set(['sachamm']);
+            const trustedReviewers = new Set(['sachamm', 'chatgpt-codex-connector[bot]']);
+            const holdLabels = new Set(['do-not-merge', 'hold', 'status:blocked']);
+
+            function parseReviewState(body) {
+              if (!body) return null;
+              const match = body.match(/<!--\s*(agent-review-state|codex-review-state):v1\s+(\{[\s\S]*?\})\s*-->/);
+              if (!match) return null;
+              try {
+                const kind = match[1];
+                const raw = JSON.parse(match[2]);
+                const review = raw.code_review && typeof raw.code_review === 'object' ? raw.code_review : raw;
+                const security = raw.security_review && typeof raw.security_review === 'object' ? raw.security_review : null;
+                return { kind, review, security };
+              } catch (err) {
+                core.warning(`Failed to parse review-state JSON: ${err.message}`);
+                return null;
+              }
+            }
+
+            async function getUnresolvedThreadCount(pullNumber) {
+              let unresolved = 0;
+              let cursor = null;
+              while (true) {
+                const res = await github.graphql(
+                  `query($owner: String!, $repo: String!, $number: Int!, $cursor: String) {
+                    repository(owner: $owner, name: $repo) {
+                      pullRequest(number: $number) {
+                        reviewThreads(first: 100, after: $cursor) {
+                          nodes { isResolved }
+                          pageInfo { hasNextPage endCursor }
+                        }
+                      }
+                    }
+                  }`,
+                  { owner, repo, number: pullNumber, cursor }
+                );
+                const threads = res.repository.pullRequest.reviewThreads;
+                unresolved += threads.nodes.filter(t => !t.isResolved).length;
+                if (!threads.pageInfo.hasNextPage) break;
+                cursor = threads.pageInfo.endCursor;
+              }
+              return unresolved;
+            }
+
+            async function getLatestPassingCiRun(headSha) {
+              const { data } = await github.rest.actions.listWorkflowRunsForRepo({
+                owner,
+                repo,
+                head_sha: headSha,
+                event: 'pull_request',
+                per_page: 30,
+              });
+              const ciRuns = data.workflow_runs
+                .filter(run => run.name === ciWorkflowName)
+                .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+              if (ciRuns.length === 0) return null;
+              const latest = ciRuns[0];
+              return latest.status === 'completed' && latest.conclusion === 'success' ? latest : null;
+            }
+
+            async function requestBranchUpdate(pullNumber, headSha) {
+              const token = process.env.AGENT_OPS_DISPATCH_TOKEN;
+              if (!token) {
+                core.warning(`PR #${pullNumber} is behind ${targetBase} but AGENT_OPS_DISPATCH_TOKEN is not configured.`);
+                return;
+              }
+              const res = await fetch('https://api.github.com/repos/sachamm/agent-ops/dispatches', {
+                method: 'POST',
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  Accept: 'application/vnd.github+json',
+                  'X-GitHub-Api-Version': '2022-11-28',
+                  'Content-Type': 'application/json',
+                },
+                body: JSON.stringify({
+                  event_type: 'update-pr-branch',
+                  client_payload: {
+                    repo: `${owner}/${repo}`,
+                    pr_number: pullNumber,
+                    expected_head_sha: headSha,
+                  },
+                }),
+              });
+              if (!res.ok) {
+                core.warning(`Failed to dispatch update-pr-branch for PR #${pullNumber}: HTTP ${res.status}`);
+              } else {
+                core.info(`Dispatched update-pr-branch for PR #${pullNumber} (head ${headSha}).`);
+              }
+            }
+
+            let prNumbers = [];
+            if (context.eventName === 'pull_request') {
+              prNumbers = [context.payload.pull_request.number];
+            } else if (context.eventName === 'issue_comment') {
+              prNumbers = [context.payload.issue.number];
+            } else if (context.eventName === 'workflow_run') {
+              const headSha = context.payload.workflow_run.head_sha;
+              const { data: openPrs } = await github.rest.pulls.list({
+                owner,
+                repo,
+                state: 'open',
+                base: targetBase,
+                per_page: 100,
+              });
+              prNumbers = openPrs.filter(p => p.head.sha === headSha).map(p => p.number);
+            } else if (context.eventName === 'workflow_dispatch') {
+              const inputPr = Number(context.payload.inputs?.pr_number);
+              if (Number.isInteger(inputPr) && inputPr > 0) {
+                prNumbers = [inputPr];
+              } else {
+                const { data: openPrs } = await github.rest.pulls.list({
+                  owner,
+                  repo,
+                  state: 'open',
+                  base: targetBase,
+                  per_page: 100,
+                });
+                prNumbers = openPrs.map(p => p.number);
+              }
+            }
+
+            if (prNumbers.length === 0) {
+              core.info(`No matching open PRs targeting ${targetBase}.`);
+              return;
+            }
+
+            for (const pullNumber of prNumbers) {
+              const { data: pr } = await github.rest.pulls.get({
+                owner,
+                repo,
+                pull_number: pullNumber,
+              });
+
+              if (pr.state !== 'open' || pr.draft || pr.base.ref !== targetBase) {
+                core.info(`Skipping PR #${pr.number}: not an open non-draft PR targeting ${targetBase}.`);
+                continue;
+              }
+              if (pr.head.repo?.full_name !== `${owner}/${repo}`) {
+                core.info(`Skipping PR #${pr.number}: fork PRs are not auto-merged.`);
+                continue;
+              }
+              if (!allowedAuthors.has(pr.user?.login)) {
+                core.info(`Skipping PR #${pr.number}: author '${pr.user?.login}' is not in allowedAuthors.`);
+                continue;
+              }
+              const labels = pr.labels.map(l => (typeof l === 'string' ? l : l.name));
+              if (labels.some(name => holdLabels.has(name))) {
+                core.info(`Skipping PR #${pr.number}: has hold label.`);
+                continue;
+              }
+
+              const headSha = pr.head.sha;
+
+              const passingCi = await getLatestPassingCiRun(headSha);
+              if (!passingCi) {
+                core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
+                continue;
+              }
+
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner,
+                repo,
+                issue_number: pr.number,
+                per_page: 100,
+              });
+
+              const matchingReviews = [];
+              for (const comment of comments) {
+                if (!trustedReviewers.has(comment.user?.login)) continue;
+                const parsed = parseReviewState(comment.body);
+                if (!parsed) continue;
+                if (parsed.review?.commit_sha === headSha) {
+                  matchingReviews.push({ comment, ...parsed });
+                }
+              }
+              matchingReviews.sort(
+                (a, b) =>
+                  new Date(b.comment.updated_at || b.comment.created_at) -
+                  new Date(a.comment.updated_at || a.comment.created_at)
+              );
+              const matchedReview = matchingReviews[0] || null;
+
+              if (!matchedReview) {
+                core.info(`Skipping PR #${pr.number}: no trusted agent-review-state/codex-review-state comment for head ${headSha}.`);
+                continue;
+              }
+              if (matchedReview.review.status !== 'completed' || matchedReview.review.has_unresolved_findings !== false) {
+                core.info(`Skipping PR #${pr.number}: review not clean.`);
+                continue;
+              }
+              if (
+                matchedReview.security &&
+                matchedReview.security.status !== null &&
+                (matchedReview.security.status !== 'completed' || matchedReview.security.has_unresolved_findings !== false)
+              ) {
+                core.info(`Skipping PR #${pr.number}: security review not clean.`);
+                continue;
+              }
+
+              const unresolvedThreads = await getUnresolvedThreadCount(pr.number);
+              if (unresolvedThreads > 0) {
+                core.info(`Skipping PR #${pr.number}: ${unresolvedThreads} unresolved review thread(s).`);
+                continue;
+              }
+
+              if (pr.mergeable_state === 'behind') {
+                await requestBranchUpdate(pr.number, headSha);
+                continue;
+              }
+
+              try {
+                await github.rest.pulls.merge({
+                  owner,
+                  repo,
+                  pull_number: pr.number,
+                  sha: headSha,
+                  merge_method: 'merge',
+                });
+                core.info(`Merged PR #${pr.number} (${pr.title}).`);
+              } catch (error) {
+                if (error.status === 405 || error.status === 409) {
+                  core.warning(`Could not merge PR #${pr.number} (status ${error.status}): ${error.message}`);
+                  continue;
+                }
+                throw error;
+              }
+
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: pr.number,
+                body: [
+                  `Integration gate record (auto-merge):`,
+                  `- Head SHA: \`${headSha}\``,
+                  `- CI (\`${ciWorkflowName}\`): passed (${passingCi.html_url})`,
+                  `- Review (\`${matchedReview.kind}\` by \`${matchedReview.comment.user?.login || 'unknown'}\`): completed with no unresolved findings (${matchedReview.comment.html_url})`,
+                  `- Unresolved review threads: 0`,
+                ].join('\n'),
+              });
+            }
