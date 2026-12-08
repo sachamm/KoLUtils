@@ -102,7 +102,7 @@ Link the issue in the task PR and include the concrete outcome, checks, limitati
 and dependencies. Target `main`. Keep `status:review` while waiting for
 review/integration. Meet `Repository CI` and the repository's required checks.
 Only the current integration owner or an explicit user instruction authorizes
-merging; issue ownership by itself does not. Coordinator ownership can transfer
+merging; issue ownership by itself does not. The repository's `Auto-merge PRs` workflow is also authorized to merge eligible `sachamm`-authored PRs once CI, trusted review, and conversation resolution gates pass. Coordinator ownership can transfer
 through the pinned coordination issue; it is not a permanent agent assignment.
 
 Use `Closes #N` only when the PR fully resolves that issue and required evidence
