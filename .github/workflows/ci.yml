@@ -30,12 +30,12 @@ jobs:
           script: |
             function verifyPrCiBinding(commitObject, pullRequest) {
               // Read the raw object: shallow checkout traversal (HEAD^1) may be unavailable.
-              const parents = [...commitObject.matchAll(/^parent ([0-9a-f]+)$/gm)].map(match => match[1]);
+              const header = commitObject.split(/\r?\n\r?\n/, 1)[0];
+              const parents = [...header.matchAll(/^parent ([0-9a-f]+)$/gm)].map(match => match[1]);
               if (parents.length !== 2 || parents[0] !== pullRequest.base.sha || parents[1] !== pullRequest.head.sha) {
                 throw new Error('Checked-out PR merge parents differ from the CI run-name snapshot. Obtain a fresh PR event before merging.');
               }
             }
-
             const { execFileSync } = require('node:child_process');
             const checkedOut = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
             if (checkedOut !== context.sha) throw new Error('CI must test the event merge commit.');
