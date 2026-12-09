@@ -1,17 +1,13 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const vm = require('node:vm');
 const { test } = require('node:test');
 
 const workflow = fs.readFileSync(path.join(__dirname, '../workflows/auto-merge.yml'), 'utf8');
-const source = workflow.split(/          script: \|\r?\n/)[1]
-  .split(/\r?\n/).map(line => line.replace(/^ {12}/, '')).join('\n');
 const base = workflow.match(/base\.ref == '([^']+)'/)[1];
-const ciName = workflow.match(/workflows: \["([^"]+)"\]/)[1];
 let nextId = 0;
 function state(extra = {}) {
-  return { commit_sha: 'current', status: 'completed', has_unresolved_findings: false, ...extra };
+  return { commit_sha: 'current', base_ref: base, base_sha: 'base-current', status: 'completed', has_unresolved_findings: false, ...extra };
 }
 function comment(kind = 'agent', extra = {}, options = {}) {
   const id = ++nextId;
@@ -26,39 +22,7 @@ function comment(kind = 'agent', extra = {}, options = {}) {
     body: `<!-- ${kind}-review-state:v1 ${JSON.stringify(raw)} -->`,
   };
 }
-async function evaluate(comments, options = {}) {
-  let merged = false;
-  const repo = 'test-repo';
-  const pr = {
-    number: 1, title: 'Test PR', state: 'open', draft: false,
-    base: { ref: base }, head: { ref: 'codex/task', sha: 'current', repo: { full_name: `sachamm/${repo}` } },
-    user: { login: 'sachamm' }, labels: [], mergeable_state: 'clean', ...options.pr,
-  };
-  const github = {
-    rest: {
-      pulls: { listFiles() {}, get: async () => ({ data: pr }), merge: async args => {
-        assert.equal(args.sha, 'current'); merged = true;
-      } },
-      actions: { listWorkflowRunsForRepo: async () => ({ data: { workflow_runs: [{
-        name: ciName, created_at: '2026-12-08', status: 'completed', conclusion: options.ci || 'success',
-      }] } }) },
-      issues: { listComments() {}, createComment: async () => {} },
-    },
-    paginate: async method => method === github.rest.pulls.listFiles
-      ? (options.files || ['src/example.js']).map(filename => ({ filename }))
-      : comments,
-    graphql: async () => ({ repository: { pullRequest: { reviewThreads: {
-      nodes: options.threads || [], pageInfo: { hasNextPage: false },
-    } } } }),
-  };
-  const run = vm.runInNewContext(`(async () => { ${source}\n })`, {
-    github, context: { repo: { owner: 'sachamm', repo }, eventName: 'issue_comment', payload: { issue: { number: 1 } } },
-    core: { info() {}, warning() {} },
-    process: { env: { AGENT_REVIEW_LOGIN: options.agentReviewLogin || '' } },
-  });
-  await run();
-  return merged;
-}
+const { evaluate } = require('./consumer-fixture.cjs');
 
 test('a current clean review permits merging', async () => {
   assert.equal(await evaluate([comment()]), true);
@@ -152,3 +116,5 @@ test('author allowlist, fork, hold, draft, CI and conversation gates remain enfo
   assert.equal(await evaluate([comment()], { ci: 'failure' }), false);
   assert.equal(await evaluate([comment()], { threads: [{ isResolved: false }] }), false);
 });
+
+require('./consumer-regressions.cjs');

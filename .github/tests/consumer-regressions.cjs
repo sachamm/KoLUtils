@@ -1,0 +1,70 @@
+// Generated consumer regression source maintained in sachamm/agent-ops.
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { workflow, base, ciFile, HEAD, BASE, MERGED, binding, cleanComment, defaultRuns, evaluateDetailed } = require('./consumer-fixture.cjs');
+
+test('local review is bound to the target base ref and SHA', async () => {
+  for (const fields of [{ base_ref: 'another-base' }, { base_sha: 'old-base' }, { base_ref: null, base_sha: null }]) {
+    const result = await evaluateDetailed([cleanComment(fields)]);
+    assert.equal(result.merged.length, 0);
+    assert.equal(result.hubDispatches[0].event_type, 'review-pr');
+  }
+});
+
+test('CI must record the same PR, head and base in its immutable run name', async () => {
+  for (const title of [`PR #99 ${HEAD} -> ${base}@${BASE}`, `PR #1 old-head -> ${base}@${BASE}`,
+    `PR #1 ${HEAD} -> another-base@${BASE}`, binding(1, 'old-base'), undefined]) {
+    const runs = defaultRuns();
+    runs[1].display_title = title;
+    const result = await evaluateDetailed(undefined, { runs });
+    assert.equal(result.merged.length, 0);
+  }
+});
+
+test('live PR metadata on old runs cannot certify a different tested base', async () => {
+  const runs = defaultRuns();
+  runs[1].display_title = binding(1, 'old-base');
+  assert.equal(runs[1].pull_requests[0].base.sha, BASE);
+  const result = await evaluateDetailed(undefined, { runs });
+  assert.equal(result.merged.length, 0);
+});
+
+test('merge explicitly dispatches integration CI and stops after one PR', async () => {
+  const result = await evaluateDetailed(undefined, { eventName: 'workflow_dispatch', payload: { inputs: {} } });
+  assert.equal(result.merged.length, 1);
+  assert.equal(result.merged[0], 1);
+  assert.equal(result.ciDispatches.length, 1);
+  assert.equal(result.ciDispatches[0].workflow_id, ciFile);
+  assert.equal(result.ciDispatches[0].ref, base);
+});
+
+test('missing integration CI recovers an interrupted dispatch and blocks merging', async () => {
+  const result = await evaluateDetailed(undefined, { baseSha: MERGED });
+  assert.equal(result.merged.length, 0);
+  assert.equal(result.ciDispatches.length, 1);
+});
+
+test('failed or pending integration CI blocks all subsequent merges', async () => {
+  for (const status of ['completed', 'in_progress']) {
+    const runs = defaultRuns();
+    Object.assign(runs[0], { status, conclusion: 'failure' });
+    const result = await evaluateDetailed(undefined, { runs });
+    assert.equal(result.merged.length, 0);
+    assert.equal(result.ciDispatches.length, 0);
+  }
+});
+
+test('successful integration completion resumes the PR queue', async () => {
+  const result = await evaluateDetailed(undefined, { eventName: 'workflow_run',
+    payload: { workflow_run: { head_sha: BASE, head_branch: base, event: 'workflow_dispatch' } } });
+  assert.equal(result.merged.length, 1);
+});
+
+test('post-merge dispatch errors are surfaced', async () => {
+  await assert.rejects(evaluateDetailed(undefined, { dispatchFails: true }), /fixture dispatch failed/);
+});
+
+test('all PR events share one repository concurrency group', () => {
+  assert.match(workflow, /^  group: auto-merge-\$\{\{ github.repository \}\}$/m);
+  assert.match(workflow, /^  actions: write\b/m);
+});
