@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       pr_number:
-        description: "Optional PR number to re-evaluate (blank = all open PRs targeting main)"
+        description: "Optional PR to evaluate first (always checks all open PRs targeting main)"
         required: false
         type: string
 
@@ -23,10 +23,6 @@ permissions:
   pull-requests: write
   issues: write
   actions: write # Explicitly dispatch CI on the merged integration commit.
-
-concurrency:
-  group: auto-merge-${{ github.repository }}
-  cancel-in-progress: false
 
 jobs:
   auto-merge:
@@ -55,6 +51,10 @@ jobs:
          (github.event.label.name == 'do-not-merge' ||
           github.event.label.name == 'hold' ||
           github.event.label.name == 'status:blocked'))))
+    # Keep skipped/untrusted events out of the merge lane entirely.
+    concurrency:
+      group: auto-merge-${{ github.repository }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
@@ -375,39 +375,16 @@ jobs:
                 if (!res.ok) throw new Error(`Failed to dispatch review-pr for PR #${pullNumber}: HTTP ${res.status}`);
               }
 
-              let prNumbers = [];
-              if (context.eventName === 'pull_request_target') {
-                prNumbers = [context.payload.pull_request.number];
-              } else if (context.eventName === 'issue_comment') {
-                prNumbers = [context.payload.issue.number];
-              } else if (context.eventName === 'workflow_run') {
-                const headSha = context.payload.workflow_run.head_sha;
-                const { data: openPrs } = await github.rest.pulls.list({
-                  owner,
-                  repo,
-                  state: 'open',
-                  base: targetBase,
-                  per_page: 100,
-                });
-                const run = context.payload.workflow_run;
-                const integrationCompleted = ['push', 'workflow_dispatch'].includes(run.event) &&
-                  run.head_branch === targetBase && headSha === baseSha;
-                prNumbers = openPrs.filter(p => integrationCompleted || p.head.sha === headSha).map(p => p.number);
-              } else if (context.eventName === 'workflow_dispatch') {
-                const inputPr = Number(context.payload.inputs?.pr_number);
-                if (Number.isInteger(inputPr) && inputPr > 0) {
-                  prNumbers = [inputPr];
-                } else {
-                  const { data: openPrs } = await github.rest.pulls.list({
-                    owner,
-                    repo,
-                    state: 'open',
-                    base: targetBase,
-                    per_page: 100,
-                  });
-                  prNumbers = openPrs.map(p => p.number);
-                }
-              }
+              if (!['pull_request_target', 'issue_comment', 'workflow_run', 'workflow_dispatch'].includes(context.eventName)) return;
+              // GitHub coalesces pending runs in a concurrency group. Every surviving wake-up
+              // must cover the entire queue, including PRs whose individual event was replaced.
+              // An explicit/event PR is a priority hint, never a restriction on the scan.
+              const priorityPr = Number(context.payload.pull_request?.number || context.payload.issue?.number ||
+                context.payload.inputs?.pr_number || context.payload.workflow_run?.pull_requests?.[0]?.number);
+              const openPrs = await github.paginate(github.rest.pulls.list, {
+                owner, repo, state: 'open', base: targetBase, per_page: 100,
+              });
+              const prNumbers = openPrs.map(p => p.number).sort((a, b) => (b === priorityPr) - (a === priorityPr));
 
               if (prNumbers.length === 0) {
                 core.info(`No matching open PRs targeting ${targetBase}.`);
@@ -482,10 +459,6 @@ jobs:
                   continue;
                 }
 
-                if (pr.base.sha !== baseSha) {
-                  core.info(`Skipping PR #${pr.number}: target base changed during evaluation.`);
-                  continue;
-                }
                 const passingCi = await getLatestPassingCiRun(pr);
                 if (!passingCi) {
                   core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
@@ -533,7 +506,6 @@ jobs:
                     pr.state !== 'open' ||
                     pr.draft ||
                     pr.base?.ref !== targetBase ||
-                    pr.base?.sha !== baseSha ||
                     pr.head?.sha !== headSha ||
                     refreshedLabels.some(name => holdLabels.has(name))
                   ) {
@@ -552,7 +524,7 @@ jobs:
                 const finalLabels = (finalPr.labels || []).map(l => typeof l === 'string' ? l : l.name);
                 const { data: finalBase } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
                 if (finalPr.state !== 'open' || finalPr.draft || finalPr.base?.ref !== targetBase ||
-                    finalPr.base?.sha !== baseSha || finalBase.commit.sha !== baseSha || finalPr.head?.sha !== headSha ||
+                    finalBase.commit.sha !== baseSha || finalPr.head?.sha !== headSha ||
                     finalLabels.some(name => holdLabels.has(name))) {
                   core.info(`Skipping PR #${pr.number}: PR or base changed before merge.`);
                   continue;
