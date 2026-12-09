@@ -228,6 +228,8 @@ jobs:
               // Review streams are independent: a clean result from one reviewer
               // must never erase findings or an unfinished security review from another.
               const reviewStreams = new Map();
+              const requiredChannels = new Set();
+              const currentChannels = new Set();
               const newestFirst = [...comments].sort((a, b) =>
                 new Date(b.created_at) - new Date(a.created_at) || Number(b.id) - Number(a.id)
               );
@@ -235,16 +237,24 @@ jobs:
                 if (!trustedReviewers.has(comment.user?.login)) continue;
                 const parsed = parseReviewState(comment.body);
                 if (!parsed) continue;
+                // The local service may rotate engines between commits. Keep engines
+                // independent on this commit, but require the service to re-review.
+                const service = `${parsed.kind}:${comment.user.login}`;
                 const identity = `${parsed.kind}:${comment.user.login}:${parsed.agent || 'default'}`;
                 // Once a reviewer participates, it must re-review subsequent heads.
-                if (parsed.review && parsed.review.status !== null && !reviewStreams.has(`${identity}:code`)) {
+                if (parsed.review && parsed.review.status !== null) requiredChannels.add(`${service}:code`);
+                if (parsed.review?.commit_sha === headSha && !reviewStreams.has(`${identity}:code`)) {
                   reviewStreams.set(`${identity}:code`, { comment, kind: parsed.kind, channel: 'code', state: parsed.review });
+                  currentChannels.add(`${service}:code`);
                 }
+                if (parsed.security && parsed.security.status !== null) requiredChannels.add(`${service}:security`);
                 if (
                   parsed.security && parsed.security.status !== null &&
+                  (parsed.security.commit_sha === headSha || parsed.review?.commit_sha === headSha) &&
                   !reviewStreams.has(`${identity}:security`)
                 ) {
                   reviewStreams.set(`${identity}:security`, { comment, kind: parsed.kind, channel: 'security', state: parsed.security });
+                  currentChannels.add(`${service}:security`);
                 }
               }
               const matchedReviews = [...reviewStreams.values()];
@@ -252,7 +262,7 @@ jobs:
                 core.info(`Skipping PR #${pr.number}: no trusted code review for head ${headSha}.`);
                 continue;
               }
-              if (matchedReviews.some(({ state }) =>
+              if ([...requiredChannels].some(channel => !currentChannels.has(channel)) || matchedReviews.some(({ state }) =>
                 state.commit_sha !== headSha || state.status !== 'completed' || state.has_unresolved_findings !== false
               )) {
                 core.info(`Skipping PR #${pr.number}: awaiting clean code/security review from every participant for ${headSha}.`);
