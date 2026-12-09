@@ -5,13 +5,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const workflow = fs.readFileSync(path.join(__dirname, '../workflows/auto-merge.yml'), 'utf8');
+const workflow = fs.readFileSync(path.join(__dirname, '../workflows/auto-merge.yml'), 'utf8').replace(/\r\n/g, '\n');
 const source = workflow.split(/ {10}script: \|\r?\n/)[1]
   .split(/\r?\n/).map(line => line.replace(/^ {12}/, '')).join('\n');
 const base = workflow.match(/base\.ref == '([^']+)'/)[1];
 const ciName = workflow.match(/workflows: \["([^"]+)"\]/)[1];
 const ciFile = workflow.match(/ciWorkflowFile: '([^']+)'/)[1];
-const ciWorkflow = fs.readFileSync(path.join(__dirname, '../workflows', ciFile), 'utf8');
+const ciWorkflow = fs.readFileSync(path.join(__dirname, '../workflows', ciFile), 'utf8').replace(/\r\n/g, '\n');
 const HEAD = 'current';
 const BASE = 'base-current';
 const MERGED = 'merged';
