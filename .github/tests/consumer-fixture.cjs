@@ -11,6 +11,7 @@ const source = workflow.split(/ {10}script: \|\r?\n/)[1]
 const base = workflow.match(/base\.ref == '([^']+)'/)[1];
 const ciName = workflow.match(/workflows: \["([^"]+)"\]/)[1];
 const ciFile = workflow.match(/ciWorkflowFile: '([^']+)'/)[1];
+const ciWorkflow = fs.readFileSync(path.join(__dirname, '../workflows', ciFile), 'utf8');
 const HEAD = 'current';
 const BASE = 'base-current';
 const MERGED = 'merged';
@@ -47,8 +48,9 @@ async function evaluateDetailed(comments = [cleanComment()], options = {}) {
     rest: {
       repos: { getBranch: async () => ({ data: { commit: { sha: currentBase } } }) },
       pulls: {
-        listFiles() {}, get: async ({ pull_number }) => ({ data: { ...pr, number: pull_number } }),
-        list: async () => ({ data: [1, 2].map(number => ({ number, head: { sha: HEAD } })) }),
+        listFiles() {}, get: async ({ pull_number }) => ({ data: { ...pr, number: pull_number,
+          ...(options.draftPrs?.includes(pull_number) ? { draft: true } : {}) } }),
+        list() {},
         merge: async args => {
           assert.equal(args.sha, HEAD);
           merged.push(args.pull_number);
@@ -66,6 +68,7 @@ async function evaluateDetailed(comments = [cleanComment()], options = {}) {
       issues: { listComments() {}, createComment: async () => {} },
     },
     paginate: async (method, args) => {
+      if (method === github.rest.pulls.list) return (options.prNumbers || [1]).map(number => ({ number, head: { sha: HEAD } }));
       if (method === github.rest.actions.listWorkflowRunsForRepo) {
         return runs.filter(run => run.head_sha === args.head_sha && (!args.event || run.event === args.event));
       }
@@ -88,5 +91,5 @@ async function evaluateDetailed(comments = [cleanComment()], options = {}) {
   return { merged, ciDispatches, hubDispatches, logs };
 }
 
-module.exports = { workflow, base, ciName, ciFile, HEAD, BASE, MERGED, binding, cleanComment, defaultRuns,
+module.exports = { workflow, ciWorkflow, base, ciName, ciFile, HEAD, BASE, MERGED, binding, cleanComment, defaultRuns,
   evaluateDetailed, evaluate: async (comments, options) => (await evaluateDetailed(comments, options)).merged.length > 0 };

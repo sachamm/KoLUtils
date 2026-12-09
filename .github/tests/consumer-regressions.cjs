@@ -1,7 +1,7 @@
 // Generated consumer regression source maintained in sachamm/agent-ops.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { workflow, base, ciFile, HEAD, BASE, MERGED, binding, cleanComment, defaultRuns, evaluateDetailed } = require('./consumer-fixture.cjs');
+const { workflow, ciWorkflow, base, ciFile, HEAD, BASE, MERGED, binding, cleanComment, defaultRuns, evaluateDetailed } = require('./consumer-fixture.cjs');
 
 test('local review is bound to the target base ref and SHA', async () => {
   for (const fields of [{ base_ref: 'another-base' }, { base_sha: 'old-base' }, { base_ref: null, base_sha: null }]) {
@@ -37,7 +37,7 @@ test('dynamic REST run names do not hide the configured CI workflow', async () =
 });
 
 test('merge explicitly dispatches integration CI and stops after one PR', async () => {
-  const result = await evaluateDetailed(undefined, { eventName: 'workflow_dispatch', payload: { inputs: {} } });
+  const result = await evaluateDetailed(undefined, { prNumbers: [1, 2], eventName: 'workflow_dispatch', payload: { inputs: {} } });
   assert.equal(result.merged.length, 1);
   assert.equal(result.merged[0], 1);
   assert.equal(result.ciDispatches.length, 1);
@@ -72,6 +72,22 @@ test('post-merge dispatch errors are surfaced', async () => {
 });
 
 test('all PR events share one repository concurrency group', () => {
-  assert.match(workflow, /^ {2}group: auto-merge-\$\{\{ github.repository \}\}$/m);
+  assert.match(workflow, /^ {4}concurrency:\n {6}group: auto-merge-\$\{\{ github.repository \}\}/m);
+  assert.doesNotMatch(workflow, /^concurrency:/m);
   assert.match(workflow, /^ {2}actions: write\b/m);
+});
+
+test('coalesced events still evaluate a ready PR when the priority PR cannot merge', async () => {
+  const result = await evaluateDetailed(undefined, { prNumbers: [1, 2], draftPrs: [2], payload: { issue: { number: 2 } } });
+  assert.equal(result.merged.length, 1);
+  assert.equal(result.merged[0], 1);
+});
+
+test('stale live PR base metadata does not hide authoritative current-base evidence', async () => {
+  const result = await evaluateDetailed(undefined, { pr: { base: { ref: base, sha: 'old-base' } } });
+  assert.equal(result.merged.length, 1);
+});
+
+test('consumer CI supports explicit integration dispatch', () => {
+  assert.match(ciWorkflow, /^ {2}workflow_dispatch\s*:/m);
 });
