@@ -268,11 +268,15 @@ jobs:
                 if (!parsed || !isTrustedMarker(comment.user?.login, parsed.kind)) continue;
                 // A local FINDINGS verdict sticks to its commit: re-running the review on the
                 // same head cannot overturn it. Push a new commit to get a fresh review.
+                // The reviewer always posts new comments, so an edited local marker is
+                // treated the same way: its original verdict can no longer be seen.
+                const editedAgentMarker = parsed.kind === 'agent-review-state' &&
+                  comment.updated_at && comment.updated_at !== comment.created_at;
                 if (
                   parsed.kind === 'agent-review-state' &&
                   parsed.review?.commit_sha === headSha &&
-                  parsed.review.status === 'completed' &&
-                  parsed.review.has_unresolved_findings !== false
+                  ((parsed.review.status === 'completed' && parsed.review.has_unresolved_findings !== false) ||
+                    editedAgentMarker)
                 ) {
                   stickyFindings = stickyFindings || comment;
                 }
