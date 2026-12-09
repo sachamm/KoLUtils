@@ -237,7 +237,9 @@ jobs:
               const touchesGithubDir = changedFiles.some(f =>
                 f.filename.startsWith('.github/') || (f.previous_filename || '').startsWith('.github/')
               );
-              if (touchesGithubDir) {
+              // listFiles stops at 3000 files; if the list is incomplete, assume .github/ is touched.
+              const fileListIncomplete = Number(pr.changed_files) > changedFiles.length;
+              if (touchesGithubDir || fileListIncomplete) {
                 core.info(`Skipping PR #${pr.number}: changes .github/ (workflows, CI or merge gate) and requires a manual merge.`);
                 continue;
               }

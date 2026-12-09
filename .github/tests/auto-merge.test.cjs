@@ -98,6 +98,7 @@ test('the Codex bot cannot post a trusted local review marker', async () => {
   assert.equal(await evaluate([comment('agent', {}, { user: { login: 'chatgpt-codex-connector[bot]' } })]), false);
 });
 test('PRs that change .github/ are never auto-merged', async () => {
+  assert.equal(await evaluate([comment()], { pr: { changed_files: 5000 } }), false);
   assert.equal(await evaluate([comment()], { files: ['.github/workflows/ci.yml'] }), false);
   assert.equal(await evaluate([comment()], { files: ['src/a.js', '.github/tests/auto-merge.test.cjs'] }), false);
 });
