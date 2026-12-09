@@ -105,8 +105,10 @@ jobs:
                 // treated the same way: its original verdict can no longer be seen.
                 const editedAgentMarker = parsed.kind === 'agent-review-state' &&
                   comment.updated_at && comment.updated_at !== comment.created_at;
-                const securityForHead = parsed.security && parsed.security.status !== null &&
-                  (parsed.security.commit_sha === headSha || parsed.review?.commit_sha === headSha);
+                const securitySha = parsed.security?.commit_sha ?? parsed.review?.commit_sha;
+                const securityForHead = Boolean(
+                  parsed.security && parsed.security.status !== null && securitySha === headSha
+                );
                 const hasStickyCodeFindings = parsed.review?.commit_sha === headSha &&
                   ((parsed.review.status === 'completed' && parsed.review.has_unresolved_findings !== false) ||
                     editedAgentMarker);
