@@ -72,6 +72,6 @@ test('post-merge dispatch errors are surfaced', async () => {
 });
 
 test('all PR events share one repository concurrency group', () => {
-  assert.match(workflow, /^  group: auto-merge-\$\{\{ github.repository \}\}$/m);
-  assert.match(workflow, /^  actions: write\b/m);
+  assert.match(workflow, /^ {2}group: auto-merge-\$\{\{ github.repository \}\}$/m);
+  assert.match(workflow, /^ {2}actions: write\b/m);
 });

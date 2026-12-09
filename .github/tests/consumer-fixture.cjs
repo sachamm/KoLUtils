@@ -1,11 +1,12 @@
 // Generated consumer fixture source maintained in sachamm/agent-ops.
+/* global __dirname */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
 const workflow = fs.readFileSync(path.join(__dirname, '../workflows/auto-merge.yml'), 'utf8');
-const source = workflow.split(/          script: \|\r?\n/)[1]
+const source = workflow.split(/ {10}script: \|\r?\n/)[1]
   .split(/\r?\n/).map(line => line.replace(/^ {12}/, '')).join('\n');
 const base = workflow.match(/base\.ref == '([^']+)'/)[1];
 const ciName = workflow.match(/workflows: \["([^"]+)"\]/)[1];
