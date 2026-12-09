@@ -99,12 +99,13 @@ test('every CI checkout proves its actual merge parents match the immutable snap
   assert.equal(snapshotSteps.length, [...ciWorkflow.matchAll(/uses: actions\/checkout@/g)].length);
   for (const step of snapshotSteps) {
     const source = step[1].split('\n').map(line => line.replace(/^ {12}/, '')).join('\n');
-    const execute = ({ parents = ['aaaa', 'bbbb'], checkedOut = 'merge' } = {}) => vm.runInNewContext(source, {
+    const execute = ({ parents = ['aaaa', 'bbbb'], checkedOut = 'merge', message = 'fixture' } = {}) => vm.runInNewContext(source, {
       require: () => ({ execFileSync: (command, args) => args[0] === 'rev-parse' ? checkedOut :
-        `tree cccc\n${parents.map(parent => `parent ${parent}`).join('\n')}\n\nfixture` }),
+        `tree cccc\n${parents.map(parent => `parent ${parent}`).join('\n')}\n\n${message}` }),
       context: { sha: 'merge', payload: { pull_request: { base: { sha: 'aaaa' }, head: { sha: 'bbbb' } } } },
     });
     execute();
+    execute({ message: 'fixture\nparent deadbeef\n' });
     for (const fields of [{ parents: ['dddd', 'bbbb'] }, { parents: ['aaaa', 'eeee'] },
       { parents: ['aaaa'] }, { checkedOut: 'another-commit' }]) assert.throws(() => execute(fields), /CI|snapshot/);
   }
@@ -131,4 +132,18 @@ test('a failed review dispatch does not block another ready PR', async () => {
     commentsByPr: { 2: [] }, reviewDispatchFails: true });
   assert.deepEqual(result.merged, [1]);
   assert.ok(result.logs.some(message => message.includes('503')));
+});
+
+test('branch update requests are leased and skip dirty PRs', async () => {
+  const first = await evaluateDetailed([], { pr: { mergeable_state: 'behind' } });
+  assert.equal(first.hubDispatches.length, 1);
+  assert.equal(first.hubDispatches[0].event_type, 'update-pr-branch');
+  const lease = { user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString(),
+    body: first.createdComments[0].body };
+  const repeated = await evaluateDetailed([lease], { pr: { mergeable_state: 'behind' } });
+  assert.equal(repeated.hubDispatches.length, 0);
+
+  const dirty = await evaluateDetailed([], { pr: { mergeable_state: 'dirty' } });
+  assert.equal(dirty.hubDispatches.length, 0);
+  assert.equal(dirty.merged.length, 0);
 });

@@ -36,11 +36,14 @@ jobs:
        github.event.workflow_run.conclusion == 'success') ||
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request != null &&
-       (github.event.comment.user.login == 'sachamm' ||
-        github.event.comment.user.login == vars.AGENT_REVIEW_LOGIN ||
-        github.event.comment.user.login == 'chatgpt-codex-connector[bot]') &&
-       (contains(github.event.comment.body, 'agent-review-state:v1') ||
-        contains(github.event.comment.body, 'codex-review-state:v1'))) ||
+       ((github.event.comment.user.login == 'sachamm' &&
+         (contains(github.event.comment.body, 'agent-review-state:v1') ||
+          contains(github.event.comment.body, 'codex-review-state:v1') ||
+          contains(github.event.comment.body, '/auto-merge'))) ||
+        ((github.event.comment.user.login == vars.AGENT_REVIEW_LOGIN ||
+          github.event.comment.user.login == 'chatgpt-codex-connector[bot]') &&
+         (contains(github.event.comment.body, 'agent-review-state:v1') ||
+          contains(github.event.comment.body, 'codex-review-state:v1'))))) ||
       (github.event_name == 'pull_request_target' &&
        github.event.pull_request.base.ref == 'main' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
@@ -82,7 +85,7 @@ jobs:
               }
             }
 
-            function evaluateReviewComments(comments, { headSha, baseRef, baseSha, agentReviewer, codexReviewer = 'chatgpt-codex-connector[bot]', core } = {}) {
+            function evaluateReviewComments(comments, { headSha, baseRef, baseSha, agentReviewer, codexReviewer = 'chatgpt-codex-connector[bot]', staleInProgressMs = 30 * 60 * 1000, nowMs = Date.now(), core } = {}) {
               function isTrustedMarker(login, kind) {
                 return (kind === 'agent-review-state' && login === agentReviewer) ||
                   (kind === 'codex-review-state' && login === codexReviewer);
@@ -143,11 +146,11 @@ jobs:
                 }
                 if (parsed.security && parsed.security.status !== null) requiredChannels.add(`${service}:security`);
                 if (
-                  parsed.security && parsed.security.status !== null &&
-                  (parsed.security.commit_sha === headSha || parsed.review?.commit_sha === headSha) &&
+                  securityForHead &&
                   !reviewStreams.has(`${streamKey}:security`)
                 ) {
-                  reviewStreams.set(`${streamKey}:security`, { comment, kind: parsed.kind, channel: 'security', state: parsed.security });
+                  const normalizedSecurity = parsed.security.commit_sha ? parsed.security : { ...parsed.security, commit_sha: securitySha };
+                  reviewStreams.set(`${streamKey}:security`, { comment, kind: parsed.kind, channel: 'security', state: normalizedSecurity });
                   currentChannels.add(`${service}:security`);
                 }
               }
@@ -161,7 +164,8 @@ jobs:
                   matchedReviews,
                 };
               }
-              if (!matchedReviews.some(result => result.kind === 'agent-review-state' && result.channel === 'code')) {
+              const localCodeReview = matchedReviews.find(result => result.kind === 'agent-review-state' && result.channel === 'code');
+              if (!localCodeReview) {
                 return {
                   ok: false,
                   reason: `awaiting the required local agent review from ${agentReviewer} for ${headSha} against ${baseRef}@${baseSha}.`,
@@ -184,9 +188,15 @@ jobs:
                   state.commit_sha !== headSha || state.status !== 'completed' || state.has_unresolved_findings !== false
                 )
               ) {
+                const localAgeMs = nowMs - new Date(localCodeReview.comment.created_at).getTime();
+                const localNeedsRetry = localCodeReview.state.status === 'error' ||
+                  (localCodeReview.state.status === 'in_progress' && Number.isFinite(localAgeMs) && localAgeMs >= staleInProgressMs);
                 return {
                   ok: false,
-                  reason: `awaiting clean code/security review from every participant for ${headSha}.`,
+                  reason: localNeedsRetry
+                    ? `local review for ${headSha} against ${baseRef}@${baseSha} did not complete (${localCodeReview.state.status}); requesting a retry.`
+                    : `awaiting clean code/security review from every participant for ${headSha}.`,
+                  ...(localNeedsRetry ? { needsLocalReview: true } : {}),
                   stickyFindings: null,
                   matchedReviews,
                 };
@@ -313,7 +323,7 @@ jobs:
                 return unresolved;
               }
 
-              async function getLatestPassingCiRun(pr) {
+              async function getLatestPassingCiRun(pr, getComments) {
                 const runs = (await listRuns(pr.head.sha, 'pull_request')).filter(run =>
                   isCiWorkflow(run) && run.head_sha === pr.head.sha && run.event === 'pull_request'
                 );
@@ -323,46 +333,18 @@ jobs:
                 const latest = latestRun(runs.filter(run => run.display_title === expectedTitle));
                 // A base push does not necessarily restart PR CI. Updating an outdated head
                 // triggers synchronize and fresh PR CI/review instead of leaving it stranded.
-                if (!latest && runs.length > 0) await requestBranchUpdate(pr.number, pr.head.sha);
+                if (!latest && runs.length > 0 && pr.mergeable_state !== 'dirty') {
+                  await requestBranchUpdate(pr.number, pr.head.sha, getComments);
+                }
                 if (!latest) return null;
                 return latest.status === 'completed' && latest.conclusion === 'success' ? latest : null;
               }
 
-              async function requestBranchUpdate(pullNumber, headSha) {
-                // The dispatch token reaches agent-ops; its update-pr-branch workflow uses
-                // local gh USER auth, not GITHUB_TOKEN, so the update triggers PR CI/review.
-                if (!dispatchToken) {
-                  core.warning(`PR #${pullNumber} is behind ${targetBase} but AGENT_OPS_DISPATCH_TOKEN is not configured.`);
-                  return;
-                }
-                const res = await fetchImpl('https://api.github.com/repos/sachamm/agent-ops/dispatches', {
-                  method: 'POST',
-                  headers: {
-                    Authorization: `Bearer ${dispatchToken}`,
-                    Accept: 'application/vnd.github+json',
-                    'X-GitHub-Api-Version': '2022-11-28',
-                    'Content-Type': 'application/json',
-                  },
-                  body: JSON.stringify({
-                    event_type: 'update-pr-branch',
-                    client_payload: {
-                      repo: `${owner}/${repo}`,
-                      pr_number: pullNumber,
-                      expected_head_sha: headSha,
-                    },
-                  }),
-                });
-                if (!res.ok) {
-                  core.warning(`Failed to dispatch update-pr-branch for PR #${pullNumber}: HTTP ${res.status}`);
-                } else {
-                  core.info(`Dispatched update-pr-branch for PR #${pullNumber} (head ${headSha}).`);
-                }
-              }
-
-              async function requestLocalReview(pullNumber, headSha, comments) {
-                const requested = comments.some(comment => {
+              function hasActiveRequestLease(comments, markerName, headSha) {
+                const pattern = new RegExp(`<!--\\s*${markerName}:v1\\s+(\\{[\\s\\S]*?\\})\\s*-->`);
+                return comments.some(comment => {
                   if (comment.user?.login !== 'github-actions[bot]') return false;
-                  const marker = comment.body?.match(/<!--\s*agent-review-request:v1\s+(\{[\s\S]*?\})\s*-->/);
+                  const marker = comment.body?.match(pattern);
                   if (!marker) return false;
                   try {
                     const state = JSON.parse(marker[1]);
@@ -371,7 +353,55 @@ jobs:
                       age >= 0 && age < 60 * 60 * 1000;
                   } catch { return false; }
                 });
-                if (requested) {
+              }
+
+              async function requestBranchUpdate(pullNumber, headSha, getComments) {
+                // The dispatch token reaches agent-ops; its update-pr-branch workflow uses
+                // local gh USER auth, not GITHUB_TOKEN, so the update triggers PR CI/review.
+                const comments = getComments ? await getComments() : [];
+                if (hasActiveRequestLease(comments, 'agent-branch-update-request', headSha)) {
+                  core.info(`PR #${pullNumber}: a branch update for this head/base was already requested within the last hour.`);
+                  return;
+                }
+                if (!dispatchToken) {
+                  core.warning(`PR #${pullNumber} is behind ${targetBase} but AGENT_OPS_DISPATCH_TOKEN is not configured.`);
+                  return;
+                }
+                try {
+                  const res = await fetchImpl('https://api.github.com/repos/sachamm/agent-ops/dispatches', {
+                    method: 'POST',
+                    headers: {
+                      Authorization: `Bearer ${dispatchToken}`,
+                      Accept: 'application/vnd.github+json',
+                      'X-GitHub-Api-Version': '2022-11-28',
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                      event_type: 'update-pr-branch',
+                      client_payload: {
+                        repo: `${owner}/${repo}`,
+                        pr_number: pullNumber,
+                        expected_head_sha: headSha,
+                      },
+                    }),
+                  });
+                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                  core.info(`Dispatched update-pr-branch for PR #${pullNumber} (head ${headSha}).`);
+                  const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha });
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pullNumber,
+                    body: `<!-- agent-branch-update-request:v1 ${state} -->\nBranch update requested for ${headSha} against ${targetBase}@${baseSha}.`,
+                  });
+                } catch (error) {
+                  // Dispatch/lease failures must not prevent evaluation of other ready PRs.
+                  core.warning(`Could not dispatch or record update-pr-branch for PR #${pullNumber}: ${error.message}`);
+                }
+              }
+
+              async function requestLocalReview(pullNumber, headSha, comments) {
+                if (hasActiveRequestLease(comments, 'agent-review-request', headSha)) {
                   core.info(`PR #${pullNumber}: a review for this head/base was already requested within the last hour.`);
                   return;
                 }
@@ -381,14 +411,14 @@ jobs:
                 }
                 try {
                   const res = await fetchImpl('https://api.github.com/repos/sachamm/agent-ops/dispatches', {
-                  method: 'POST',
-                  headers: {
-                    Authorization: `Bearer ${dispatchToken}`,
-                    Accept: 'application/vnd.github+json',
-                    'X-GitHub-Api-Version': '2022-11-28',
-                    'Content-Type': 'application/json',
-                  },
-                  body: JSON.stringify({ event_type: 'review-pr', client_payload: { repo: `${owner}/${repo}`, pr_number: pullNumber } }),
+                    method: 'POST',
+                    headers: {
+                      Authorization: `Bearer ${dispatchToken}`,
+                      Accept: 'application/vnd.github+json',
+                      'X-GitHub-Api-Version': '2022-11-28',
+                      'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({ event_type: 'review-pr', client_payload: { repo: `${owner}/${repo}`, pr_number: pullNumber } }),
                   });
                   if (!res.ok) throw new Error(`HTTP ${res.status}`);
                   const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha });
@@ -479,24 +509,36 @@ jobs:
                   }
                 }
 
+                let cachedComments = null;
+                async function getComments() {
+                  if (!cachedComments) {
+                    cachedComments = await github.paginate(github.rest.issues.listComments, {
+                      owner,
+                      repo,
+                      issue_number: pr.number,
+                      per_page: 100,
+                    });
+                  }
+                  return cachedComments;
+                }
+
                 // Refresh outdated heads before demanding CI for the new base.
+                if (pr.mergeable_state === 'dirty') {
+                  core.info(`Skipping PR #${pr.number}: has merge conflicts and requires manual resolution.`);
+                  continue;
+                }
                 if (pr.mergeable_state === 'behind') {
-                  await requestBranchUpdate(pr.number, headSha);
+                  await requestBranchUpdate(pr.number, headSha, getComments);
                   continue;
                 }
 
-                const passingCi = await getLatestPassingCiRun(pr);
+                const passingCi = await getLatestPassingCiRun(pr, getComments);
                 if (!passingCi) {
                   core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
                   continue;
                 }
 
-                const comments = await github.paginate(github.rest.issues.listComments, {
-                  owner,
-                  repo,
-                  issue_number: pr.number,
-                  per_page: 100,
-                });
+                const comments = await getComments();
 
                 const reviewEval = evaluateReviewComments(comments, {
                   headSha,
@@ -540,8 +582,12 @@ jobs:
                   }
                 }
 
+                if (pr.mergeable_state === 'dirty') {
+                  core.info(`Skipping PR #${pr.number}: has merge conflicts and requires manual resolution.`);
+                  continue;
+                }
                 if (pr.mergeable_state === 'behind') {
-                  await requestBranchUpdate(pr.number, headSha);
+                  await requestBranchUpdate(pr.number, headSha, getComments);
                   continue;
                 }
 
@@ -553,6 +599,14 @@ jobs:
                     finalBase.commit.sha !== baseSha || finalPr.head?.sha !== headSha ||
                     finalLabels.some(name => holdLabels.has(name))) {
                   core.info(`Skipping PR #${pr.number}: PR or base changed before merge.`);
+                  continue;
+                }
+                if (finalPr.mergeable_state === 'dirty') {
+                  core.info(`Skipping PR #${pr.number}: has merge conflicts before merge.`);
+                  continue;
+                }
+                if (finalPr.mergeable_state === 'behind') {
+                  await requestBranchUpdate(pr.number, headSha, getComments);
                   continue;
                 }
 
