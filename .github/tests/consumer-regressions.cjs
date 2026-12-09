@@ -29,6 +29,13 @@ test('live PR metadata on old runs cannot certify a different tested base', asyn
   assert.equal(result.merged.length, 0);
 });
 
+test('dynamic REST run names do not hide the configured CI workflow', async () => {
+  const runs = defaultRuns();
+  assert.equal(runs[1].name, binding(1));
+  const result = await evaluateDetailed(undefined, { runs });
+  assert.equal(result.merged.length, 1);
+});
+
 test('merge explicitly dispatches integration CI and stops after one PR', async () => {
   const result = await evaluateDetailed(undefined, { eventName: 'workflow_dispatch', payload: { inputs: {} } });
   assert.equal(result.merged.length, 1);

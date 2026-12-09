@@ -28,7 +28,8 @@ function defaultRuns() {
   return [
     { ...common, id: 1, event: 'push', head_sha: BASE, head_branch: base },
     ...[1, 2].map(number => ({ ...common, id: number + 1, event: 'pull_request', head_sha: HEAD,
-      display_title: binding(number), pull_requests: [{ number, head: { sha: HEAD }, base: { ref: base, sha: BASE } }] })),
+      name: binding(number), display_title: binding(number),
+      pull_requests: [{ number, head: { sha: HEAD }, base: { ref: base, sha: BASE } }] })),
   ];
 }
 
