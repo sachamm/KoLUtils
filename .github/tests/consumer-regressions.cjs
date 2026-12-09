@@ -1,0 +1,134 @@
+// Generated consumer regression source maintained in sachamm/agent-ops.
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const vm = require('node:vm');
+const { workflow, ciWorkflow, base, ciFile, HEAD, BASE, MERGED, binding, cleanComment, defaultRuns, evaluateDetailed } = require('./consumer-fixture.cjs');
+
+test('local review is bound to the target base ref and SHA', async () => {
+  for (const fields of [{ base_ref: 'another-base' }, { base_sha: 'old-base' }, { base_ref: null, base_sha: null }]) {
+    const result = await evaluateDetailed([cleanComment(fields)]);
+    assert.equal(result.merged.length, 0);
+    assert.equal(result.hubDispatches[0].event_type, 'review-pr');
+  }
+});
+
+test('CI must record the same PR, head and base in its immutable run name', async () => {
+  for (const title of [`PR #99 ${HEAD} -> ${base}@${BASE}`, `PR #1 old-head -> ${base}@${BASE}`,
+    `PR #1 ${HEAD} -> another-base@${BASE}`, binding(1, 'old-base'), undefined]) {
+    const runs = defaultRuns();
+    runs[1].display_title = title;
+    const result = await evaluateDetailed(undefined, { runs });
+    assert.equal(result.merged.length, 0);
+  }
+});
+
+test('live PR metadata on old runs cannot certify a different tested base', async () => {
+  const runs = defaultRuns();
+  runs[1].display_title = binding(1, 'old-base');
+  assert.equal(runs[1].pull_requests[0].base.sha, BASE);
+  const result = await evaluateDetailed(undefined, { runs });
+  assert.equal(result.merged.length, 0);
+});
+
+test('dynamic REST run names do not hide the configured CI workflow', async () => {
+  const runs = defaultRuns();
+  assert.equal(runs[1].name, binding(1));
+  const result = await evaluateDetailed(undefined, { runs });
+  assert.equal(result.merged.length, 1);
+});
+
+test('merge explicitly dispatches integration CI and stops after one PR', async () => {
+  const result = await evaluateDetailed(undefined, { prNumbers: [1, 2], eventName: 'workflow_dispatch', payload: { inputs: {} } });
+  assert.equal(result.merged.length, 1);
+  assert.equal(result.merged[0], 1);
+  assert.equal(result.ciDispatches.length, 1);
+  assert.equal(result.ciDispatches[0].workflow_id, ciFile);
+  assert.equal(result.ciDispatches[0].ref, base);
+});
+
+test('missing integration CI recovers an interrupted dispatch and blocks merging', async () => {
+  const result = await evaluateDetailed(undefined, { baseSha: MERGED });
+  assert.equal(result.merged.length, 0);
+  assert.equal(result.ciDispatches.length, 1);
+});
+
+test('failed or pending integration CI blocks all subsequent merges', async () => {
+  for (const status of ['completed', 'in_progress']) {
+    const runs = defaultRuns();
+    Object.assign(runs[0], { status, conclusion: 'failure' });
+    const result = await evaluateDetailed(undefined, { runs });
+    assert.equal(result.merged.length, 0);
+    assert.equal(result.ciDispatches.length, 0);
+  }
+});
+
+test('successful integration completion resumes the PR queue', async () => {
+  const result = await evaluateDetailed(undefined, { eventName: 'workflow_run',
+    payload: { workflow_run: { head_sha: BASE, head_branch: base, event: 'workflow_dispatch' } } });
+  assert.equal(result.merged.length, 1);
+});
+
+test('post-merge dispatch errors are surfaced', async () => {
+  await assert.rejects(evaluateDetailed(undefined, { dispatchFails: true }), /fixture dispatch failed/);
+});
+
+test('all PR events share one repository concurrency group', () => {
+  assert.match(workflow, /^ {4}concurrency:\n {6}group: auto-merge-\$\{\{ github.repository \}\}/m);
+  assert.doesNotMatch(workflow, /^concurrency:/m);
+  assert.match(workflow, /^ {2}actions: write\b/m);
+});
+
+test('coalesced events still evaluate a ready PR when the priority PR cannot merge', async () => {
+  const result = await evaluateDetailed(undefined, { prNumbers: [1, 2], draftPrs: [2], payload: { issue: { number: 2 } } });
+  assert.equal(result.merged.length, 1);
+  assert.equal(result.merged[0], 1);
+});
+
+test('stale live PR base metadata does not hide authoritative current-base evidence', async () => {
+  const result = await evaluateDetailed(undefined, { pr: { base: { ref: base, sha: 'old-base' } } });
+  assert.equal(result.merged.length, 1);
+});
+
+test('consumer CI supports explicit integration dispatch', () => {
+  assert.match(ciWorkflow, /^ {2}workflow_dispatch\s*:/m);
+});
+
+test('every CI checkout proves its actual merge parents match the immutable snapshot', () => {
+  const snapshotSteps = [...ciWorkflow.matchAll(/ {6}- name: Verify PR CI snapshot\n[\s\S]*? {10}script: \|\n([\s\S]*?)(?=\n {6}-|\n {2}\S|$)/g)];
+  assert.ok(snapshotSteps.length > 0);
+  assert.equal(snapshotSteps.length, [...ciWorkflow.matchAll(/uses: actions\/checkout@/g)].length);
+  for (const step of snapshotSteps) {
+    const source = step[1].split('\n').map(line => line.replace(/^ {12}/, '')).join('\n');
+    const execute = ({ parents = ['aaaa', 'bbbb'], checkedOut = 'merge' } = {}) => vm.runInNewContext(source, {
+      require: () => ({ execFileSync: (command, args) => args[0] === 'rev-parse' ? checkedOut :
+        `tree cccc\n${parents.map(parent => `parent ${parent}`).join('\n')}\n\nfixture` }),
+      context: { sha: 'merge', payload: { pull_request: { base: { sha: 'aaaa' }, head: { sha: 'bbbb' } } } },
+    });
+    execute();
+    for (const fields of [{ parents: ['dddd', 'bbbb'] }, { parents: ['aaaa', 'eeee'] },
+      { parents: ['aaaa'] }, { checkedOut: 'another-commit' }]) assert.throws(() => execute(fields), /CI|snapshot/);
+  }
+});
+
+test('queued review requests are leased to the trusted current head and base', async () => {
+  const first = await evaluateDetailed([]);
+  assert.equal(first.hubDispatches.length, 1);
+  const request = { user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString(),
+    body: first.createdComments[0].body };
+  const repeated = await evaluateDetailed([request]);
+  assert.equal(repeated.hubDispatches.length, 0);
+  assert.equal(repeated.merged.length, 0);
+  for (const change of [
+    { user: { login: 'untrusted' } }, { created_at: new Date(Date.now() - 3600001).toISOString() },
+    { body: request.body.replace(HEAD, 'old-head') }, { body: request.body.replace(BASE, 'old-base') },
+  ]) {
+    assert.equal((await evaluateDetailed([{ ...request, ...change }])).hubDispatches.length, 1);
+  }
+});
+
+test('a failed review dispatch does not block another ready PR', async () => {
+  const result = await evaluateDetailed(undefined, { prNumbers: [2, 1], payload: { issue: { number: 2 } },
+    commentsByPr: { 2: [] }, reviewDispatchFails: true });
+  assert.deepEqual(result.merged, [1]);
+  assert.ok(result.logs.some(message => message.includes('503')));
+});
