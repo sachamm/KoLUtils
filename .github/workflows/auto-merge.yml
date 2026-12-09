@@ -253,8 +253,8 @@ jobs:
               }
 
               function isCiWorkflow(run) {
-                return run.name === ciWorkflowName &&
-                  run.path?.split('@')[0] === `.github/workflows/${ciWorkflowFile}`;
+                // REST name follows dynamic run-name too; identify the workflow by its path.
+                return run.path?.split('@')[0] === `.github/workflows/${ciWorkflowFile}`;
               }
 
               async function listRuns(headSha, event) {
