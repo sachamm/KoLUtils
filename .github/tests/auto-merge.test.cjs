@@ -31,12 +31,12 @@ async function evaluate(comments, options = {}) {
   const repo = 'test-repo';
   const pr = {
     number: 1, title: 'Test PR', state: 'open', draft: false,
-    base: { ref: base }, head: { sha: 'current', repo: { full_name: `sachamm/${repo}` } },
+    base: { ref: base }, head: { ref: 'codex/task', sha: 'current', repo: { full_name: `sachamm/${repo}` } },
     user: { login: 'sachamm' }, labels: [], mergeable_state: 'clean', ...options.pr,
   };
   const github = {
     rest: {
-      pulls: { get: async () => ({ data: pr }), merge: async args => {
+      pulls: { listFiles() {}, get: async () => ({ data: pr }), merge: async args => {
         assert.equal(args.sha, 'current'); merged = true;
       } },
       actions: { listWorkflowRunsForRepo: async () => ({ data: { workflow_runs: [{
@@ -44,7 +44,7 @@ async function evaluate(comments, options = {}) {
       }] } }) },
       issues: { listComments() {}, createComment: async () => {} },
     },
-    paginate: async () => comments,
+    paginate: async method => method === github.rest.pulls.listFiles ? [{ filename: 'src/example.js' }] : comments,
     graphql: async () => ({ repository: { pullRequest: { reviewThreads: {
       nodes: options.threads || [], pageInfo: { hasNextPage: false },
     } } } }),
