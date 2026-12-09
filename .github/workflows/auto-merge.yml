@@ -71,7 +71,7 @@ jobs:
                 const raw = JSON.parse(match[2]);
                 const review = raw.code_review && typeof raw.code_review === 'object' ? raw.code_review : raw;
                 const security = raw.security_review && typeof raw.security_review === 'object' ? raw.security_review : null;
-                return { kind, review, security };
+                return { kind, review, security, agent: raw.agent };
               } catch (err) {
                 core.warning(`Failed to parse review-state JSON: ${err.message}`);
                 return null;
@@ -225,38 +225,40 @@ jobs:
                 per_page: 100,
               });
 
-              const matchingReviews = [];
-              for (const comment of comments) {
+              // Review streams are independent: a clean result from one reviewer
+              // must never erase findings or an unfinished security review from another.
+              const reviewStreams = new Map();
+              const newestFirst = [...comments].sort((a, b) =>
+                new Date(b.created_at) - new Date(a.created_at) || Number(b.id) - Number(a.id)
+              );
+              for (const comment of newestFirst) {
                 if (!trustedReviewers.has(comment.user?.login)) continue;
                 const parsed = parseReviewState(comment.body);
                 if (!parsed) continue;
-                if (parsed.review?.commit_sha === headSha) {
-                  matchingReviews.push({ comment, ...parsed });
+                const identity = `${parsed.kind}:${comment.user.login}:${parsed.agent || 'default'}`;
+                if (parsed.review?.commit_sha === headSha && !reviewStreams.has(`${identity}:code`)) {
+                  reviewStreams.set(`${identity}:code`, { comment, kind: parsed.kind, channel: 'code', state: parsed.review });
+                }
+                if (
+                  parsed.security && parsed.security.status !== null &&
+                  (parsed.security.commit_sha === headSha || parsed.review?.commit_sha === headSha) &&
+                  !reviewStreams.has(`${identity}:security`)
+                ) {
+                  reviewStreams.set(`${identity}:security`, { comment, kind: parsed.kind, channel: 'security', state: parsed.security });
                 }
               }
-              matchingReviews.sort(
-                (a, b) =>
-                  new Date(b.comment.updated_at || b.comment.created_at) -
-                  new Date(a.comment.updated_at || a.comment.created_at)
-              );
-              const matchedReview = matchingReviews[0] || null;
+              const matchedReviews = [...reviewStreams.values()];
+              if (!matchedReviews.some(result => result.channel === 'code')) {
+                core.info(`Skipping PR #${pr.number}: no trusted code review for head ${headSha}.`);
+                continue;
+              }
+              if (matchedReviews.some(({ state }) =>
+                state.commit_sha !== headSha || state.status !== 'completed' || state.has_unresolved_findings !== false
+              )) {
+                core.info(`Skipping PR #${pr.number}: at least one independent code/security review is not clean for ${headSha}.`);
+                continue;
+              }
 
-              if (!matchedReview) {
-                core.info(`Skipping PR #${pr.number}: no trusted agent-review-state/codex-review-state comment for head ${headSha}.`);
-                continue;
-              }
-              if (matchedReview.review.status !== 'completed' || matchedReview.review.has_unresolved_findings !== false) {
-                core.info(`Skipping PR #${pr.number}: review not clean.`);
-                continue;
-              }
-              if (
-                matchedReview.security &&
-                matchedReview.security.status !== null &&
-                (matchedReview.security.status !== 'completed' || matchedReview.security.has_unresolved_findings !== false)
-              ) {
-                core.info(`Skipping PR #${pr.number}: security review not clean.`);
-                continue;
-              }
 
               const unresolvedThreads = await getUnresolvedThreadCount(pr.number);
               if (unresolvedThreads > 0) {
@@ -294,7 +296,7 @@ jobs:
                   `Integration gate record (auto-merge):`,
                   `- Head SHA: \`${headSha}\``,
                   `- CI (\`${ciWorkflowName}\`): passed (${passingCi.html_url})`,
-                  `- Review (\`${matchedReview.kind}\` by \`${matchedReview.comment.user?.login || 'unknown'}\`): completed with no unresolved findings (${matchedReview.comment.html_url})`,
+                  ...matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
                   `- Unresolved review threads: 0`,
                 ].join('\n'),
               });
