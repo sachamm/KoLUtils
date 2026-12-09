@@ -105,11 +105,17 @@ jobs:
                 // treated the same way: its original verdict can no longer be seen.
                 const editedAgentMarker = parsed.kind === 'agent-review-state' &&
                   comment.updated_at && comment.updated_at !== comment.created_at;
+                const securityForHead = parsed.security && parsed.security.status !== null &&
+                  (parsed.security.commit_sha === headSha || parsed.review?.commit_sha === headSha);
+                const hasStickyCodeFindings = parsed.review?.commit_sha === headSha &&
+                  ((parsed.review.status === 'completed' && parsed.review.has_unresolved_findings !== false) ||
+                    editedAgentMarker);
+                const hasStickySecurityFindings = Boolean(securityForHead) &&
+                  ((parsed.security.status === 'completed' && parsed.security.has_unresolved_findings !== false) ||
+                    editedAgentMarker);
                 if (
                   parsed.kind === 'agent-review-state' &&
-                  parsed.review?.commit_sha === headSha &&
-                  ((parsed.review.status === 'completed' && parsed.review.has_unresolved_findings !== false) ||
-                    editedAgentMarker)
+                  (hasStickyCodeFindings || hasStickySecurityFindings)
                 ) {
                   stickyFindings = stickyFindings || comment;
                 }
@@ -185,19 +191,23 @@ jobs:
               owner,
               repo,
               pullNumber,
+              initialPr = null,
               maxAttempts = 4,
               delayMs = 3000,
               sleepImpl = (ms) => new Promise(resolve => (typeof setTimeout === 'function' ? setTimeout(resolve, ms) : resolve())),
             }) {
-              let pr = null;
+              let pr = initialPr;
               for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-                const { data } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
-                pr = data;
+                if (!pr) {
+                  const { data } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
+                  pr = data;
+                }
                 if (pr.mergeable_state && pr.mergeable_state !== 'unknown') {
                   return pr;
                 }
                 if (attempt < maxAttempts) {
                   await sleepImpl(delayMs);
+                  pr = null;
                 }
               }
               return pr;
@@ -211,6 +221,7 @@ jobs:
               ciWorkflowName,
               agentReviewer: agentReviewerInput,
               dispatchToken,
+              manualMergePaths = [],
               fetchImpl = (typeof fetch === 'function' ? fetch : undefined),
               sleepImpl = (ms) => new Promise(resolve => (typeof setTimeout === 'function' ? setTimeout(resolve, ms) : resolve())),
             }) {
@@ -330,12 +341,12 @@ jobs:
               }
 
               for (const pullNumber of prNumbers) {
-                const pr = await resolvePrWithMergeability(github, {
+                const { data: initialPr } = await github.rest.pulls.get({
                   owner,
                   repo,
-                  pullNumber,
-                  sleepImpl,
+                  pull_number: pullNumber,
                 });
+                let pr = initialPr;
 
                 if (pr.state !== 'open' || pr.draft || pr.base.ref !== targetBase) {
                   core.info(`Skipping PR #${pr.number}: not an open non-draft PR targeting ${targetBase}.`);
@@ -372,6 +383,20 @@ jobs:
                   core.info(`Skipping PR #${pr.number}: changes .github/ (workflows, CI or merge gate) and requires a manual merge.`);
                   continue;
                 }
+                if (manualMergePaths.length > 0) {
+                  const touchesManualPath = changedFiles.some(f =>
+                    manualMergePaths.some(pattern => {
+                      const prev = f.previous_filename || '';
+                      return pattern.endsWith('/')
+                        ? f.filename.startsWith(pattern) || prev.startsWith(pattern)
+                        : f.filename === pattern || prev === pattern;
+                    })
+                  );
+                  if (touchesManualPath) {
+                    core.info(`Skipping PR #${pr.number}: touches protected manual-merge path (${manualMergePaths.join(', ')}) and requires a manual merge.`);
+                    continue;
+                  }
+                }
 
                 const passingCi = await getLatestPassingCiRun(headSha);
                 if (!passingCi) {
@@ -402,6 +427,16 @@ jobs:
                 if (unresolvedThreads > 0) {
                   core.info(`Skipping PR #${pr.number}: ${unresolvedThreads} unresolved review thread(s).`);
                   continue;
+                }
+
+                if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
+                  pr = await resolvePrWithMergeability(github, {
+                    owner,
+                    repo,
+                    pullNumber: pr.number,
+                    initialPr: pr,
+                    sleepImpl,
+                  });
                 }
 
                 if (pr.mergeable_state === 'behind') {
