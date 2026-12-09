@@ -1,6 +1,7 @@
 // Generated consumer regression source maintained in sachamm/agent-ops.
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
+const vm = require('node:vm');
 const { workflow, ciWorkflow, base, ciFile, HEAD, BASE, MERGED, binding, cleanComment, defaultRuns, evaluateDetailed } = require('./consumer-fixture.cjs');
 
 test('local review is bound to the target base ref and SHA', async () => {
@@ -90,6 +91,23 @@ test('stale live PR base metadata does not hide authoritative current-base evide
 
 test('consumer CI supports explicit integration dispatch', () => {
   assert.match(ciWorkflow, /^ {2}workflow_dispatch\s*:/m);
+});
+
+test('every CI checkout proves its actual merge parents match the immutable snapshot', () => {
+  const snapshotSteps = [...ciWorkflow.matchAll(/ {6}- name: Verify PR CI snapshot\n[\s\S]*? {10}script: \|\n([\s\S]*?)(?=\n {6}-|\n {2}\S|$)/g)];
+  assert.ok(snapshotSteps.length > 0);
+  assert.equal(snapshotSteps.length, [...ciWorkflow.matchAll(/uses: actions\/checkout@/g)].length);
+  for (const step of snapshotSteps) {
+    const source = step[1].split('\n').map(line => line.replace(/^ {12}/, '')).join('\n');
+    const execute = ({ parents = ['aaaa', 'bbbb'], checkedOut = 'merge' } = {}) => vm.runInNewContext(source, {
+      require: () => ({ execFileSync: (command, args) => args[0] === 'rev-parse' ? checkedOut :
+        `tree cccc\n${parents.map(parent => `parent ${parent}`).join('\n')}\n\nfixture` }),
+      context: { sha: 'merge', payload: { pull_request: { base: { sha: 'aaaa' }, head: { sha: 'bbbb' } } } },
+    });
+    execute();
+    for (const fields of [{ parents: ['dddd', 'bbbb'] }, { parents: ['aaaa', 'eeee'] },
+      { parents: ['aaaa'] }, { checkedOut: 'another-commit' }]) assert.throws(() => execute(fields), /CI|snapshot/);
+  }
 });
 
 test('queued review requests are leased to the trusted current head and base', async () => {
