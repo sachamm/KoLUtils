@@ -4,6 +4,42 @@ const { test } = require('node:test');
 const vm = require('node:vm');
 const { workflow, ciWorkflow, base, ciFile, HEAD, BASE, MERGED, binding, cleanComment, defaultRuns, evaluateDetailed } = require('./consumer-fixture.cjs');
 
+test('unprotected bases or unenforced checks require manual merges', async () => {
+  for (const options of [{ protected: false }, { enforcement: 'non_admins' }]) {
+    const result = await evaluateDetailed(undefined, options);
+    assert.equal(result.merged.length, 0);
+    assert.equal(result.ciDispatches.length, 0);
+  }
+});
+
+test('late Codex refresh is independent of the completed local review request lease', async () => {
+  const requested = await evaluateDetailed([]);
+  const lease = body => ({ user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString(), body });
+  const comments = [cleanComment(), lease(requested.createdComments[0].body), {
+    user: { login: 'chatgpt-codex-connector[bot]' }, created_at: new Date().toISOString(),
+    body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: {
+      commit_sha: 'old-head', status: 'completed', has_unresolved_findings: false,
+    }, security_review: { status: null } })} -->`,
+  }];
+  const refresh = await evaluateDetailed(comments);
+  assert.equal(refresh.hubDispatches.length, 1);
+  assert.equal(refresh.hubDispatches[0].event_type, 'review-pr');
+  assert.match(refresh.createdComments[0].body, /agent-codex-refresh-request:v1/);
+  const repeated = await evaluateDetailed([...comments, lease(refresh.createdComments[0].body)]);
+  assert.equal(repeated.hubDispatches.length, 0);
+  assert.equal(repeated.merged.length, 0);
+  const lateSecurity = { user: { login: 'chatgpt-codex-connector[bot]' },
+    created_at: new Date(Date.now() + 1).toISOString(),
+    body: `<!-- codex-review-state:v1 ${JSON.stringify({
+      code_review: { commit_sha: HEAD, status: 'completed', has_unresolved_findings: false },
+      security_review: { commit_sha: 'old-head', status: 'completed', has_unresolved_findings: false },
+    })} -->`,
+  };
+  const security = await evaluateDetailed([...comments, lease(refresh.createdComments[0].body), lateSecurity]);
+  assert.equal(security.hubDispatches.length, 1);
+  assert.deepEqual(JSON.parse(security.createdComments[0].body.match(/\{.*\}/)[0]).channels, ['security']);
+});
+
 test('local review is bound to the target base ref and SHA', async () => {
   for (const fields of [{ base_ref: 'another-base' }, { base_sha: 'old-base' }, { base_ref: null, base_sha: null }]) {
     const result = await evaluateDetailed([cleanComment(fields)]);
