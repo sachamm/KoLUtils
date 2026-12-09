@@ -36,7 +36,7 @@ function defaultRuns() {
 }
 
 async function evaluateDetailed(comments = [cleanComment()], options = {}) {
-  const merged = [], ciDispatches = [], hubDispatches = [], logs = [];
+  const merged = [], ciDispatches = [], hubDispatches = [], createdComments = [], logs = [];
   let currentBase = options.baseSha || BASE;
   const repo = 'test-repo';
   const pr = { number: 1, title: 'Test PR', state: 'open', draft: false, base: { ref: base, sha: currentBase },
@@ -65,7 +65,7 @@ async function evaluateDetailed(comments = [cleanComment()], options = {}) {
           ciDispatches.push({ ...args });
         },
       },
-      issues: { listComments() {}, createComment: async () => {} },
+      issues: { listComments() {}, createComment: async args => { createdComments.push(args); } },
     },
     paginate: async (method, args) => {
       if (method === github.rest.pulls.list) return (options.prNumbers || [1]).map(number => ({ number, head: { sha: HEAD } }));
@@ -73,7 +73,7 @@ async function evaluateDetailed(comments = [cleanComment()], options = {}) {
         return runs.filter(run => run.head_sha === args.head_sha && (!args.event || run.event === args.event));
       }
       if (method === github.rest.pulls.listFiles) return (options.files || ['src/example.js']).map(filename => ({ filename }));
-      if (method === github.rest.issues.listComments) return comments;
+      if (method === github.rest.issues.listComments) return options.commentsByPr?.[args.issue_number] || comments;
       throw new Error('Unexpected pagination method');
     },
     graphql: async () => ({ repository: { pullRequest: { reviewThreads: {
@@ -85,10 +85,14 @@ async function evaluateDetailed(comments = [cleanComment()], options = {}) {
       payload: options.payload || { issue: { number: 1 } } },
     core: { info: message => logs.push(message), warning: message => logs.push(message) },
     process: { env: { AGENT_REVIEW_LOGIN: options.agentReviewLogin || '', AGENT_OPS_DISPATCH_TOKEN: 'fixture-token' } },
-    fetch: async (url, init) => { hubDispatches.push(JSON.parse(init.body)); return { ok: true }; },
+    fetch: async (url, init) => {
+      const request = JSON.parse(init.body);
+      hubDispatches.push(request);
+      return { ok: !(options.reviewDispatchFails && request.event_type === 'review-pr'), status: 503 };
+    },
   });
   await run();
-  return { merged, ciDispatches, hubDispatches, logs };
+  return { merged, ciDispatches, hubDispatches, createdComments, logs };
 }
 
 module.exports = { workflow, ciWorkflow, base, ciName, ciFile, HEAD, BASE, MERGED, binding, cleanComment, defaultRuns,

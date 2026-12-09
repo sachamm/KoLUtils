@@ -91,3 +91,26 @@ test('stale live PR base metadata does not hide authoritative current-base evide
 test('consumer CI supports explicit integration dispatch', () => {
   assert.match(ciWorkflow, /^ {2}workflow_dispatch\s*:/m);
 });
+
+test('queued review requests are leased to the trusted current head and base', async () => {
+  const first = await evaluateDetailed([]);
+  assert.equal(first.hubDispatches.length, 1);
+  const request = { user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString(),
+    body: first.createdComments[0].body };
+  const repeated = await evaluateDetailed([request]);
+  assert.equal(repeated.hubDispatches.length, 0);
+  assert.equal(repeated.merged.length, 0);
+  for (const change of [
+    { user: { login: 'untrusted' } }, { created_at: new Date(Date.now() - 3600001).toISOString() },
+    { body: request.body.replace(HEAD, 'old-head') }, { body: request.body.replace(BASE, 'old-base') },
+  ]) {
+    assert.equal((await evaluateDetailed([{ ...request, ...change }])).hubDispatches.length, 1);
+  }
+});
+
+test('a failed review dispatch does not block another ready PR', async () => {
+  const result = await evaluateDetailed(undefined, { prNumbers: [2, 1], payload: { issue: { number: 2 } },
+    commentsByPr: { 2: [] }, reviewDispatchFails: true });
+  assert.deepEqual(result.merged, [1]);
+  assert.ok(result.logs.some(message => message.includes('503')));
+});
