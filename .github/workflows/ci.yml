@@ -23,6 +23,23 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Verify PR CI snapshot
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd
+        with:
+          script: |
+            function verifyPrCiBinding(commitObject, pullRequest) {
+              // Read the raw object: shallow checkout traversal (HEAD^1) may be unavailable.
+              const parents = [...commitObject.matchAll(/^parent ([0-9a-f]+)$/gm)].map(match => match[1]);
+              if (parents.length !== 2 || parents[0] !== pullRequest.base.sha || parents[1] !== pullRequest.head.sha) {
+                throw new Error('Checked-out PR merge parents differ from the CI run-name snapshot. Obtain a fresh PR event before merging.');
+              }
+            }
+
+            const { execFileSync } = require('node:child_process');
+            const checkedOut = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+            if (checkedOut !== context.sha) throw new Error('CI must test the event merge commit.');
+            verifyPrCiBinding(execFileSync('git', ['cat-file', '-p', 'HEAD'], { encoding: 'utf8' }), context.payload.pull_request);
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24.22.3
