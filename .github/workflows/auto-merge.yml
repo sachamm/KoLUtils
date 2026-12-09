@@ -329,6 +329,8 @@ jobs:
               }
 
               async function requestBranchUpdate(pullNumber, headSha) {
+                // The dispatch token reaches agent-ops; its update-pr-branch workflow uses
+                // local gh USER auth, not GITHUB_TOKEN, so the update triggers PR CI/review.
                 if (!dispatchToken) {
                   core.warning(`PR #${pullNumber} is behind ${targetBase} but AGENT_OPS_DISPATCH_TOKEN is not configured.`);
                   return;
@@ -357,12 +359,28 @@ jobs:
                 }
               }
 
-              async function requestLocalReview(pullNumber) {
+              async function requestLocalReview(pullNumber, headSha, comments) {
+                const requested = comments.some(comment => {
+                  if (comment.user?.login !== 'github-actions[bot]') return false;
+                  const marker = comment.body?.match(/<!--\s*agent-review-request:v1\s+(\{[\s\S]*?\})\s*-->/);
+                  if (!marker) return false;
+                  try {
+                    const state = JSON.parse(marker[1]);
+                    const age = Date.now() - new Date(comment.created_at).getTime();
+                    return state.commit_sha === headSha && state.base_ref === targetBase && state.base_sha === baseSha &&
+                      age >= 0 && age < 60 * 60 * 1000;
+                  } catch { return false; }
+                });
+                if (requested) {
+                  core.info(`PR #${pullNumber}: a review for this head/base was already requested within the last hour.`);
+                  return;
+                }
                 if (!dispatchToken) {
                   core.warning(`PR #${pullNumber} requires a review for the current base; AGENT_OPS_DISPATCH_TOKEN is not configured.`);
                   return;
                 }
-                const res = await fetchImpl('https://api.github.com/repos/sachamm/agent-ops/dispatches', {
+                try {
+                  const res = await fetchImpl('https://api.github.com/repos/sachamm/agent-ops/dispatches', {
                   method: 'POST',
                   headers: {
                     Authorization: `Bearer ${dispatchToken}`,
@@ -371,8 +389,16 @@ jobs:
                     'Content-Type': 'application/json',
                   },
                   body: JSON.stringify({ event_type: 'review-pr', client_payload: { repo: `${owner}/${repo}`, pr_number: pullNumber } }),
-                });
-                if (!res.ok) throw new Error(`Failed to dispatch review-pr for PR #${pullNumber}: HTTP ${res.status}`);
+                  });
+                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                  const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha });
+                  await github.rest.issues.createComment({ owner, repo, issue_number: pullNumber,
+                    body: `<!-- agent-review-request:v1 ${state} -->\nLocal review requested for ${headSha} against ${targetBase}@${baseSha}.`,
+                  });
+                } catch (error) {
+                  // Dispatch/lease failures must not prevent evaluation of other ready PRs.
+                  core.warning(`Could not dispatch or record review-pr for PR #${pullNumber}: ${error.message}`);
+                }
               }
 
               if (!['pull_request_target', 'issue_comment', 'workflow_run', 'workflow_dispatch'].includes(context.eventName)) return;
@@ -482,7 +508,7 @@ jobs:
                 });
                 if (!reviewEval.ok) {
                   core.info(`Skipping PR #${pr.number}: ${reviewEval.reason}`);
-                  if (reviewEval.needsLocalReview) await requestLocalReview(pr.number);
+                  if (reviewEval.needsLocalReview) await requestLocalReview(pr.number, headSha, comments);
                   continue;
                 }
                 const matchedReviews = reviewEval.matchedReviews;
