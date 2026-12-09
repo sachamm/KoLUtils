@@ -191,12 +191,19 @@ jobs:
                 const localAgeMs = nowMs - new Date(localCodeReview.comment.created_at).getTime();
                 const localNeedsRetry = localCodeReview.state.status === 'error' ||
                   (localCodeReview.state.status === 'in_progress' && Number.isFinite(localAgeMs) && localAgeMs >= staleInProgressMs);
+                const missingCodexChannels = [...requiredChannels]
+                  .filter(channel => channel.startsWith('codex-review-state:') && !currentChannels.has(channel))
+                  .map(channel => channel.slice(channel.lastIndexOf(':') + 1)).sort();
+                const needsCodexRefresh = localCodeReview.state.status === 'completed' &&
+                  localCodeReview.state.has_unresolved_findings === false &&
+                  missingCodexChannels.length > 0;
                 return {
                   ok: false,
                   reason: localNeedsRetry
                     ? `local review for ${headSha} against ${baseRef}@${baseSha} did not complete (${localCodeReview.state.status}); requesting a retry.`
                     : `awaiting clean code/security review from every participant for ${headSha}.`,
-                  ...(localNeedsRetry ? { needsLocalReview: true } : {}),
+                  ...(localNeedsRetry || needsCodexRefresh ? { needsLocalReview: true } : {}),
+                  ...(needsCodexRefresh ? { codexRefreshChannels: missingCodexChannels } : {}),
                   stickyFindings: null,
                   matchedReviews,
                 };
@@ -255,6 +262,17 @@ jobs:
               if (!ciWorkflowFile) throw new Error('ciWorkflowFile is required for integration validation.');
               const { data: baseBranch } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
               const baseSha = baseBranch.commit.sha;
+
+              // pulls.merge only guards the PR head. Supported consumers must retain strict
+              // up-to-date checks on GitHub to reject base movement after our last read.
+              // Use the branch metadata available to GITHUB_TOKEN; detailed protection
+              // queries require administration access, which the merge workflow never gets.
+              const checks = baseBranch.protection?.required_status_checks;
+              if (baseBranch.protected !== true || baseBranch.protection?.enabled !== true ||
+                  checks?.enforcement_level !== 'everyone' || !checks.contexts?.length) {
+                core.warning(`Stopping: ${targetBase} lacks enforced required checks for everyone; merge manually. Strict up-to-date protection is required for automatic merging.`);
+                return;
+              }
 
               function latestRun(runs) {
                 return [...runs].sort((a, b) =>
@@ -340,7 +358,7 @@ jobs:
                 return latest.status === 'completed' && latest.conclusion === 'success' ? latest : null;
               }
 
-              function hasActiveRequestLease(comments, markerName, headSha) {
+              function hasActiveRequestLease(comments, markerName, headSha, channels = []) {
                 const pattern = new RegExp(`<!--\\s*${markerName}:v1\\s+(\\{[\\s\\S]*?\\})\\s*-->`);
                 return comments.some(comment => {
                   if (comment.user?.login !== 'github-actions[bot]') return false;
@@ -350,7 +368,8 @@ jobs:
                     const state = JSON.parse(marker[1]);
                     const age = Date.now() - new Date(comment.created_at).getTime();
                     return state.commit_sha === headSha && state.base_ref === targetBase && state.base_sha === baseSha &&
-                      age >= 0 && age < 60 * 60 * 1000;
+                      age >= 0 && age < 60 * 60 * 1000 &&
+                      channels.every(channel => Array.isArray(state.channels) && state.channels.includes(channel));
                   } catch { return false; }
                 });
               }
@@ -400,8 +419,12 @@ jobs:
                 }
               }
 
-              async function requestLocalReview(pullNumber, headSha, comments) {
-                if (hasActiveRequestLease(comments, 'agent-review-request', headSha)) {
+              async function requestLocalReview(pullNumber, headSha, comments, codexRefreshChannels = []) {
+                // A completed local review has satisfied its original request. Its lease
+                // must not suppress a later request to refresh newly participating Codex channels.
+                const refreshCodex = codexRefreshChannels.length > 0;
+                const markerName = refreshCodex ? 'agent-codex-refresh-request' : 'agent-review-request';
+                if (hasActiveRequestLease(comments, markerName, headSha, codexRefreshChannels)) {
                   core.info(`PR #${pullNumber}: a review for this head/base was already requested within the last hour.`);
                   return;
                 }
@@ -421,9 +444,10 @@ jobs:
                     body: JSON.stringify({ event_type: 'review-pr', client_payload: { repo: `${owner}/${repo}`, pr_number: pullNumber } }),
                   });
                   if (!res.ok) throw new Error(`HTTP ${res.status}`);
-                  const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha });
+                  const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha,
+                    ...(refreshCodex ? { channels: codexRefreshChannels } : {}) });
                   await github.rest.issues.createComment({ owner, repo, issue_number: pullNumber,
-                    body: `<!-- agent-review-request:v1 ${state} -->\nLocal review requested for ${headSha} against ${targetBase}@${baseSha}.`,
+                    body: `<!-- ${markerName}:v1 ${state} -->\n${refreshCodex ? 'Codex refresh' : 'Local review'} requested for ${headSha} against ${targetBase}@${baseSha}.`,
                   });
                 } catch (error) {
                   // Dispatch/lease failures must not prevent evaluation of other ready PRs.
@@ -550,7 +574,7 @@ jobs:
                 });
                 if (!reviewEval.ok) {
                   core.info(`Skipping PR #${pr.number}: ${reviewEval.reason}`);
-                  if (reviewEval.needsLocalReview) await requestLocalReview(pr.number, headSha, comments);
+                  if (reviewEval.needsLocalReview) await requestLocalReview(pr.number, headSha, comments, reviewEval.codexRefreshChannels || []);
                   continue;
                 }
                 const matchedReviews = reviewEval.matchedReviews;

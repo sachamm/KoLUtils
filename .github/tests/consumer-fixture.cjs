@@ -46,7 +46,11 @@ async function evaluateDetailed(comments = [cleanComment()], options = {}) {
   if (options.ci) runs.filter(run => run.event === 'pull_request').forEach(run => { run.conclusion = options.ci; });
   const github = {
     rest: {
-      repos: { getBranch: async () => ({ data: { commit: { sha: currentBase } } }) },
+      repos: { getBranch: async () => ({ data: { commit: { sha: currentBase }, protected: options.protected !== false,
+        protection: { enabled: true, required_status_checks: {
+          enforcement_level: options.enforcement || 'everyone', contexts: ['Repository CI', 'agent-review'],
+        } },
+      } }) },
       pulls: {
         listFiles() {}, get: async ({ pull_number }) => ({ data: { ...pr, number: pull_number,
           ...(options.draftPrs?.includes(pull_number) ? { draft: true } : {}) } }),
