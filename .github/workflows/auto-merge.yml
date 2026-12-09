@@ -236,12 +236,12 @@ jobs:
                 const parsed = parseReviewState(comment.body);
                 if (!parsed) continue;
                 const identity = `${parsed.kind}:${comment.user.login}:${parsed.agent || 'default'}`;
-                if (parsed.review?.commit_sha === headSha && !reviewStreams.has(`${identity}:code`)) {
+                // Once a reviewer participates, it must re-review subsequent heads.
+                if (parsed.review && parsed.review.status !== null && !reviewStreams.has(`${identity}:code`)) {
                   reviewStreams.set(`${identity}:code`, { comment, kind: parsed.kind, channel: 'code', state: parsed.review });
                 }
                 if (
                   parsed.security && parsed.security.status !== null &&
-                  (parsed.security.commit_sha === headSha || parsed.review?.commit_sha === headSha) &&
                   !reviewStreams.has(`${identity}:security`)
                 ) {
                   reviewStreams.set(`${identity}:security`, { comment, kind: parsed.kind, channel: 'security', state: parsed.security });
@@ -255,7 +255,7 @@ jobs:
               if (matchedReviews.some(({ state }) =>
                 state.commit_sha !== headSha || state.status !== 'completed' || state.has_unresolved_findings !== false
               )) {
-                core.info(`Skipping PR #${pr.number}: at least one independent code/security review is not clean for ${headSha}.`);
+                core.info(`Skipping PR #${pr.number}: awaiting clean code/security review from every participant for ${headSha}.`);
                 continue;
               }
 
