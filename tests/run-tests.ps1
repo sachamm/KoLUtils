@@ -12,7 +12,7 @@ $null=New-Item -ItemType Directory -Force -Path $testRuntime,(Join-Path $testRun
 Copy-Item (Join-Path $testRepo 'scripts\*.ash') (Join-Path $testRuntime 'scripts')
 Copy-Item (Join-Path $PSScriptRoot '*Test.ash') (Join-Path $testRuntime 'scripts')
 [IO.File]::WriteAllText((Join-Path $testRuntime 'stdin-empty'),'')
-@('try; smmUtilsMechanicsTest','exit') | Set-Content (Join-Path $testRuntime 'scripts\zz_utils_tests.txt') -Encoding ascii
+@('ash print("SMM_TZ " + now_to_string("Z"))','try; smmUtilsMechanicsTest','exit') | Set-Content (Join-Path $testRuntime 'scripts\zz_utils_tests.txt') -Encoding ascii
 $testOut=Join-Path $testRuntime 'results.log'
 $testErr=Join-Path $testRuntime 'errors.log'
 $jvmArgs=@('-Djava.awt.headless=true','-DuseCWDasROOT=true')
@@ -24,5 +24,16 @@ $testText=[IO.File]::ReadAllText($testOut)
 if ($testProcess.ExitCode -ne 0 -or $testText -notmatch '(?m)^PASS smmUtilsMechanicsTest: [0-9]+ checks\s*$' -or $testText -match '(?m)^FAIL') {
  Get-Content $testOut -Tail 20
  throw 'Offline utilities tests failed'
+}
+# Prove the JVM ran in the requested zone: KoLmafia's own offset must match.
+if ($TimeZone) {
+ $zone=[TimeZoneInfo]::FindSystemTimeZoneById($TimeZone)
+ $offset=$zone.GetUtcOffset([DateTimeOffset]::UtcNow)
+ $expected=('{0}{1:hhmm}' -f ($(if ($offset -lt [TimeSpan]::Zero) {'-'} else {'+'})),$offset.Duration())
+ if ($testText -notmatch "(?m)^SMM_TZ $([regex]::Escape($expected))\s*$") {
+  Get-Content $testOut -Tail 20
+  throw "KoLmafia did not run in $TimeZone (expected UTC offset $expected)"
+ }
+ "Time zone $TimeZone ($expected) confirmed"
 }
 ($testText -split '\r?\n') | Where-Object {$_ -match '^PASS '}
