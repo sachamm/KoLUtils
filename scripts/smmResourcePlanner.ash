@@ -106,8 +106,22 @@ SmmRPAction smmRPCloneAction(SmmRPAction source) {
     return a;
 }
 
+// The game day as yyyyMMdd. today_to_string() is this computer's date, which
+// changes at local midnight in the middle of a KoL day. This dates the KoL day
+// by its last minute before the next rollover, so the key stays the same from
+// one rollover to the next. Logged out (no rollover known) it falls back to
+// today_to_string().
+string smmGameDate(int nextRollover) {
+    if (nextRollover <= 0) return today_to_string();
+    return timestamp_to_date((nextRollover - 60) * 1000, "yyyyMMdd");
+}
+
+string smmGameDate() {
+    return smmGameDate(rollover());
+}
+
 string smmRPEpoch() {
-    return today_to_string() + ":" + my_ascensions();
+    return smmGameDate() + ":" + my_ascensions();
 }
 
 // Explicit epoch avoids depending on Mafia's handling of unknown _ properties.

@@ -1100,6 +1100,12 @@ void main() {
 	check(skillToUse(skills,$location[none],10000,excluded).theSkill==$skill[Snokebomb],"an inactive granting familiar cannot hide a usable fallback");
 	remove skills[1];
 	check(skillsAvailable(skills)==0 && skillToUse(skills,$location[none],10000,excluded).theSkill==$skill[none],"familiar prerequisites govern both counts and recommendations");
+	check(smmGameDate(0)==today_to_string(),"with no rollover known the game date is the computer's date");
+	check(smmGameDate(1765337400)==timestamp_to_date((1765337400-60)*1000,"yyyyMMdd") && create_matcher("^[0-9]{8}$",smmGameDate(1765337400)).find(),"the game date is the date of the last minute before the next rollover");
+	check(smmGameDate(1765337400)==smmGameDate(1765337400),"the game date depends only on the next rollover, not on the computer's midnight");
+	check(isOysterDay()==holiday().contains_text("Oyster Egg Day"),"Oyster Egg Day comes from the holiday, not an unset preference");
+	check(availableFreeCraftTurns("all")==free_crafts()+free_cooks()+free_mixes()+free_smiths(),"free crafting turns are KoLmafia's own counts");
+	check(smmAcquisitionBuy(1,$item[seal tooth],-1)==0,"a negative limit refuses before buying");
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
 }

@@ -24,7 +24,12 @@ boolean smmAcquisitionMayCreate(int quantity,item product) {
 }
 int smmAcquisitionBuy(int quantity,item it,int limit) {
  if (quantity<1 || it==$item[none] || limit<0 || smmAcquisitionBuying) return 0;
- if (smmAcquisitionBuyAdapter=="") return buy(quantity,it,limit);
+ if (smmAcquisitionBuyAdapter=="") {
+  // A native buy() with limit 0 has no price limit. Without an adapter, 0
+  // means the standing cap instead: twice the current mall price.
+  if (limit==0) limit=2*mall_price(it);
+  return limit>0 ? buy(quantity,it,limit) : 0;
+ }
  int acquired;
  try {
   smmAcquisitionBuying=true;
@@ -193,7 +198,9 @@ int kMinInt = -2147483648;
 int kUnlimitedUses = 1000; // a number we could never expect to use in a day
 int kIndefiniteBanish = 500; // roughly the most turns we can expect to do in a day
 
-int kTurnValue = "smm.TurnValue".get_property() == "" ? 5000 : get_property("smm.TurnValue").to_int(); // the value of a turn
+// The value of a turn: smm.TurnValue, else KoLmafia's valueOfAdventure, else 4,500 (measured 2026-11-29).
+int kTurnValue = "smm.TurnValue".get_property() != "" ? get_property("smm.TurnValue").to_int()
+	: get_property("valueOfAdventure").to_int() > 0 ? get_property("valueOfAdventure").to_int() : 4500;
 
 item kSpleenItem = $item[grim fairy tale];
 item kFillerSpleenItem = $item[prismatic wad];
@@ -1020,18 +1027,12 @@ int poolSkill() {
 // returns the number of free crafting turns are available
 // types: all, food, drink, meat, food-only, drink-only, meat-only, universal (meaning NOT food-only or drink-only)
 int availableFreeCraftTurns(string type) {
-	int rapidPrototypingFreeCraftTurns = 5 - to_int(get_property("_rapidPrototypingUsed"));
-	int inigosFreeCraftTurns = floor(have_effect($effect[Inigo's Incantation of Inspiration]) / 5.0);
-	int cutCornersFreeCraftTurns = 5 - to_int(get_property("_expertCornerCutterUsed"));
-	int homebodylFreeCraftTurns = to_int(get_property("homebodylCharges"));
-	int holidyMultitaskingFreeCraftTurns = to_int(get_property("holidayMultitaskingCharges"));
-
-	int cbbFreeFoodTurns = 5 - to_int(get_property("_cookbookbatCrafting"));
-
-	int universalFreeCraftingTurns = rapidPrototypingFreeCraftTurns + inigosFreeCraftTurns + cutCornersFreeCraftTurns + homebodylFreeCraftTurns + holidyMultitaskingFreeCraftTurns;
-	int foodOnlyFreeCraftingTurns = cbbFreeFoodTurns;
-	int drinkOnlyFreeCraftingTurns = 0;
-	int meatOnlyFreeCraftingTurns = 0;
+	// KoLmafia's own counts know which sources are owned and allowed:
+	// free_crafts() is universal; the others count only their own kind.
+	int universalFreeCraftingTurns = free_crafts();
+	int foodOnlyFreeCraftingTurns = free_cooks();
+	int drinkOnlyFreeCraftingTurns = free_mixes();
+	int meatOnlyFreeCraftingTurns = free_smiths();
 
 	if (type == "food-only") return foodOnlyFreeCraftingTurns;
 	if (type == "drink-only") return drinkOnlyFreeCraftingTurns;
@@ -3055,7 +3056,7 @@ string makeClickableCommand(string commandName, string command, boolean confirm)
 
 
 boolean isOysterDay() {
-	return get_property("_isOysterDay").to_boolean();
+	return holiday().contains_text("Oyster Egg Day");
 }
 
 boolean isSneakyPeteDay() {
@@ -11219,8 +11220,7 @@ void preAdventureChecks(int checkTurns) {
 	// LIL DOCTOR BAG QUEST ITEM
 	if (get_property("questDoctorBag") == "started") {
 		item docQuestItem = get_property("doctorBagQuestItem").to_item();
-		string docQuestNumberString = get_property("doctorQuestNumber");
-		int docQuestNumber = docQuestNumberString == "" ? 1 : docQuestNumberString.to_int();
+		int docQuestNumber = 1; // every Lil' Doctor bag house call asks for one item
 		int acquired = fullAcquire(docQuestItem, docQuestNumber);
 
 		assert(item_amount(docQuestItem) >= docQuestNumber, "preAdventureChecks: couldn't get " + docQuestNumber + "X " + docQuestItem + " for a Lil' Doctor bag quest, only got " + acquired);
