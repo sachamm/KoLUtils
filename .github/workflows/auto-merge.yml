@@ -374,6 +374,33 @@ jobs:
                 });
               }
 
+              async function notifyMergeConflict(pullNumber, headSha, getComments) {
+                // GitHub runs no pull_request workflows (CI or the review dispatch) while a PR
+                // conflicts with its base, so nothing else tells the author why it is stuck.
+                // One notice per head commit; a later base move does not repeat it.
+                try {
+                  const comments = getComments ? await getComments() : [];
+                  const pattern = /<!--\s*agent-conflict-notice:v1\s+(\{[\s\S]*?\})\s*-->/;
+                  const alreadyNotified = comments.some(comment => {
+                    if (comment.user?.login !== 'github-actions[bot]') return false;
+                    const marker = comment.body?.match(pattern);
+                    if (!marker) return false;
+                    try { return JSON.parse(marker[1]).commit_sha === headSha; } catch { return false; }
+                  });
+                  if (alreadyNotified) return;
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pullNumber,
+                    body: `<!-- agent-conflict-notice:v1 ${JSON.stringify({ commit_sha: headSha })} -->\n` +
+                      `This PR conflicts with \`${targetBase}\`. GitHub runs no CI and requests no automated review while a PR has conflicts, ` +
+                      `so it cannot be reviewed or auto-merged until the conflicts are resolved and pushed.`,
+                  });
+                } catch (error) {
+                  core.warning(`Could not record the merge-conflict notice for PR #${pullNumber}: ${error.message}`);
+                }
+              }
+
               async function requestBranchUpdate(pullNumber, headSha, getComments) {
                 // The dispatch token reaches agent-ops; its update-pr-branch workflow uses
                 // local gh USER auth, not GITHUB_TOKEN, so the update triggers PR CI/review.
@@ -549,6 +576,7 @@ jobs:
                 // Refresh outdated heads before demanding CI for the new base.
                 if (pr.mergeable_state === 'dirty') {
                   core.info(`Skipping PR #${pr.number}: has merge conflicts and requires manual resolution.`);
+                  await notifyMergeConflict(pr.number, headSha, getComments);
                   continue;
                 }
                 if (pr.mergeable_state === 'behind') {
