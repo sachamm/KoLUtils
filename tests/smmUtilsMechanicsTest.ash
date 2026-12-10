@@ -1122,6 +1122,7 @@ void main() {
 	set_property("retryFailedNetworkRequests","false");
 	smmExternalVisit("http://127.0.0.1:9/smm-test","_smm.test.external.last");
 	check(get_property("retryFailedNetworkRequests")=="false" && smmExternalSaved()=="","a setting already off stays off and nothing is saved");
+	check(!smmExternalToggles("false") && smmExternalToggles("true") && smmExternalToggles(""),"retries are switched off only when they are on (or unset)");
 	set_property("retryFailedNetworkRequests",retry);
 	smmExternalSave(""); smmExternalFileOverride="";
 	check(isHalloweenOn("","20261031") && isHalloweenOn("Halloween","20261030") && !isHalloweenOn("","20261030") && !isHalloweenOn("","20310310"),"Halloween is the KoL day's October 31 or KoL's own holiday, and no other date");

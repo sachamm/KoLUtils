@@ -10,7 +10,10 @@
 //   file every character shares (smm-external.txt): if a crash interrupts the
 //   request, the next request from any character restores it.
 // While the setting is off, KoLmafia's other requests (relay browser, chat) do
-// not retry either; the window is one request long.
+// not retry either; the window is one request long. Not covered: two KoLmafia
+// processes at once, where one clears the file while the other's request is
+// in flight and that one then crashes (the setting can stay off until changed
+// by hand).
 since r26249;
 
 string kSmmExternalRetryKey = "retryFailedNetworkRequests";
@@ -39,12 +42,16 @@ void smmExternalRecover() {
 	smmExternalSave("");
 }
 
+// Whether a request must switch retries off (and save and restore the old
+// value): not when they are off already.
+boolean smmExternalToggles(string retry) { return retry != "false"; }
+
 string smmExternalVisit(string url, string spacingKey) {
 	smmExternalRecover();
 	int last = get_property(spacingKey).to_int();
 	if (last > 0 && now_to_int() - last < 1000) waitq(1);
 	string retry = get_property(kSmmExternalRetryKey);
-	boolean toggle = retry != "false"; // already off: nothing to switch or restore
+	boolean toggle = smmExternalToggles(retry);
 	try {
 		if (toggle) {
 			smmExternalSave(retry);
