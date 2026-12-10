@@ -1111,10 +1111,20 @@ void main() {
 	check(smmAcquisitionBuy(1,$item[seal tooth],-1)==0,"a negative limit refuses before buying");
 	check(augustSkill(1).to_string().starts_with("Aug. 1st:") && augustSkill(2).to_string().starts_with("Aug. 2nd:") && augustSkill(3).to_string().starts_with("Aug. 3rd:"),"the first three August skills resolve, though Aug. 1 to 3 are ambiguous names");
 	check(augustSkill(11).to_string().starts_with("Aug. 11th:") && augustSkill(31).to_string().starts_with("Aug. 31st:") && augustSkill(0)==$skill[none] && augustSkill(32)==$skill[none],"every day of the month maps to its own skill and nothing else");
+	smmExternalFileOverride="smm-external-test.txt";
 	string retry=get_property("retryFailedNetworkRequests");
 	smmExternalVisit("http://127.0.0.1:9/smm-test","_smm.test.external.last");
-	check(get_property("retryFailedNetworkRequests")==retry && get_property("smm.external.retrySaved")=="","an outside request leaves KoLmafia's retry setting as it was");
-	check(isHalloween()==(holiday().contains_text("Halloween") || smmGameDate().ends_with("1031")),"Halloween follows the KoL day");
+	check(get_property("retryFailedNetworkRequests")==retry && smmExternalSaved()=="","an outside request leaves KoLmafia's retry setting as it was, with nothing left saved");
+	// A crash mid-request: the setting is off and the old value is saved.
+	smmExternalSave("true"); set_property("retryFailedNetworkRequests","false");
+	smmExternalRecover();
+	check(get_property("retryFailedNetworkRequests")=="true" && smmExternalSaved()=="","after a crash the next request restores the retry setting and clears the saved value");
+	set_property("retryFailedNetworkRequests","false");
+	smmExternalVisit("http://127.0.0.1:9/smm-test","_smm.test.external.last");
+	check(get_property("retryFailedNetworkRequests")=="false" && smmExternalSaved()=="","a setting already off stays off and nothing is saved");
+	set_property("retryFailedNetworkRequests",retry);
+	smmExternalSave(""); smmExternalFileOverride="";
+	check(isHalloweenOn("","20261031") && isHalloweenOn("Halloween","20261030") && !isHalloweenOn("","20261030") && !isHalloweenOn("","20310310"),"Halloween is the KoL day's October 31 or KoL's own holiday, and no other date");
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
 }
