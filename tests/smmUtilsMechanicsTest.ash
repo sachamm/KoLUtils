@@ -1111,6 +1111,10 @@ void main() {
 	check(smmAcquisitionBuy(1,$item[seal tooth],-1)==0,"a negative limit refuses before buying");
 	check(augustSkill(1).to_string().starts_with("Aug. 1st:") && augustSkill(2).to_string().starts_with("Aug. 2nd:") && augustSkill(3).to_string().starts_with("Aug. 3rd:"),"the first three August skills resolve, though Aug. 1 to 3 are ambiguous names");
 	check(augustSkill(11).to_string().starts_with("Aug. 11th:") && augustSkill(31).to_string().starts_with("Aug. 31st:") && augustSkill(0)==$skill[none] && augustSkill(32)==$skill[none],"every day of the month maps to its own skill and nothing else");
+	string retry=get_property("retryFailedNetworkRequests");
+	smmExternalVisit("http://127.0.0.1:9/smm-test","_smm.test.external.last");
+	check(get_property("retryFailedNetworkRequests")==retry && get_property("smm.external.retrySaved")=="","an outside request leaves KoLmafia's retry setting as it was");
+	check(isHalloween()==(holiday().contains_text("Halloween") || smmGameDate().ends_with("1031")),"Halloween follows the KoL day");
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
 }

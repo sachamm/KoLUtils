@@ -4,6 +4,7 @@ import <smmBanishTimeline.ash>
 import <smmResourcePreparation.ash>
 import <smmValue.ash>
 import <smmRecoveryPolicy.ash>
+import <smmExternal.ash>
 
 string __smm_utils_version = "1.0";
 
@@ -4641,18 +4642,16 @@ SmmMuseumEntry smmMuseumParseEntry(string pageString) {
 	return entry;
 }
 
+// Every museum.loathers.net request: a second apart across the scripts of this
+// KoLmafia session (_smm.museum.last), and never retried by KoLmafia.
+string smmMuseumVisit(int id) {
+	return smmExternalVisit("https://museum.loathers.net/item/" + id, "_smm.museum.last");
+}
+
 // One Museum request for one item, counted in today's total. False when the
 // page was not understood; the stored entry is then
 // left as it was. Re-reads the file before writing so that two scripts running
 // in turn do not drop each other's entries.
-// museum.loathers.net is a volunteer site: every request from any script waits
-// until a second after the last one (_smm.museum.last), across runtimes too.
-string smmMuseumVisit(int id) {
-	int last = get_property("_smm.museum.last").to_int();
-	if (last > 0 && now_to_int() - last < 1000) waitq(1);
-	try { return visit_url("https://museum.loathers.net/item/" + id, false, false); }
-	finally { set_property("_smm.museum.last", now_to_int().to_string()); }
-}
 
 boolean smmMuseumFetch(item it) {
 	if (it == $item[none]) return false;
