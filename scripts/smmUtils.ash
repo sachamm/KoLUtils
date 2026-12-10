@@ -9066,8 +9066,14 @@ int goodNightAdvTurns(boolean shouldPrint) {
 
 
 
+// Halloween on a given KoL day: KoL's holiday list says so, or the day is
+// October 31 (gameDate is yyyyMMdd).
+boolean isHalloweenOn(string holidays, string gameDate) {
+	return holidays.contains_text("Halloween") || gameDate.ends_with("1031");
+}
+
 boolean isHalloween() {
-	return holiday().contains_text("Halloween") || smmGameDate().ends_with("1031"); // the KoL day, not the computer's
+	return isHalloweenOn(holiday(), smmGameDate()); // the KoL day, not the computer's
 }
 
 
