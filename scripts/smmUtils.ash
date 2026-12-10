@@ -6123,10 +6123,24 @@ int familiarBreatheWaterTurns(familiar companion) {
 		case $familiar[Robortender]:
 		case $familiar[God Lobster]:
 		case $familiar[Red-nosed Snapper]:
+		case $familiar[none]: // no familiar has nothing to drown
 			return kMaxInt;
 	}
 
-	return breatheWaterEffectTurns();
+	// Familiar gear with KoLmafia's "Underwater Familiar" modifier.
+	switch (familiar_equipped_equipment(companion)) {
+		case $item[das boot]:
+		case $item[little bitty bathysphere]:
+		case $item[amphibious tophat]:
+		case $item[gnomish swimmer's ears]:
+			return kMaxInt;
+	}
+
+	// Only these effects carry "Underwater Familiar"; the character's own
+	// breathing effects (Mer-kinny Flavor, Pneumatic, ...) do not. On
+	// 2026-12-10 Mer-kinny Flavor was counted here, the Cat Burglar went to
+	// The Dive Bar without das boot and KoL refused every turn.
+	return max(have_effect($effect[Driving Waterproofly]), have_effect($effect[Wet Willied]));
 }
 
 boolean canMyFamiliarBreatheWater() { return familiarBreatheWaterTurns(my_familiar())>0; }
