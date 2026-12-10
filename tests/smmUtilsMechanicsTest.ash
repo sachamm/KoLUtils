@@ -1121,7 +1121,7 @@ void main() {
 	check(get_property("retryFailedNetworkRequests")=="true" && smmExternalSaved()=="","after a crash the next request restores the retry setting and clears the saved value");
 	set_property("retryFailedNetworkRequests","false");
 	smmExternalVisit("http://127.0.0.1:9/smm-test","_smm.test.external.last");
-	check(get_property("retryFailedNetworkRequests")=="false" && smmExternalSaved()=="","a setting already off stays off and nothing is saved");
+	check(get_property("retryFailedNetworkRequests")=="false" && smmExternalSaved()=="","a setting already off is still off afterwards (whether it was left alone is the rule below)");
 	check(!smmExternalToggles("false") && smmExternalToggles("true") && smmExternalToggles(""),"retries are switched off only when they are on (or unset)");
 	set_property("retryFailedNetworkRequests",retry);
 	smmExternalSave(""); smmExternalFileOverride="";
