@@ -4645,10 +4645,19 @@ SmmMuseumEntry smmMuseumParseEntry(string pageString) {
 // page was not understood; the stored entry is then
 // left as it was. Re-reads the file before writing so that two scripts running
 // in turn do not drop each other's entries.
+// museum.loathers.net is a volunteer site: every request from any script waits
+// until a second after the last one (_smm.museum.last), across runtimes too.
+string smmMuseumVisit(int id) {
+	int last = get_property("_smm.museum.last").to_int();
+	if (last > 0 && now_to_int() - last < 1000) waitq(1);
+	try { return visit_url("https://museum.loathers.net/item/" + id, false, false); }
+	finally { set_property("_smm.museum.last", now_to_int().to_string()); }
+}
+
 boolean smmMuseumFetch(item it) {
 	if (it == $item[none]) return false;
 	set_property("_smm.museumLookupsUsed", smmMuseumLookupsUsed() + 1);
-	SmmMuseumEntry entry = smmMuseumParseEntry(visit_url("https://museum.loathers.net/item/" + it.to_int(), false, false));
+	SmmMuseumEntry entry = smmMuseumParseEntry(smmMuseumVisit(it.to_int()));
 	if (entry.checked == 0) return false;
 	clear(smmMuseumStore);
 	file_to_map(smmMuseumStoreFile(), smmMuseumStore);
@@ -4663,7 +4672,7 @@ boolean smmMuseumFetch(item it) {
 // The stored ranking is used whatever its age; the Museum is asked only for an
 // item never seen before.
 int [int, string] lookupCollection(item anItem, boolean required) {
-	print("[" + anItem.to_int() + "]" + anItem + " @ " + current_price(anItem));
+	print("[" + anItem.to_int() + "]" + anItem + " @ " + historical_price(anItem)); // no mall search for a log line
 	if (!smmMuseumStored(anItem))
 		smmMuseumFetch(anItem);
 	int [int, string] top10List = smmMuseumStoredList(anItem);
@@ -9059,7 +9068,7 @@ int goodNightAdvTurns(boolean shouldPrint) {
 
 
 boolean isHalloween() {
-	return holiday().contains_text("Halloween") || today_to_string().ends_with("1031");
+	return holiday().contains_text("Halloween") || smmGameDate().ends_with("1031"); // the KoL day, not the computer's
 }
 
 
