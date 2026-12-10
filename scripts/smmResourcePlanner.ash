@@ -107,13 +107,18 @@ SmmRPAction smmRPCloneAction(SmmRPAction source) {
 }
 
 // The game day as yyyyMMdd. today_to_string() is this computer's date, which
-// changes at local midnight in the middle of a KoL day. This dates the KoL day
-// by its last minute before the next rollover, so the key stays the same from
-// one rollover to the next. Logged out (no rollover known) it falls back to
+// changes at local midnight in the middle of a KoL day. This is the Arizona
+// date of the last minute before the next rollover (rollover is 20:30 Arizona
+// time), so the key stays the same from one rollover to the next and is the
+// same on every computer. Logged out (no rollover known) it falls back to
 // today_to_string().
 string smmGameDate(int nextRollover) {
     if (nextRollover <= 0) return today_to_string();
-    return timestamp_to_date((nextRollover - 60) * 1000, "yyyyMMdd");
+    int arizona = nextRollover - 60 - 7 * 3600; // Arizona has no daylight saving
+    // timestamp_to_date formats in this computer's zone; undo its offset.
+    string zone = timestamp_to_date(arizona * 1000, "Z"); // for example -0800
+    int offset = (zone.substring(1, 3).to_int() * 3600 + zone.substring(3, 5).to_int() * 60) * (zone.char_at(0) == "-" ? -1 : 1);
+    return timestamp_to_date((arizona - offset) * 1000, "yyyyMMdd");
 }
 
 string smmGameDate() {

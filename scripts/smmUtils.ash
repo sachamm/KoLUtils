@@ -26,8 +26,9 @@ int smmAcquisitionBuy(int quantity,item it,int limit) {
  if (quantity<1 || it==$item[none] || limit<0 || smmAcquisitionBuying) return 0;
  if (smmAcquisitionBuyAdapter=="") {
   // A native buy() with limit 0 has no price limit. Without an adapter, 0
-  // means the standing cap instead: twice the current mall price.
-  if (limit==0) limit=2*mall_price(it);
+  // means the standing cap instead: twice the current mall price, or the
+  // NPC store's price for an item the mall doesn't price.
+  if (limit==0) limit=mall_price(it)>0 ? 2*mall_price(it) : npc_price(it);
   return limit>0 ? buy(quantity,it,limit) : 0;
  }
  int acquired;
@@ -198,9 +199,9 @@ int kMinInt = -2147483648;
 int kUnlimitedUses = 1000; // a number we could never expect to use in a day
 int kIndefiniteBanish = 500; // roughly the most turns we can expect to do in a day
 
-// The value of a turn: smm.TurnValue, else KoLmafia's valueOfAdventure, else 4,500 (measured 2026-11-29).
-int kTurnValue = "smm.TurnValue".get_property() != "" ? get_property("smm.TurnValue").to_int()
-	: get_property("valueOfAdventure").to_int() > 0 ? get_property("valueOfAdventure").to_int() : 4500;
+// The value of a turn: smm.TurnValue, else 4,500 (measured 2026-11-29).
+// valueOfAdventure is not a fallback: unset, KoLmafia defaults it to 500.
+int kTurnValue = "smm.TurnValue".get_property() == "" ? 4500 : get_property("smm.TurnValue").to_int();
 
 item kSpleenItem = $item[grim fairy tale];
 item kFillerSpleenItem = $item[prismatic wad];
@@ -1027,8 +1028,11 @@ int poolSkill() {
 // returns the number of free crafting turns are available
 // types: all, food, drink, meat, food-only, drink-only, meat-only, universal (meaning NOT food-only or drink-only)
 int availableFreeCraftTurns(string type) {
-	// KoLmafia's own counts know which sources are owned and allowed:
-	// free_crafts() is universal; the others count only their own kind.
+	// KoLmafia's own counts know which sources are owned and allowed.
+	// free_crafts() is universal. In r29462 free_cooks(), free_mixes() and
+	// free_smiths() count only their own kind's sources (ConcoctionDatabase
+	// getFreeCookingTurns etc. do not add getFreeCraftingTurns), so nothing
+	// is counted twice.
 	int universalFreeCraftingTurns = free_crafts();
 	int foodOnlyFreeCraftingTurns = free_cooks();
 	int drinkOnlyFreeCraftingTurns = free_mixes();

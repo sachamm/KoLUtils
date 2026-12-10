@@ -1101,10 +1101,13 @@ void main() {
 	remove skills[1];
 	check(skillsAvailable(skills)==0 && skillToUse(skills,$location[none],10000,excluded).theSkill==$skill[none],"familiar prerequisites govern both counts and recommendations");
 	check(smmGameDate(0)==today_to_string(),"with no rollover known the game date is the computer's date");
-	check(smmGameDate(1765337400)==timestamp_to_date((1765337400-60)*1000,"yyyyMMdd") && create_matcher("^[0-9]{8}$",smmGameDate(1765337400)).find(),"the game date is the date of the last minute before the next rollover");
-	check(smmGameDate(1765337400)==smmGameDate(1765337400),"the game date depends only on the next rollover, not on the computer's midnight");
+	// 1765337400 is 2025-12-10 03:30 UTC, the rollover at 20:30 Arizona time on 9 December.
+	check(smmGameDate(1765337400)=="20251209","the KoL day that ends at a rollover is dated by Arizona's calendar, in any time zone");
+	check(smmGameDate(1765337400+86400)=="20251210" && smmGameDate(1751340600)=="20250630","consecutive days and a summer date keep the Arizona date");
 	check(isOysterDay()==holiday().contains_text("Oyster Egg Day"),"Oyster Egg Day comes from the holiday, not an unset preference");
-	check(availableFreeCraftTurns("all")==free_crafts()+free_cooks()+free_mixes()+free_smiths(),"free crafting turns are KoLmafia's own counts");
+	check(availableFreeCraftTurns("universal")==free_crafts() && availableFreeCraftTurns("food-only")==free_cooks() && availableFreeCraftTurns("drink-only")==free_mixes() && availableFreeCraftTurns("paste-only")==free_smiths(),"each free crafting bucket is KoLmafia's own count for that kind");
+	check(availableFreeCraftTurns("food")==free_crafts()+free_cooks() && availableFreeCraftTurns("all")==free_crafts()+free_cooks()+free_mixes()+free_smiths(),"combined buckets add the universal count once");
+	check(kTurnValue==(get_property("smm.TurnValue")=="" ? 4500 : get_property("smm.TurnValue").to_int()),"an unset turn value is 4,500, never KoLmafia's 500 default");
 	check(smmAcquisitionBuy(1,$item[seal tooth],-1)==0,"a negative limit refuses before buying");
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
