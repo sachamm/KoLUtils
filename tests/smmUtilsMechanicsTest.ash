@@ -653,6 +653,8 @@ void main() {
  foodPools["food.sausage"].known=false;
  check(smmRPAllowedUses(1,smmRPItemCosts($item[magical sausage]),"diet",foodPools,foodHolds)==0,"unknown sausage capacity cannot satisfy another owner's hold");
  check(familiarBreatheWaterTurns($familiar[Robortender])==kMaxInt && familiarBreatheWaterTurns($familiar[Barrrnacle])==kMaxInt,"intrinsic underwater familiars retain a full-horizon breathing guarantee");
+ check(familiarBreatheWaterTurns($familiar[none])==kMaxInt,"no familiar never blocks an underwater zone");
+ check(familiarBreatheWaterTurns($familiar[Cat Burglar])==0,"a land familiar without gear or a familiar-breathing effect cannot breathe underwater");
  SmmRPBanishNeed [string] needs;
  needs["long"]=new SmmRPBanishNeed($monster[fluffy bunny],20,100,true);
  needs["short"]=new SmmRPBanishNeed($monster[spooky vampire],5,120,true);
