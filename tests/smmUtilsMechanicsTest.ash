@@ -1109,6 +1109,8 @@ void main() {
 	check(availableFreeCraftTurns("food")==free_crafts()+free_cooks() && availableFreeCraftTurns("all")==free_crafts()+free_cooks()+free_mixes()+free_smiths(),"combined buckets add the universal count once");
 	check(kTurnValue==(get_property("smm.TurnValue")=="" ? 4500 : get_property("smm.TurnValue").to_int()),"an unset turn value is 4,500, never KoLmafia's 500 default");
 	check(smmAcquisitionBuy(1,$item[seal tooth],-1)==0,"a negative limit refuses before buying");
+	check(augustSkill(1).to_string().starts_with("Aug. 1st:") && augustSkill(2).to_string().starts_with("Aug. 2nd:") && augustSkill(3).to_string().starts_with("Aug. 3rd:"),"the first three August skills resolve, though Aug. 1 to 3 are ambiguous names");
+	check(augustSkill(11).to_string().starts_with("Aug. 11th:") && augustSkill(31).to_string().starts_with("Aug. 31st:") && augustSkill(0)==$skill[none] && augustSkill(32)==$skill[none],"every day of the month maps to its own skill and nothing else");
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
 }

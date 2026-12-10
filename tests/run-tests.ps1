@@ -1,6 +1,8 @@
 param(
  [Parameter(Mandatory=$true)][string]$MafiaJar,
- [string]$Java=(Get-Command java -ErrorAction Stop).Source
+ [string]$Java=(Get-Command java -ErrorAction Stop).Source,
+ # Optional JVM time zone, so the game-date checks also run away from UTC.
+ [string]$TimeZone=''
 )
 $ErrorActionPreference='Stop'
 $testRepo=Split-Path $PSScriptRoot -Parent
@@ -13,7 +15,10 @@ Copy-Item (Join-Path $PSScriptRoot '*Test.ash') (Join-Path $testRuntime 'scripts
 @('try; smmUtilsMechanicsTest','exit') | Set-Content (Join-Path $testRuntime 'scripts\zz_utils_tests.txt') -Encoding ascii
 $testOut=Join-Path $testRuntime 'results.log'
 $testErr=Join-Path $testRuntime 'errors.log'
-$testProcess=Start-Process -FilePath $Java -ArgumentList '-Djava.awt.headless=true','-DuseCWDasROOT=true','-jar',('"'+$testJar+'"'),'--CLI','zz_utils_tests.txt' -WorkingDirectory $testRuntime -WindowStyle Hidden -PassThru -RedirectStandardInput (Join-Path $testRuntime 'stdin-empty') -RedirectStandardOutput $testOut -RedirectStandardError $testErr
+$jvmArgs=@('-Djava.awt.headless=true','-DuseCWDasROOT=true')
+if ($TimeZone) { $jvmArgs+="-Duser.timezone=$TimeZone" }
+$jvmArgs+=@('-jar',('"'+$testJar+'"'),'--CLI','zz_utils_tests.txt')
+$testProcess=Start-Process -FilePath $Java -ArgumentList $jvmArgs -WorkingDirectory $testRuntime -WindowStyle Hidden -PassThru -RedirectStandardInput (Join-Path $testRuntime 'stdin-empty') -RedirectStandardOutput $testOut -RedirectStandardError $testErr
 if (-not $testProcess.WaitForExit(30000)) { Stop-Process -Id $testProcess.Id -Force; throw 'Offline utilities tests timed out' }
 $testText=[IO.File]::ReadAllText($testOut)
 if ($testProcess.ExitCode -ne 0 -or $testText -notmatch '(?m)^PASS smmUtilsMechanicsTest: [0-9]+ checks\s*$' -or $testText -match '(?m)^FAIL') {

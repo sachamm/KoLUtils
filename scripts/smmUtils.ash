@@ -44,9 +44,12 @@ boolean smmAcquisitionRetrieve(int quantity,item it) {
  if (quantity<1 || it==$item[none]) return false;
  if (smmAcquisitionBuyAdapter=="") return retrieve_item(quantity,it);
  int missing=max(0,quantity-item_amount(it));
- if (missing>0 && closet_amount(it)>0) take_closet(min(missing,closet_amount(it)),it);
+ // Captured: a refused transfer falls through to the next source and the
+ // final count, instead of aborting the caller.
+ boolean moved;
+ if (missing>0 && closet_amount(it)>0) moved=take_closet(min(missing,closet_amount(it)),it);
  missing=max(0,quantity-item_amount(it));
- if (missing>0 && can_interact() && storage_amount(it)>0) take_storage(min(missing,storage_amount(it)),it);
+ if (missing>0 && can_interact() && storage_amount(it)>0) moved=take_storage(min(missing,storage_amount(it)),it);
  missing=max(0,quantity-item_amount(it));
  if (missing>0 && it.tradeable) smmAcquisitionBuy(missing,it,0);
  return item_amount(it)>=quantity;
@@ -7618,11 +7621,24 @@ int roboEconomicsForLocation(location roboLo) {
 
 
 
+// The August Scepter skill for a day of the month. to_skill("Aug. 1") is
+// ambiguous (Aug. 1st, 10th to 19th, 31st) and returns none for days 1 to 3,
+// so match the full "Aug. <day><suffix>:" name.
+skill augustSkill(int day) {
+	if (day < 1 || day > 31) return $skill[none];
+	matcher name;
+	foreach sk in $skills[] {
+		name = create_matcher("^Aug\\. " + day + "(st|nd|rd|th):", sk.to_string());
+		if (name.find()) return sk;
+	}
+	return $skill[none];
+}
+
 boolean canAugustSkill(int day) {
 	boolean augSkillCast = ("_aug" + day + "Cast").get_property().to_boolean();
 	int augSkillsCast = "_augSkillsCast".get_property().to_int();
 	boolean augTodayCast = "_augTodayCast".get_property().to_boolean();
-    int todaysDate = today_to_string().substring(6).to_int();
+    int todaysDate = smmGameDate().substring(6).to_int(); // KoL's day, not this computer's
     assert(todaysDate > 0 && todaysDate < 32, "canAugustSkill: didn't get today's date!");
 
 	return (augSkillsCast < 5 && !augSkillCast) || (todaysDate == day && !augTodayCast);
@@ -11303,10 +11319,6 @@ boolean postAdventure() {
 		setSentientATMProgress(0);
 	}
 
-	// bug fix for feelNostalgicMonster, which doesn't seem to update
-	if (lastMonster != get_property("feelNostalgicMonster").to_monster()
-		&& isCopyable(lastMonster))
-		set_property("feelNostalgicMonster", lastMonster);
 	// bug fix for guyMadeOfBeesDefeated, which isn't always updated
 	if (item_amount($item[guy made of bee pollen]) >= 1 && !"guyMadeOfBeesDefeated".get_property().to_boolean()
 		&& user_confirm("we now have guy made of bee pollen in our inventory but guyMadeOfBeesDefeated is false, set it to true?", 60000, true))
@@ -11423,7 +11435,7 @@ boolean postAdventure() {
 		print("cold medicine cabinet is ready", "red");
 	if (!inRonin() && isColdMedicineWorkshed() && get_property("_coldMedicineConsults").to_int() >= 5 && !get_property("_workshedItemUsed").to_boolean())
 		print("cold medicine cabinet is EMPTY!", "red");
-	if (get_property("cursedMagnifyingGlassCount").to_int() >= 13 && get_property("_voidFreeFights").to_int() <= 5)
+	if (get_property("cursedMagnifyingGlassCount").to_int() >= 13 && get_property("_voidFreeFights").to_int() < 5)
 		print("cursed magnifying glass is ready", "red");
 	if (have_item($item[MayDay&trade; supply package]))
 		print("have MayDay™ supply package", "red");

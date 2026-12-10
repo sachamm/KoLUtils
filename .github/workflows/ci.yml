@@ -57,3 +57,6 @@ jobs:
           Invoke-WebRequest -Uri 'https://github.com/kolmafia/kolmafia/releases/download/r29508/KoLmafia-29508.jar' -OutFile $jar
           if ((Get-FileHash -LiteralPath $jar -Algorithm SHA256).Hash.ToLowerInvariant() -ne 'd602a91e24d3f40424653b07825fcc6f2bbbd33807d1eab08842363e0d6f40b7') { throw 'KoLmafia checksum mismatch' }
           ./tests/run-tests.ps1 -MafiaJar $jar
+          # The game date undoes the local zone offset: check it away from UTC too.
+          ./tests/run-tests.ps1 -MafiaJar $jar -TimeZone 'Pacific/Auckland'
+          ./tests/run-tests.ps1 -MafiaJar $jar -TimeZone 'Asia/Kathmandu'
