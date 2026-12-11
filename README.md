@@ -37,6 +37,11 @@ set commandLineNamespace =
 have to re-"using" them after resetting the name space)
 
 
+Goals
+----------------
+These utilities serve the goals in sachamm/KoL's [docs/aftercore-goals.md](https://github.com/sachamm/KoL/blob/main/docs/aftercore-goals.md): Meat and Museum rank, and completionism. A path that is not the best one for leaderboarding (Meat, Museum rank, or the fewest turns in an ascension) can still be worth taking when it serves another goal, such as completionism (Sacha, 2026-12-10). When such a path costs something, say what it costs and which goal it serves.
+
+
 Author
 ----------------
 Sacha Mallais (ingame: TQuilla #2771003)
