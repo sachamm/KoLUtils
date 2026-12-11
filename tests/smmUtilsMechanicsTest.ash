@@ -671,7 +671,43 @@ void testOrdinarySuppliedInputs() {
  check(!smmRPSolveRequiringGoals(actions,pools,holds,context,goals).valid,"the direct required-goal entrypoint shares supplied-input validation");
 }
 
+void testNativeMPPreparationPrices() {
+ SmmRPResource [string] pools;
+ pools["mp.current"]=new SmmRPResource("MP",100,true,"");
+ pools["route.mp"]=new SmmRPResource("route MP",100,true,"");
+ pools["bat.rest"]=new SmmRPResource("bat rests",3,true,"");
+ pools["mp.nuns"]=new SmmRPResource("nuns visits",3,true,"");
+ pools["mp.oscus"]=new SmmRPResource("soda",1,true,"");
+ SmmRPPrepPrice [string] prices;
+ prices["bat.rest"]=new SmmRPPrepPrice(1000000000,true);
+ prices["mp.nuns"]=new SmmRPPrepPrice(500000000,true);
+ prices["mp.oscus"]=new SmmRPPrepPrice(1,true);
+ SmmRPReservation [int] holds;
+ SmmRPNativeMPState state=new SmmRPNativeMPState(true,1500,true,true,true);
+ SmmRPPreparation [string] choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check((choices contains "bat-rest.1") && choices["bat-rest.1"].opportunity==1000000000,"one bat rest at the exact opportunity bound stays available");
+ check(!(choices contains "bat-rest.2") && !(choices contains "bat-rest.3"),"bat batches above the total opportunity bound are excluded");
+ check((choices contains "nuns-visit.2") && choices["nuns-visit.2"].opportunity==1000000000,"a nuns batch at the exact total opportunity bound stays available");
+ check(!(choices contains "nuns-visit.3"),"a nuns batch above the total opportunity bound is excluded");
+ SmmRPAction [string] actions;
+ actions["cast"]=smmRPNewAction("cast",1,100);
+ actions["cast"].costs["mp.current"]=250;
+ actions["cast"].costs["route.mp"]=250;
+ SmmRPPreparedPlan plan=smmRPSolvePrepared(actions,choices,pools,holds,new SmmRPContext("farm",100,false,0,10000));
+ check(plan.valid && plan.optimal && plan.economic==99 && count(plan.preparations)==1 && plan.preparations[0]=="oscus-soda","expensive unusable batches do not invalidate a cheaper independent soda forecast");
+ prices["bat.rest"].opportunity=500000001;
+ prices["mp.nuns"].opportunity=333333334;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check((choices contains "bat-rest.1") && !(choices contains "bat-rest.2"),"bat batches crossing the bound by two Meat remain excluded");
+ check((choices contains "nuns-visit.2") && !(choices contains "nuns-visit.3"),"nuns batches crossing the bound by two Meat remain excluded");
+ prices["bat.rest"].opportunity=0; prices["mp.nuns"].opportunity=0;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check((choices contains "bat-rest.3") && (choices contains "nuns-visit.3"),"explicitly free batches retain all available quantities");
+ check(pools["bat.rest"].remaining==3 && pools["mp.nuns"].remaining==3 && pools["mp.current"].remaining==100,"filtering price bounds leaves physical capacities unchanged");
+}
+
 void main() {
+ testNativeMPPreparationPrices();
  testNativeRouteMPCap();
  testOrdinarySuppliedInputs();
  testSausageCounterSnapshot();
