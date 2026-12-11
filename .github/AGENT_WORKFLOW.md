@@ -105,6 +105,15 @@ Only the current integration owner or an explicit user instruction authorizes
 merging; issue ownership by itself does not. The repository's `Auto-merge PRs` workflow is also authorized to merge eligible `sachamm`-authored PRs once CI, trusted review, and conversation resolution gates pass. Coordinator ownership can transfer
 through the pinned coordination issue; it is not a permanent agent assignment.
 
+Keep CI and review load low. Do not merge or rebase `main` into an open PR branch
+just because `main` moved: the `Auto-merge PRs` workflow brings one PR at a time up
+to date when it is next to merge, then waits for fresh CI and review. Update a
+branch yourself only to resolve a conflict or when the change needs newer `main`
+code. Merge by hand only when the workflow cannot (for example a PR that changes
+`.github/`), and only once `Repository CI` has passed and the `agent-review`
+status is success for the PR's current head commit against the current `main`,
+with no unresolved review threads.
+
 Use `Closes #N` only when the PR fully resolves that issue and required evidence
 is ready. If integration/manual verification or parent scope remains, use
 `Refs #N` and leave it open. After integration and required verification, record

@@ -11,6 +11,8 @@ on:
   # rewrite its own merge gate. The script never checks out or runs PR code.
   pull_request_target:
     types: [ready_for_review, unlabeled, edited]
+  schedule:
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       pr_number:
@@ -27,13 +29,16 @@ permissions:
 jobs:
   auto-merge:
     if: >-
+      github.event_name == 'schedule' ||
       (github.event_name == 'workflow_dispatch' &&
        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
       (github.event_name == 'workflow_run' &&
-       (github.event.workflow_run.event == 'pull_request' ||
+       ((github.event.workflow_run.event == 'pull_request' &&
+         (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure' ||
+          github.event.workflow_run.conclusion == 'timed_out')) ||
         ((github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
-         github.event.workflow_run.head_branch == 'main')) &&
-       github.event.workflow_run.conclusion == 'success') ||
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.conclusion == 'success'))) ||
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request != null &&
        ((github.event.comment.user.login == 'sachamm' &&
@@ -401,6 +406,102 @@ jobs:
                 }
               }
 
+              // A branch update requested onto the current base holds the slot until the base
+              // moves (normally when that PR merges) or that PR can no longer merge without a
+              // new push (failed CI, review findings, conflicts, a hold label). An update that
+              // has not landed holds it for 30 minutes; a landed one while CI and review are
+              // still under way, for up to two hours.
+              const BRANCH_UPDATE_SLOT_MS = 30 * 60 * 1000;
+              const BRANCH_UPDATE_SLOT_MAX_MS = 2 * 60 * 60 * 1000;
+              let branchUpdateSlot = null;
+              const prCommentsCache = new Map();
+              async function listPrComments(pullNumber) {
+                if (!prCommentsCache.has(pullNumber)) {
+                  prCommentsCache.set(pullNumber, await github.paginate(github.rest.issues.listComments, {
+                    owner, repo, issue_number: pullNumber, per_page: 100,
+                  }));
+                }
+                return prCommentsCache.get(pullNumber);
+              }
+              function currentBaseUpdateRequest(comments) {
+                const pattern = /<!--\s*agent-branch-update-request:v1\s+(\{[\s\S]*?\})\s*-->/;
+                // The newest request counts: a retried update must not be judged by an older one.
+                let newest = null;
+                for (const comment of comments) {
+                  if (comment.user?.login !== 'github-actions[bot]') continue;
+                  const marker = comment.body?.match(pattern);
+                  if (!marker) continue;
+                  try {
+                    const state = JSON.parse(marker[1]);
+                    const age = Date.now() - new Date(comment.created_at).getTime();
+                    if (state.base_ref === targetBase && state.base_sha === baseSha && age >= 0 && age < BRANCH_UPDATE_SLOT_MAX_MS &&
+                        (!newest || age < newest.ageMs)) {
+                      newest = { ...state, ageMs: age };
+                    }
+                  } catch { /* ignore malformed markers */ }
+                }
+                return newest;
+              }
+              async function slotHolderIsStuck(pullNumber, request, comments) {
+                const { data: holder } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
+                const labels = (holder.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+                if (holder.state !== 'open' || holder.draft || holder.base?.ref !== targetBase ||
+                    labels.some(name => holdLabels.has(name)) || holder.mergeable_state === 'dirty') return true;
+                // Until the update lands, the PR is still on its way to the front.
+                if (holder.head?.sha === request.commit_sha) return request.ageMs >= BRANCH_UPDATE_SLOT_MS;
+                const ciRuns = (await listRuns(holder.head.sha, 'pull_request')).filter(run =>
+                  isCiWorkflow(run) && run.head_sha === holder.head.sha && run.event === 'pull_request'
+                );
+                const ci = latestRun(ciRuns);
+                if (ci && ci.status === 'completed' && ci.conclusion !== 'success') return true;
+                if (!ci && request.ageMs >= BRANCH_UPDATE_SLOT_MS) return true;
+                const review = evaluateReviewComments(comments, {
+                  headSha: holder.head.sha, baseRef: targetBase, baseSha, agentReviewer, codexReviewer, core,
+                });
+                if (review.stickyFindings) return true;
+                // Green and reviewed but waiting on a person to resolve review threads: no push
+                // will move it, so it should not keep the others waiting.
+                if (ci?.status === 'completed' && review.ok && await getUnresolvedThreadCount(pullNumber) > 0) return true;
+                // A local review that errored out needs another wake-up to be retried; don't
+                // let it keep the other PRs waiting past the normal window.
+                const local = review.matchedReviews?.find(result => result.kind === 'agent-review-state' && result.channel === 'code');
+                return request.ageMs >= BRANCH_UPDATE_SLOT_MS && local?.state?.status === 'error';
+              }
+              // PRs already found to hold no live turn this run, so the scan stays linear.
+              const notSlotHolders = new Set();
+              // Set when a possible holder could not be checked: no update starts this run,
+              // not even for that PR itself once a later read of it succeeds.
+              let holderCheckFailed = false;
+              async function branchUpdateSlotHolder(pullNumber) {
+                if (holderCheckFailed) return -1;
+                if (branchUpdateSlot !== null) return branchUpdateSlot === pullNumber ? null : branchUpdateSlot;
+                for (const other of prNumbers) {
+                  if (other === pullNumber || notSlotHolders.has(other)) continue;
+                  try {
+                    const comments = await listPrComments(other);
+                    const request = currentBaseUpdateRequest(comments);
+                    if (!request) {
+                      notSlotHolders.add(other);
+                      continue;
+                    }
+                    if (await slotHolderIsStuck(other, request, comments)) {
+                      core.info(`PR #${other} was brought up to date but cannot merge without a new push; passing its turn on.`);
+                      notSlotHolders.add(other);
+                      continue;
+                    }
+                    branchUpdateSlot = other;
+                    return other;
+                  } catch (error) {
+                    // Fail closed: if a possible holder can't be checked, start no update this
+                    // run. The next wake-up (at most 15 minutes on hosted runners) retries.
+                    core.warning(`Could not read branch-update requests on PR #${other}: ${error.message}; starting no branch update this run.`);
+                    holderCheckFailed = true;
+                    return other;
+                  }
+                }
+                return null;
+              }
+
               async function requestBranchUpdate(pullNumber, headSha, getComments) {
                 // The dispatch token reaches agent-ops; its update-pr-branch workflow uses
                 // local gh USER auth, not GITHUB_TOKEN, so the update triggers PR CI/review.
@@ -411,6 +512,18 @@ jobs:
                 }
                 if (!dispatchToken) {
                   core.warning(`PR #${pullNumber} is behind ${targetBase} but AGENT_OPS_DISPATCH_TOKEN is not configured.`);
+                  return;
+                }
+                // Only one PR at a time is brought up to date with the base. Updating every
+                // behind PR after each merge reruns CI and review on all of them, although only
+                // one can merge next and the rest fall behind again.
+                const holder = await branchUpdateSlotHolder(pullNumber);
+                if (holder === -1) {
+                  core.info(`PR #${pullNumber}: no branch update this run; another PR's update state could not be checked.`);
+                  return;
+                }
+                if (holder) {
+                  core.info(`PR #${pullNumber}: waiting its turn; PR #${holder} is being brought up to date with ${targetBase}@${baseSha}.`);
                   return;
                 }
                 try {
@@ -433,13 +546,19 @@ jobs:
                   });
                   if (!res.ok) throw new Error(`HTTP ${res.status}`);
                   core.info(`Dispatched update-pr-branch for PR #${pullNumber} (head ${headSha}).`);
+                  // Claimed before the marker is posted: if posting fails, the next run sees no
+                  // holder and may start a second update. That costs one extra CI/review cycle.
+                  branchUpdateSlot = pullNumber;
+                  notSlotHolders.delete(pullNumber);
                   const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha });
-                  await github.rest.issues.createComment({
+                  const { data: posted } = await github.rest.issues.createComment({
                     owner,
                     repo,
                     issue_number: pullNumber,
                     body: `<!-- agent-branch-update-request:v1 ${state} -->\nBranch update requested for ${headSha} against ${targetBase}@${baseSha}.`,
-                  });
+                  }) || {};
+                  // Later reads in this run share the cached list; keep it in step.
+                  if (posted && prCommentsCache.has(pullNumber)) prCommentsCache.get(pullNumber).push(posted);
                 } catch (error) {
                   // Dispatch/lease failures must not prevent evaluation of other ready PRs.
                   core.warning(`Could not dispatch or record update-pr-branch for PR #${pullNumber}: ${error.message}`);
@@ -482,7 +601,7 @@ jobs:
                 }
               }
 
-              if (!['pull_request_target', 'issue_comment', 'workflow_run', 'workflow_dispatch'].includes(context.eventName)) return;
+              if (!['pull_request_target', 'issue_comment', 'workflow_run', 'workflow_dispatch', 'schedule'].includes(context.eventName)) return;
               // GitHub coalesces pending runs in a concurrency group. Every surviving wake-up
               // must cover the entire queue, including PRs whose individual event was replaced.
               // An explicit/event PR is a priority hint, never a restriction on the scan.
@@ -491,7 +610,9 @@ jobs:
               const openPrs = await github.paginate(github.rest.pulls.list, {
                 owner, repo, state: 'open', base: targetBase, per_page: 100,
               });
-              const prNumbers = openPrs.map(p => p.number).sort((a, b) => (b === priorityPr) - (a === priorityPr));
+              // Oldest first, so PRs take their turn at being updated and merged in order.
+              const prNumbers = openPrs.map(p => p.number)
+                .sort((a, b) => ((b === priorityPr) - (a === priorityPr)) || a - b);
 
               if (prNumbers.length === 0) {
                 core.info(`No matching open PRs targeting ${targetBase}.`);
@@ -562,14 +683,7 @@ jobs:
 
                 let cachedComments = null;
                 async function getComments() {
-                  if (!cachedComments) {
-                    cachedComments = await github.paginate(github.rest.issues.listComments, {
-                      owner,
-                      repo,
-                      issue_number: pr.number,
-                      per_page: 100,
-                    });
-                  }
+                  if (!cachedComments) cachedComments = await listPrComments(pr.number);
                   return cachedComments;
                 }
 
