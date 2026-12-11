@@ -425,6 +425,8 @@ jobs:
               }
               function currentBaseUpdateRequest(comments) {
                 const pattern = /<!--\s*agent-branch-update-request:v1\s+(\{[\s\S]*?\})\s*-->/;
+                // The newest request counts: a retried update must not be judged by an older one.
+                let newest = null;
                 for (const comment of comments) {
                   if (comment.user?.login !== 'github-actions[bot]') continue;
                   const marker = comment.body?.match(pattern);
@@ -432,12 +434,13 @@ jobs:
                   try {
                     const state = JSON.parse(marker[1]);
                     const age = Date.now() - new Date(comment.created_at).getTime();
-                    if (state.base_ref === targetBase && state.base_sha === baseSha && age >= 0 && age < BRANCH_UPDATE_SLOT_MAX_MS) {
-                      return { ...state, ageMs: age };
+                    if (state.base_ref === targetBase && state.base_sha === baseSha && age >= 0 && age < BRANCH_UPDATE_SLOT_MAX_MS &&
+                        (!newest || age < newest.ageMs)) {
+                      newest = { ...state, ageMs: age };
                     }
                   } catch { /* ignore malformed markers */ }
                 }
-                return null;
+                return newest;
               }
               async function slotHolderIsStuck(pullNumber, request, comments) {
                 const { data: holder } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
