@@ -498,6 +498,42 @@ void testSausageCounterSnapshot() {
      "the final known sausage use preserves other owners' holds");
 }
 
+void testNativeRouteMPCap() {
+ SmmRPResource [string] pools;
+ pools["mp.current"]=new SmmRPResource("MP",100,true,"");
+ pools["route.mp"]=new SmmRPResource("route MP",1000000000,true,"");
+ pools["mp.oscus"]=new SmmRPResource("soda",1,true,"");
+ pools["mp.battery"]=new SmmRPResource("battery",1,true,"");
+ SmmRPPrepPrice [string] prices;
+ prices["mp.oscus"]=new SmmRPPrepPrice(1,true);
+ prices["mp.battery"]=new SmmRPPrepPrice(1,true);
+ SmmRPReservation [int] holds;
+ SmmRPNativeMPState state=new SmmRPNativeMPState(true,1000000000,false,true);
+ SmmRPPreparation [string] choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==1000000000,"derived native route MP stays within the model's physical capacity bound");
+ SmmRPAction [string] actions;
+ actions["cast"]=smmRPNewAction("cast",1,100);
+ actions["cast"].costs["mp.current"]=250;
+ actions["cast"].costs["route.mp"]=250;
+ SmmRPContext context=new SmmRPContext("farm",100,false,0,10000);
+ SmmRPPreparedPlan plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.economic==99 && plan.allocation.quantity["cast"]==1,"large supported route allowances do not invalidate an otherwise feasible native soda forecast");
+ state.battery=true; actions["cast"].costs["mp.current"]=340; actions["cast"].costs["route.mp"]=340;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.economic==98 && count(plan.preparations)==2,"independent native restores compose at the bounded route cap without inventing extra physical MP");
+ check(pools["mp.current"].remaining==100 && pools["route.mp"].remaining==1000000000 && pools["mp.oscus"].remaining==1 && pools["mp.battery"].remaining==1,"bounded future caps leave input resources and daily charges unchanged");
+ pools["route.mp"].remaining=100;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==1000000000,"a derived route cap exactly at the limit is retained");
+ pools["route.mp"].remaining=99;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==999999999,"a derived route cap just below the limit keeps its exact value");
+ state.maxmp=1500; pools["route.mp"].remaining=40;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==1440 && choices["oscus-soda"].gains["mp.current"]==200 && choices["eternal-battery"].gains["mp.current"]==45,"ordinary route reserves and guaranteed source gains retain their existing contracts");
+}
+
 void testOrdinarySuppliedInputs() {
  SmmRPAction [string] actions; actions["work"]=smmRPNewAction("one physical unit per use",3,10);
  actions["work"].costs["turns.paid"]=1;
@@ -542,6 +578,7 @@ void testOrdinarySuppliedInputs() {
 }
 
 void main() {
+ testNativeRouteMPCap();
  testOrdinarySuppliedInputs();
  testSausageCounterSnapshot();
  testExpressCardPreparation();
