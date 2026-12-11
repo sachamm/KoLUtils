@@ -459,10 +459,13 @@ jobs:
                   headSha: holder.head.sha, baseRef: targetBase, baseSha, agentReviewer, codexReviewer, core,
                 });
                 if (review.stickyFindings) return true;
+                // Green and reviewed but waiting on a person to resolve review threads: no push
+                // will move it, so it should not keep the others waiting.
+                if (ci?.status === 'completed' && review.ok && await getUnresolvedThreadCount(pullNumber) > 0) return true;
                 // A local review that errored out needs another wake-up to be retried; don't
                 // let it keep the other PRs waiting past the normal window.
                 const local = review.matchedReviews?.find(result => result.kind === 'agent-review-state' && result.channel === 'code');
-                return request.ageMs >= BRANCH_UPDATE_SLOT_MS && local?.state.status === 'error';
+                return request.ageMs >= BRANCH_UPDATE_SLOT_MS && local?.state?.status === 'error';
               }
               // PRs already found to hold no live turn this run, so the scan stays linear.
               const notSlotHolders = new Set();
@@ -485,7 +488,11 @@ jobs:
                     branchUpdateSlot = other;
                     return other;
                   } catch (error) {
-                    core.warning(`Could not read branch-update requests on PR #${other}: ${error.message}`);
+                    // Fail closed: if a possible holder can't be checked, start no update this
+                    // run. The next wake-up (at most 15 minutes on hosted runners) retries.
+                    core.warning(`Could not read branch-update requests on PR #${other}: ${error.message}; starting no branch update this run.`);
+                    branchUpdateSlot = other;
+                    return other;
                   }
                 }
                 return null;
