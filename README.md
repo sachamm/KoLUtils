@@ -499,6 +499,10 @@ outside-block retained values and complete stable encounter forecasts must be
 supplied; no game actions or future capacity are invented. `smmBTNativeSource`
 reads supported native queue/type/duration/reset metadata. The main repository
 provides the read-only `resources banish-timeline` command and input schema.
+The native Asdon bumper waits for its existing banish to expire before another
+cast. Supplied sources may opt into the same rule with the appended
+`SmmBTSource.wait_for_expiry` flag; shorter constructors keep ordinary FIFO
+overwrite behavior.
 
 `smmRPMarginals` computes the loss from removing one unreserved unit by
 reoptimizing the whole competing plan. Economic and collection-objective deltas
@@ -585,6 +589,10 @@ stock is held rather than letting native recovery choose an unbounded batch.
 This is a boundary for cooperative repository calls, not arbitrary external
 scripts or KoLmafia's independent recovery. The current fixture passes 399
 checks on r29462 and r29502, including 20 recovery contract/scope cases.
+Owned MP recovery validates the raw `nunsVisits` counter against its native
+states `0` through `3` before allowing the free Nuns source. Missing, malformed,
+overflowing or out-of-range values exclude visits even when no planner hold
+exists; they cannot be converted into a fresh three-visit allowance.
 Cooperative consumption now requires finished inventory through the acquisition
 callback before entering native use/eat/drink/overdrink/chew. A refused buy cannot
 fall through to native sourcing. Zero quantities are refused. Magical sausages
