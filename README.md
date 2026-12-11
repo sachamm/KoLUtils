@@ -504,6 +504,11 @@ cast. Supplied sources may opt into the same rule with the appended
 `SmmBTSource.wait_for_expiry` flag; shorter constructors keep ordinary FIFO
 overwrite behavior.
 
+Supplied resource and reservation identifiers must be valid, and known physical
+capacity and hold amounts must stay between zero and one billion. Malformed
+inputs refuse before spendable-capacity arithmetic, so a negative hold cannot
+manufacture turns. Unknown optional capacity remains unavailable.
+
 `smmRPMarginals` computes the loss from removing one unreserved unit by
 reoptimizing the whole competing plan. Economic and collection-objective deltas
 are separate. Both searches must establish an optimum; incomplete competing

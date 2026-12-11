@@ -105,6 +105,12 @@ SmmBTPlan smmBTSolve(SmmBTSource [string] sources,SmmBTReward [monster] rewards,
  if (horizon<1 || horizon>100 || count(events)>24 || count(rewards)<2 || count(rewards)>100 || context.turn_value<0 || context.node_limit<1) {
   invalid.error="Invalid bounded timeline dimensions or context"; return invalid;
  }
+ foreach i, hold in reservations if (!smmRPIdentifier(hold.resource) || !smmRPIdentifier(hold.owner) || hold.units<0 || hold.units>1000000000) {
+  invalid.error="Invalid supplied timeline reservation"; return invalid;
+ }
+ foreach id, pool in resources if (!smmRPIdentifier(id) || (pool.known && (pool.remaining<0 || pool.remaining>1000000000))) {
+  invalid.error="Invalid supplied physical timeline capacity"; return invalid;
+ }
  boolean [string] permissions;
  foreach id, source in sources {
   if (!smmRPIdentifier(id) || !source.known || source.queue<1 || source.queue>10 || source.duration==0 || source.duration< -1
