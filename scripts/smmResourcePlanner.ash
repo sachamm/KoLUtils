@@ -198,16 +198,27 @@ boolean smmRPOwns(string kind, string name) {
     return false;
 }
 
-void smmRPPool(SmmRPResource [string] pools, string id, string label, string property,
-               int capacity, string mode, string kind, string source) {
+// ASH ints are signed 64-bit values. to_int() returns zero on positive overflow,
+// so validate the significant digits before conversion can invent a fresh day.
+boolean smmRPValidNativeCounter(string raw) {
+    matcher number=create_matcher("^0*([0-9]{1,19})$",raw);
+    if (!number.find()) return false;
+    string digits=number.group(1);
+    if (digits.length()<19) return true;
+    int prefix=digits.substring(0,18).to_int();
+    return prefix<922337203685477580 || (prefix==922337203685477580 && digits.substring(18).to_int()<=7);
+}
+
+// Supplied-value seam keeps native preference parsing testable while logged out.
+SmmRPResource smmRPPropertyResource(string label, string property, int capacity,
+                                  string mode, boolean propertyKnown, string raw) {
     SmmRPResource pool;
     pool.label = label;
-    pool.known = property_exists(property);
+    pool.known = propertyKnown;
     if (!pool.known) pool.reason = "unknown Mafia property " + property;
     else {
-        string raw = get_property(property);
         boolean valid = mode == "boolean" ? (raw == "true" || raw == "false")
-            : create_matcher("^[0-9]+$", raw).find();
+            : smmRPValidNativeCounter(raw);
         if (!valid) {
             pool.known = false;
             pool.reason = "invalid value for " + property;
@@ -217,6 +228,13 @@ void smmRPPool(SmmRPResource [string] pools, string id, string label, string pro
             else pool.remaining = mode == "balance" ? used : max(0, capacity - used);
         }
     }
+    return pool;
+}
+
+void smmRPPool(SmmRPResource [string] pools, string id, string label, string property,
+               int capacity, string mode, string kind, string source) {
+    SmmRPResource pool=smmRPPropertyResource(label,property,capacity,mode,
+        property_exists(property),get_property(property));
     if (!smmRPOwns(kind, source)) {
         pool.remaining = 0;
         pool.reason = "source unavailable in unrestricted aftercore: " + source;
