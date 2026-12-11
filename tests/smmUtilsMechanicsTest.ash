@@ -452,7 +452,44 @@ void testExpressCardPreparation() {
  check(count(smmRPNativePreparations(pools,prices,"farm",holds))==0,"the native adapter cannot prepare a logged-out character");
  check(item_amount(card)==inventoryBefore && get_property("expressCardUsed")==originalFlag && pools["mp.pyec"].remaining==1,"forecasts perform no card use acquisition zap or native counter/inventory mutation");
 }
+void testSausageCounterSnapshot() {
+ SmmRPResource [string] pools;
+ SmmRPResource fresh=smmRPSausageResource(true,true,"0");
+ check(fresh.known && fresh.remaining==23,"a known unused sausage counter exposes the normal daily allowance");
+ SmmRPResource partial=smmRPSausageResource(true,true,"7");
+ check(partial.known && partial.remaining==16,"used sausages reduce the remaining daily allowance");
+ SmmRPResource exhausted=smmRPSausageResource(true,true,"23");
+ check(exhausted.known && exhausted.remaining==0,"a spent sausage allowance remains known and exhausted");
+ SmmRPResource inactive=smmRPSausageResource(false,true,"0");
+ check(!inactive.known && inactive.remaining==0,"a logged-out snapshot cannot grant sausage uses");
+ SmmRPResource missing=smmRPSausageResource(true,false,"0");
+ check(!missing.known && missing.remaining==0,"an absent native sausage property cannot manufacture a fresh day");
+ int [string] costs; costs["food.sausage"]=1;
+ SmmRPReservation [int] holds;
+ SmmRPAction [string] actions;
+ actions["sausage"].limit=23; actions["sausage"].eligible=true; actions["sausage"].valued=true;
+ actions["sausage"].direct_meat=1; actions["sausage"].costs["food.sausage"]=1;
+ SmmRPContext context=new SmmRPContext("sausage.fixture",0,false,0,1000);
+ pools["food.sausage"]=fresh;
+ check(smmRPSolve(actions,pools,holds,context).quantity["sausage"]==23,
+     "normal sausage capacity remains usable by a modeled allocation");
+ string [int] invalidCounts={"","garbage","-1","1.5","24","2147483648","99999999999"," 1","1e1"};
+ foreach i, raw in invalidCounts {
+  pools["food.sausage"]=smmRPSausageResource(true,true,raw);
+  SmmRPPlan plan=smmRPSolve(actions,pools,holds,context);
+  check(!pools["food.sausage"].known && pools["food.sausage"].remaining==0
+      && plan.valid && plan.quantity["sausage"]==0,
+      "malformed sausage count '"+raw+"' cannot fund a modeled allocation");
+ }
+ pools["food.sausage"]=smmRPSausageResource(true,true,"22");
+ holds[0]=new SmmRPReservation("food.sausage","another.task",1);
+ check(smmRPAllowedUses(1,costs,"sausage.fixture",pools,holds)==0
+     && smmRPAllowedUses(1,costs,"another.task",pools,holds)==1,
+     "the final known sausage use preserves other owners' holds");
+}
+
 void main() {
+ testSausageCounterSnapshot();
  testExpressCardPreparation();
  testCinchRecovery();
  testNativeMPPreparations();

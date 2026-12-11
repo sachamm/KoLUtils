@@ -224,6 +224,20 @@ void smmRPPool(SmmRPResource [string] pools, string id, string label, string pro
     pools[id] = pool;
 }
 
+// Supplied snapshot seam: a missing/invalid daily count cannot grant fresh uses.
+SmmRPResource smmRPSausageResource(boolean active, boolean countKnown, string used) {
+    SmmRPResource pool; pool.label="Magical sausage daily uses";
+    if (!active) { pool.reason="no active character"; return pool; }
+    if (!countKnown) { pool.reason="unknown Mafia property _sausagesEaten"; return pool; }
+    // Native counts are bounded by the 23-use daily limit. Validate before
+    // conversion so malformed or overflowing text cannot become zero uses.
+    if (!create_matcher("^[0-9]{1,2}$",used).find() || used.to_int()>23) {
+        pool.reason="invalid value for _sausagesEaten"; return pool;
+    }
+    pool.known=true; pool.remaining=23-used.to_int();
+    return pool;
+}
+
 // Supplied snapshot seam: daily-flag parsing and physical ownership stay pure.
 SmmRPResource smmRPExpressCardResource(boolean active, boolean inventoryOwned, boolean flagKnown, string flag) {
     SmmRPResource pool; pool.label="Express Card daily charge";
@@ -321,7 +335,7 @@ SmmRPResource [string] smmRPLiveResources() {
     boolean active=my_id()>0;
     p["mp.current"]=new SmmRPResource("MP on hand",active ? max(0,my_mp()) : 0,active,active ? "" : "no active character");
     p["turns.paid"]=new SmmRPResource("Adventures on hand",active ? max(0,my_adventures()) : 0,active,active ? "" : "no active character");
-    p["food.sausage"]=new SmmRPResource("Magical sausage daily uses",active ? max(0,23-get_property("_sausagesEaten").to_int()) : 0,active,active ? "" : "no active character");
+    p["food.sausage"]=smmRPSausageResource(active,property_exists("_sausagesEaten"),get_property("_sausagesEaten"));
     p["organ.stomach"]=new SmmRPResource("Unfilled stomach",active ? max(0,fullness_limit()-my_fullness()) : 0,active,active ? "" : "no active character");
     p["organ.liver"]=new SmmRPResource("Unfilled liver",active ? max(0,inebriety_limit()-my_inebriety()) : 0,active,active ? "" : "no active character");
     p["organ.spleen"]=new SmmRPResource("Unfilled spleen",active ? max(0,spleen_limit()-my_spleen_use()) : 0,active,active ? "" : "no active character");
