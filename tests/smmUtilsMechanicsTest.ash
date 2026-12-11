@@ -142,6 +142,50 @@ void testRecoveryPolicy() {
  clear(smmRecoveryTestProperties);
  smmRecoveryPolicyTestMode=false;
 }
+void testBumperTimelineTiming() {
+ SmmBTSource [string] sources;
+ sources["bumper"]=smmBTNativeSource($skill[Asdon Martin: Spring-Loaded Front Bumper]);
+ SmmBTReward [monster] rewards;
+ rewards[$monster[fluffy bunny]]=new SmmBTReward(1,0,true);
+ rewards[$monster[dairy goat]]=new SmmBTReward(1,50,true);
+ rewards[$monster[spooky vampire]]=new SmmBTReward(1,100,true);
+ SmmBTEntry [int] initial;
+ initial[0]=new SmmBTEntry("bumper",$monster[spooky vampire],$phylum[none],3,-1,0,true);
+ SmmBTEvent [string] events;
+ events["early"]=new SmmBTEvent(0,"bumper",$monster[fluffy bunny],0,true);
+ events["early"].costs["asdon.fuel"]=50;
+ events["expired"]=new SmmBTEvent(3,"bumper",$monster[fluffy bunny],0,true);
+ events["expired"].costs["asdon.fuel"]=50;
+ SmmRPResource [string] pools;
+ pools[sources["bumper"].permission]=new SmmRPResource("source permission",1,true,"");
+ pools["asdon.fuel"]=new SmmRPResource("fuel",150,true,"");
+ pools["turns.paid"]=new SmmRPResource("paid horizon",40,true,"");
+ SmmRPReservation [int] holds;
+ SmmRPContext context=new SmmRPContext("bumper.timeline",0,false,0,10000);
+ SmmBTPlan plan=smmBTSolve(sources,rewards,initial,events,4,pools,holds,context);
+ check(plan.valid && plan.optimal && !plan.chosen["early"] && plan.chosen["expired"] && plan.value==25,"the native bumper waits for an active initial banish to expire instead of choosing a profitable unavailable overwrite");
+ check(initial[0].expires==3 && pools["asdon.fuel"].remaining==150,"native bumper timing forecasts leave initial records and physical fuel unchanged");
+ smmBTEvents["repeat"]=new SmmBTEvent(1,"bumper",$monster[dairy goat],0,true);
+ smmBTEvents["repeat"].costs["asdon.fuel"]=50;
+ smmBTEvents["recharged"]=new SmmBTEvent(30,"bumper",$monster[dairy goat],0,true);
+ smmBTEvents["recharged"].costs["asdon.fuel"]=50;
+ smmBTNextEntry=0;
+ SmmBTState state;
+ check(smmBTApply("early",0,state) && state.entries[0].expires==30,"a fresh native bumper casts immediately with its native thirty-turn expiry");
+ check(!smmBTApply("repeat",1,state),"a native bumper cannot cast again against a different target before its current banish expires");
+ check(state.spent["asdon.fuel"]==50 && count(state.sequence)==1 && count(state.entries)==1,"a refused bumper recast changes neither fuel, sequence nor FIFO entries");
+ check(smmBTApply("recharged",30,state) && state.spent["asdon.fuel"]==100 && count(state.sequence)==2,"the native bumper can cast again exactly at the prior banish expiry");
+ SmmBTSource ordinary=smmBTNativeSource($skill[Snokebomb]);
+ smmBTSources["bumper"]=ordinary; smmBTCapacity[ordinary.permission]=1;
+ SmmBTState overwrite;
+ overwrite.entries[0]=new SmmBTEntry("bumper",$monster[spooky vampire],$phylum[none],3,-1,0,true);
+ check(smmBTApply("early",0,overwrite) && overwrite.entries[0].target==$monster[fluffy bunny],"ordinary native FIFO sources can still overwrite active entries");
+ SmmBTSource legacy=new SmmBTSource(3,1,false,"banish.slot.fixture",true,true);
+ smmBTSources["bumper"]=legacy; smmBTCapacity[legacy.permission]=1;
+ SmmBTState supplied;
+ supplied.entries[0]=new SmmBTEntry("bumper",$monster[spooky vampire],$phylum[none],3,-1,0,true);
+ check(smmBTApply("early",0,supplied),"shorter supplied source constructors retain their existing overwrite behavior");
+}
 void testFundedPreparations() {
  SmmRPAction [string] actions; actions["cast"]=smmRPNewAction("enabled return",1,300);
  actions["cast"].costs["mp.current"]=10;
@@ -452,6 +496,56 @@ void testExpressCardPreparation() {
  check(count(smmRPNativePreparations(pools,prices,"farm",holds))==0,"the native adapter cannot prepare a logged-out character");
  check(item_amount(card)==inventoryBefore && get_property("expressCardUsed")==originalFlag && pools["mp.pyec"].remaining==1,"forecasts perform no card use acquisition zap or native counter/inventory mutation");
 }
+void testNativePropertyPoolParsing() {
+ SmmRPResource pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"0");
+ check(pool.known && pool.remaining==3,"a known unused generic native counter exposes its capacity");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"2");
+ check(pool.known && pool.remaining==1,"a partial generic native counter retains only its unused capacity");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"3");
+ check(pool.known && pool.remaining==0,"an exhausted native counter stays known with no capacity");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"4");
+ check(pool.known && pool.remaining==0,"a native used-count above capacity cannot manufacture uses");
+ pool=smmRPPropertyResource("fixture","native.balance",0,"balance",true,"12");
+ check(pool.known && pool.remaining==12,"native balance properties expose the recorded balance");
+ pool=smmRPPropertyResource("fixture","native.flag",1,"boolean",true,"false");
+ check(pool.known && pool.remaining==1,"a valid false native daily flag leaves one use");
+ pool=smmRPPropertyResource("fixture","native.flag",1,"boolean",true,"true");
+ check(pool.known && pool.remaining==0,"a valid true native daily flag records exhaustion");
+ pool=smmRPPropertyResource("fixture","native.flag",1,"boolean",true,"0");
+ check(!pool.known && pool.remaining==0,"numeric text cannot replace a native boolean flag");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",false,"0");
+ check(!pool.known && pool.remaining==0,"a missing generic native property cannot grant a fresh allowance");
+ string [int] invalidCounters={"","garbage","-1","1.5"," 1","1e1","true"};
+ foreach i, raw in invalidCounters {
+  pool=smmRPPropertyResource("fixture","native.used",3,"used",true,raw);
+  check(!pool.known && pool.remaining==0,"invalid generic native counter '"+raw+"' is unknown");
+ }
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"0002");
+ check(pool.known && pool.remaining==1,"leading zeroes preserve valid native integer counts");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"0000000000000000000000000000000");
+ check(pool.known && pool.remaining==3,"long zero-padded native counters still represent zero uses");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"9223372036854775807");
+ check(pool.known && pool.remaining==0,"the largest representable ASH count remains known and exhausted");
+ pool=smmRPPropertyResource("fixture","native.balance",0,"balance",true,"0009223372036854775807");
+ check(pool.known && pool.remaining==9223372036854775807,"leading zeroes do not shrink a representable native balance");
+ SmmRPResource [string] pools;
+ SmmRPAction [string] actions;
+ actions["use"]=smmRPNewAction("native daily use",1,10); actions["use"].costs["native"]=1;
+ SmmRPReservation [int] holds;
+ SmmRPContext context=new SmmRPContext("native.counter.fixture",0,false,0,100);
+ string [int] overflows={"9223372036854775808","18446744073709551616","999999999999999999999999999999999999999","0009223372036854775808"};
+ foreach i, raw in overflows {
+  pools["native"]=smmRPPropertyResource("fixture","native.used",3,"used",true,raw);
+  SmmRPPlan plan=smmRPSolve(actions,pools,holds,context);
+  check(!pools["native"].known && pools["native"].remaining==0 && plan.valid && plan.quantity["use"]==0,
+      "overflowing native used-count '"+raw+"' cannot fund a modeled action");
+  pool=smmRPPropertyResource("fixture","native.balance",0,"balance",true,raw);
+  check(!pool.known && pool.remaining==0,"overflowing native balance '"+raw+"' remains unknown");
+ }
+ smmRPPool(pools,"unavailable","fixture","_chestXRayUsed",3,"used","item","none");
+ check(pools["unavailable"].remaining==0,"an unavailable native source still exposes no spendable capacity");
+}
+
 void testSausageCounterSnapshot() {
  SmmRPResource [string] pools;
  SmmRPResource fresh=smmRPSausageResource(true,true,"0");
@@ -488,50 +582,42 @@ void testSausageCounterSnapshot() {
      "the final known sausage use preserves other owners' holds");
 }
 
-void testBumperTimelineTiming() {
- SmmBTSource [string] sources;
- sources["bumper"]=smmBTNativeSource($skill[Asdon Martin: Spring-Loaded Front Bumper]);
- SmmBTReward [monster] rewards;
- rewards[$monster[fluffy bunny]]=new SmmBTReward(1,0,true);
- rewards[$monster[dairy goat]]=new SmmBTReward(1,50,true);
- rewards[$monster[spooky vampire]]=new SmmBTReward(1,100,true);
- SmmBTEntry [int] initial;
- initial[0]=new SmmBTEntry("bumper",$monster[spooky vampire],$phylum[none],3,-1,0,true);
- SmmBTEvent [string] events;
- events["early"]=new SmmBTEvent(0,"bumper",$monster[fluffy bunny],0,true);
- events["early"].costs["asdon.fuel"]=50;
- events["expired"]=new SmmBTEvent(3,"bumper",$monster[fluffy bunny],0,true);
- events["expired"].costs["asdon.fuel"]=50;
+void testNativeRouteMPCap() {
  SmmRPResource [string] pools;
- pools[sources["bumper"].permission]=new SmmRPResource("source permission",1,true,"");
- pools["asdon.fuel"]=new SmmRPResource("fuel",150,true,"");
- pools["turns.paid"]=new SmmRPResource("paid horizon",40,true,"");
+ pools["mp.current"]=new SmmRPResource("MP",100,true,"");
+ pools["route.mp"]=new SmmRPResource("route MP",1000000000,true,"");
+ pools["mp.oscus"]=new SmmRPResource("soda",1,true,"");
+ pools["mp.battery"]=new SmmRPResource("battery",1,true,"");
+ SmmRPPrepPrice [string] prices;
+ prices["mp.oscus"]=new SmmRPPrepPrice(1,true);
+ prices["mp.battery"]=new SmmRPPrepPrice(1,true);
  SmmRPReservation [int] holds;
- SmmRPContext context=new SmmRPContext("bumper.timeline",0,false,0,10000);
- SmmBTPlan plan=smmBTSolve(sources,rewards,initial,events,4,pools,holds,context);
- check(plan.valid && plan.optimal && !plan.chosen["early"] && plan.chosen["expired"] && plan.value==25,"the native bumper waits for an active initial banish to expire instead of choosing a profitable unavailable overwrite");
- check(initial[0].expires==3 && pools["asdon.fuel"].remaining==150,"native bumper timing forecasts leave initial records and physical fuel unchanged");
- smmBTEvents["repeat"]=new SmmBTEvent(1,"bumper",$monster[dairy goat],0,true);
- smmBTEvents["repeat"].costs["asdon.fuel"]=50;
- smmBTEvents["recharged"]=new SmmBTEvent(30,"bumper",$monster[dairy goat],0,true);
- smmBTEvents["recharged"].costs["asdon.fuel"]=50;
- smmBTNextEntry=0;
- SmmBTState state;
- check(smmBTApply("early",0,state) && state.entries[0].expires==30,"a fresh native bumper casts immediately with its native thirty-turn expiry");
- check(!smmBTApply("repeat",1,state),"a native bumper cannot cast again against a different target before its current banish expires");
- check(state.spent["asdon.fuel"]==50 && count(state.sequence)==1 && count(state.entries)==1,"a refused bumper recast changes neither fuel, sequence nor FIFO entries");
- check(smmBTApply("recharged",30,state) && state.spent["asdon.fuel"]==100 && count(state.sequence)==2,"the native bumper can cast again exactly at the prior banish expiry");
- SmmBTSource ordinary=smmBTNativeSource($skill[Snokebomb]);
- smmBTSources["bumper"]=ordinary; smmBTCapacity[ordinary.permission]=1;
- SmmBTState overwrite;
- overwrite.entries[0]=new SmmBTEntry("bumper",$monster[spooky vampire],$phylum[none],3,-1,0,true);
- check(smmBTApply("early",0,overwrite) && overwrite.entries[0].target==$monster[fluffy bunny],"ordinary native FIFO sources can still overwrite active entries");
- SmmBTSource legacy=new SmmBTSource(3,1,false,"banish.slot.fixture",true,true);
- smmBTSources["bumper"]=legacy; smmBTCapacity[legacy.permission]=1;
- SmmBTState supplied;
- supplied.entries[0]=new SmmBTEntry("bumper",$monster[spooky vampire],$phylum[none],3,-1,0,true);
- check(smmBTApply("early",0,supplied),"shorter supplied source constructors retain their existing overwrite behavior");
+ SmmRPNativeMPState state=new SmmRPNativeMPState(true,1000000000,false,true);
+ SmmRPPreparation [string] choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==1000000000,"derived native route MP stays within the model's physical capacity bound");
+ SmmRPAction [string] actions;
+ actions["cast"]=smmRPNewAction("cast",1,100);
+ actions["cast"].costs["mp.current"]=250;
+ actions["cast"].costs["route.mp"]=250;
+ SmmRPContext context=new SmmRPContext("farm",100,false,0,10000);
+ SmmRPPreparedPlan plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.economic==99 && plan.allocation.quantity["cast"]==1,"large supported route allowances do not invalidate an otherwise feasible native soda forecast");
+ state.battery=true; actions["cast"].costs["mp.current"]=340; actions["cast"].costs["route.mp"]=340;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.economic==98 && count(plan.preparations)==2,"independent native restores compose at the bounded route cap without inventing extra physical MP");
+ check(pools["mp.current"].remaining==100 && pools["route.mp"].remaining==1000000000 && pools["mp.oscus"].remaining==1 && pools["mp.battery"].remaining==1,"bounded future caps leave input resources and daily charges unchanged");
+ pools["route.mp"].remaining=100;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==1000000000,"a derived route cap exactly at the limit is retained");
+ pools["route.mp"].remaining=99;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==999999999,"a derived route cap just below the limit keeps its exact value");
+ state.maxmp=1500; pools["route.mp"].remaining=40;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==1440 && choices["oscus-soda"].gains["mp.current"]==200 && choices["eternal-battery"].gains["mp.current"]==45,"ordinary route reserves and guaranteed source gains retain their existing contracts");
 }
+
 void testOrdinarySuppliedInputs() {
  SmmRPAction [string] actions; actions["work"]=smmRPNewAction("one physical unit per use",3,10);
  actions["work"].costs["turns.paid"]=1;
@@ -576,7 +662,7 @@ void testOrdinarySuppliedInputs() {
 }
 
 void main() {
- testBumperTimelineTiming();
+ testNativeRouteMPCap();
  testOrdinarySuppliedInputs();
  testSausageCounterSnapshot();
  testExpressCardPreparation();
@@ -584,6 +670,7 @@ void main() {
  testNativeMPPreparations();
  testRecoveryPolicy();
  testFundedPreparations();
+ testBumperTimelineTiming();
  SmmRPResource [string] aliasPools;
  string snoke=smmRPBanishSlot($skill[Snokebomb]);
  aliasPools[snoke]=new SmmRPResource("native permission",1,true,"");
@@ -1275,6 +1362,7 @@ void main() {
 	set_property("retryFailedNetworkRequests",retry);
 	smmExternalSave(""); smmExternalFileOverride="";
 	check(isHalloweenOn("","20261031") && isHalloweenOn("Halloween","20261030") && !isHalloweenOn("","20261030") && !isHalloweenOn("","20310310"),"Halloween is the KoL day's October 31 or KoL's own holiday, and no other date");
+	testNativePropertyPoolParsing();
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
 }

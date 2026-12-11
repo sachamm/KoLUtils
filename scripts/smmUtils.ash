@@ -11652,7 +11652,8 @@ SmmRPPreparation smmRPMPPreparation(string description,string pool,int quantity,
  preparation.description=description; preparation.order=order; preparation.known=true; preparation.opportunity=quantity*price;
  preparation.costs[pool]=quantity; preparation.gains["mp.current"]=quantity*restored; preparation.caps["mp.current"]=maxmp;
  if ((resources contains "route.mp") && resources["route.mp"].known) {
-  int cap=max(0,maxmp-resources["mp.current"].remaining+resources["route.mp"].remaining);
+  // Derived future allowances obey the same capacity bound as supplied pools.
+  int cap=max(0,min(1000000000,maxmp-resources["mp.current"].remaining+resources["route.mp"].remaining));
   if (cap>0) { preparation.gains["route.mp"]=quantity*restored; preparation.caps["route.mp"]=cap; }
  }
  return preparation;
