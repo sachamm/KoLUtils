@@ -452,6 +452,56 @@ void testExpressCardPreparation() {
  check(count(smmRPNativePreparations(pools,prices,"farm",holds))==0,"the native adapter cannot prepare a logged-out character");
  check(item_amount(card)==inventoryBefore && get_property("expressCardUsed")==originalFlag && pools["mp.pyec"].remaining==1,"forecasts perform no card use acquisition zap or native counter/inventory mutation");
 }
+void testNativePropertyPoolParsing() {
+ SmmRPResource pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"0");
+ check(pool.known && pool.remaining==3,"a known unused generic native counter exposes its capacity");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"2");
+ check(pool.known && pool.remaining==1,"a partial generic native counter retains only its unused capacity");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"3");
+ check(pool.known && pool.remaining==0,"an exhausted native counter stays known with no capacity");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"4");
+ check(pool.known && pool.remaining==0,"a native used-count above capacity cannot manufacture uses");
+ pool=smmRPPropertyResource("fixture","native.balance",0,"balance",true,"12");
+ check(pool.known && pool.remaining==12,"native balance properties expose the recorded balance");
+ pool=smmRPPropertyResource("fixture","native.flag",1,"boolean",true,"false");
+ check(pool.known && pool.remaining==1,"a valid false native daily flag leaves one use");
+ pool=smmRPPropertyResource("fixture","native.flag",1,"boolean",true,"true");
+ check(pool.known && pool.remaining==0,"a valid true native daily flag records exhaustion");
+ pool=smmRPPropertyResource("fixture","native.flag",1,"boolean",true,"0");
+ check(!pool.known && pool.remaining==0,"numeric text cannot replace a native boolean flag");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",false,"0");
+ check(!pool.known && pool.remaining==0,"a missing generic native property cannot grant a fresh allowance");
+ string [int] invalidCounters={"","garbage","-1","1.5"," 1","1e1","true"};
+ foreach i, raw in invalidCounters {
+  pool=smmRPPropertyResource("fixture","native.used",3,"used",true,raw);
+  check(!pool.known && pool.remaining==0,"invalid generic native counter '"+raw+"' is unknown");
+ }
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"0002");
+ check(pool.known && pool.remaining==1,"leading zeroes preserve valid native integer counts");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"0000000000000000000000000000000");
+ check(pool.known && pool.remaining==3,"long zero-padded native counters still represent zero uses");
+ pool=smmRPPropertyResource("fixture","native.used",3,"used",true,"9223372036854775807");
+ check(pool.known && pool.remaining==0,"the largest representable ASH count remains known and exhausted");
+ pool=smmRPPropertyResource("fixture","native.balance",0,"balance",true,"0009223372036854775807");
+ check(pool.known && pool.remaining==9223372036854775807,"leading zeroes do not shrink a representable native balance");
+ SmmRPResource [string] pools;
+ SmmRPAction [string] actions;
+ actions["use"]=smmRPNewAction("native daily use",1,10); actions["use"].costs["native"]=1;
+ SmmRPReservation [int] holds;
+ SmmRPContext context=new SmmRPContext("native.counter.fixture",0,false,0,100);
+ string [int] overflows={"9223372036854775808","18446744073709551616","999999999999999999999999999999999999999","0009223372036854775808"};
+ foreach i, raw in overflows {
+  pools["native"]=smmRPPropertyResource("fixture","native.used",3,"used",true,raw);
+  SmmRPPlan plan=smmRPSolve(actions,pools,holds,context);
+  check(!pools["native"].known && pools["native"].remaining==0 && plan.valid && plan.quantity["use"]==0,
+      "overflowing native used-count '"+raw+"' cannot fund a modeled action");
+  pool=smmRPPropertyResource("fixture","native.balance",0,"balance",true,raw);
+  check(!pool.known && pool.remaining==0,"overflowing native balance '"+raw+"' remains unknown");
+ }
+ smmRPPool(pools,"unavailable","fixture","_chestXRayUsed",3,"used","item","none");
+ check(pools["unavailable"].remaining==0,"an unavailable native source still exposes no spendable capacity");
+}
+
 void testSausageCounterSnapshot() {
  SmmRPResource [string] pools;
  SmmRPResource fresh=smmRPSausageResource(true,true,"0");
@@ -1303,6 +1353,7 @@ void main() {
 	set_property("retryFailedNetworkRequests",retry);
 	smmExternalSave(""); smmExternalFileOverride="";
 	check(isHalloweenOn("","20261031") && isHalloweenOn("Halloween","20261030") && !isHalloweenOn("","20261030") && !isHalloweenOn("","20310310"),"Halloween is the KoL day's October 31 or KoL's own holiday, and no other date");
+	testNativePropertyPoolParsing();
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
 }
