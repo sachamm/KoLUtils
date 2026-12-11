@@ -30,10 +30,11 @@ jobs:
       (github.event_name == 'workflow_dispatch' &&
        github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) ||
       (github.event_name == 'workflow_run' &&
-       (github.event.workflow_run.event == 'pull_request' ||
+       ((github.event.workflow_run.event == 'pull_request' &&
+         (github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')) ||
         ((github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
-         github.event.workflow_run.head_branch == 'main')) &&
-       github.event.workflow_run.conclusion == 'success') ||
+         github.event.workflow_run.head_branch == 'main' &&
+         github.event.workflow_run.conclusion == 'success'))) ||
       (github.event_name == 'issue_comment' &&
        github.event.issue.pull_request != null &&
        ((github.event.comment.user.login == 'sachamm' &&
@@ -402,8 +403,8 @@ jobs:
               }
 
               // A branch update requested onto the current base holds the slot until the base
-              // moves (normally when that PR merges) or the window ends, so a PR whose update
-              // fails or whose review finds problems cannot hold up the others for long.
+              // moves (normally when that PR merges), the window ends, or that PR can no longer
+              // merge without a new push (failed CI, review findings, conflicts, a hold label).
               const BRANCH_UPDATE_SLOT_MS = 30 * 60 * 1000;
               let branchUpdateSlot = null;
               const prCommentsCache = new Map();
@@ -415,28 +416,51 @@ jobs:
                 }
                 return prCommentsCache.get(pullNumber);
               }
-              function hasCurrentBaseUpdateRequest(comments) {
+              function currentBaseUpdateRequest(comments) {
                 const pattern = /<!--\s*agent-branch-update-request:v1\s+(\{[\s\S]*?\})\s*-->/;
-                return comments.some(comment => {
-                  if (comment.user?.login !== 'github-actions[bot]') return false;
+                for (const comment of comments) {
+                  if (comment.user?.login !== 'github-actions[bot]') continue;
                   const marker = comment.body?.match(pattern);
-                  if (!marker) return false;
+                  if (!marker) continue;
                   try {
                     const state = JSON.parse(marker[1]);
                     const age = Date.now() - new Date(comment.created_at).getTime();
-                    return state.base_ref === targetBase && state.base_sha === baseSha && age >= 0 && age < BRANCH_UPDATE_SLOT_MS;
-                  } catch { return false; }
+                    if (state.base_ref === targetBase && state.base_sha === baseSha && age >= 0 && age < BRANCH_UPDATE_SLOT_MS) return state;
+                  } catch { /* ignore malformed markers */ }
+                }
+                return null;
+              }
+              async function slotHolderIsStuck(pullNumber, request, comments) {
+                const { data: holder } = await github.rest.pulls.get({ owner, repo, pull_number: pullNumber });
+                const labels = (holder.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+                if (holder.state !== 'open' || holder.draft || holder.base?.ref !== targetBase ||
+                    labels.some(name => holdLabels.has(name)) || holder.mergeable_state === 'dirty') return true;
+                // Until the update lands, the PR is still on its way to the front.
+                if (holder.head?.sha === request.commit_sha) return false;
+                const ciRuns = (await listRuns(holder.head.sha, 'pull_request')).filter(run =>
+                  isCiWorkflow(run) && run.head_sha === holder.head.sha && run.event === 'pull_request'
+                );
+                const ci = latestRun(ciRuns);
+                if (ci && ci.status === 'completed' && ci.conclusion !== 'success') return true;
+                const review = evaluateReviewComments(comments, {
+                  headSha: holder.head.sha, baseRef: targetBase, baseSha, agentReviewer, codexReviewer, core,
                 });
+                return Boolean(review.stickyFindings);
               }
               async function branchUpdateSlotHolder(pullNumber) {
                 if (branchUpdateSlot !== null) return branchUpdateSlot === pullNumber ? null : branchUpdateSlot;
                 for (const other of prNumbers) {
                   if (other === pullNumber) continue;
                   try {
-                    if (hasCurrentBaseUpdateRequest(await listPrComments(other))) {
-                      branchUpdateSlot = other;
-                      return other;
+                    const comments = await listPrComments(other);
+                    const request = currentBaseUpdateRequest(comments);
+                    if (!request) continue;
+                    if (await slotHolderIsStuck(other, request, comments)) {
+                      core.info(`PR #${other} was brought up to date but cannot merge without a new push; passing its turn on.`);
+                      continue;
                     }
+                    branchUpdateSlot = other;
+                    return other;
                   } catch (error) {
                     core.warning(`Could not read branch-update requests on PR #${other}: ${error.message}`);
                   }
