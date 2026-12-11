@@ -452,7 +452,53 @@ void testExpressCardPreparation() {
  check(count(smmRPNativePreparations(pools,prices,"farm",holds))==0,"the native adapter cannot prepare a logged-out character");
  check(item_amount(card)==inventoryBefore && get_property("expressCardUsed")==originalFlag && pools["mp.pyec"].remaining==1,"forecasts perform no card use acquisition zap or native counter/inventory mutation");
 }
+void testBanishAliasAllocation() {
+ string native=smmRPBanishSlot($skill[Snokebomb]);
+ string legacy="banish.snokebomb";
+ SmmRPResource [string] pools;
+ pools[native]=new SmmRPResource("native overwrite permission",1,true,"");
+ pools[legacy]=new SmmRPResource("legacy overwrite permission",1,true,"");
+ SmmRPAction [string] actions;
+ actions["native"]=smmRPNewAction("native contender",1,100);
+ actions["native"].costs[native]=1;
+ actions["legacy"]=smmRPNewAction("legacy contender",1,90);
+ actions["legacy"].costs[legacy]=1;
+ SmmRPReservation [int] holds;
+ SmmRPContext context=new SmmRPContext("alias.fixture",0,false,0,1000);
+ SmmRPPlan plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.valid && plan.quantity["native"]==1 && plan.quantity["legacy"]==0 && plan.economic_value==100,"alias and native spelling compete for the same single overwrite permission");
+ check(pools[native].remaining==1 && pools[legacy].remaining==1 && actions["legacy"].costs[legacy]==1,"alias normalization does not mutate supplied capacities or action costs");
+ actions["native"].costs[legacy]=1;
+ remove actions["legacy"];
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.quantity["native"]==0,"a mixed-spelling cost map cannot book the same permission twice");
+ remove actions["native"].costs[legacy];
+ remove pools[native];
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.quantity["native"]==1,"a canonical action can use a snapshot supplied through its legacy alias");
+ pools[native]=new SmmRPResource("native overwrite permission",1,true,"");
+ remove pools[legacy];
+ actions["legacy"]=smmRPNewAction("legacy contender",1,90);
+ actions["legacy"].costs[legacy]=1;
+ remove actions["native"];
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.quantity["legacy"]==1,"a legacy action can use a snapshot supplied through the canonical permission");
+ pools[legacy]=new SmmRPResource("exhausted alias",0,true,"");
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.quantity["legacy"]==0 && smmRPSpendable(native,"alias.fixture",pools,holds)==0,"conflicting alias capacities use the conservative shared balance");
+ pools[legacy]=new SmmRPResource("unknown alias",1,false,"fixture unknown");
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.quantity["legacy"]==0 && smmRPSpendable(native,"alias.fixture",pools,holds)==0,"an unknown alias cannot be bypassed through a known native capacity");
+ pools[legacy].known=true;
+ holds[0]=new SmmRPReservation(native,"other.owner",1);
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.quantity["legacy"]==0,"shared allocation continues to honor holds recorded under the other spelling");
+ holds[0].owner=context.owner;
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.quantity["legacy"]==1,"the owner can allocate its own shared overwrite permission");
+}
 void main() {
+ testBanishAliasAllocation();
  testExpressCardPreparation();
  testCinchRecovery();
  testNativeMPPreparations();

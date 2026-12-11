@@ -171,8 +171,21 @@ int smmRPReservedForOthers(string resource, string owner, SmmRPReservation [int]
 
 int smmRPSpendable(string resource, string owner, SmmRPResource [string] resources,
                    SmmRPReservation [int] entries) {
-    if (!(resources contains resource) || !resources[resource].known) return 0;
-    return max(0, resources[resource].remaining - smmRPReservedForOthers(resource, owner, entries));
+    string key=smmRPResourceKey(resource);
+    if (!key.starts_with("banish.slot.")) {
+        if (!(resources contains resource) || !resources[resource].known) return 0;
+        return max(0,resources[resource].remaining-smmRPReservedForOthers(resource,owner,entries));
+    }
+    // Aliases describe one physical permission; disagreement cannot add capacity.
+    int remaining;
+    boolean found;
+    foreach id, pool in resources if (smmRPResourceKey(id)==key) {
+        if (!pool.known) return 0;
+        remaining=found ? min(remaining,pool.remaining) : pool.remaining;
+        found=true;
+    }
+    if (!found) return 0;
+    return max(0,remaining-smmRPReservedForOthers(key,owner,entries));
 }
 
 // Pure snapshots: never refresh, pull, acquire, maximize or query the Mall here.
@@ -518,11 +531,23 @@ SmmRPPlan smmRPSolveRequiringGoals(SmmRPAction [string] actions, SmmRPResource [
         smmRPSearchBest.valid = false; smmRPSearchBest.error = "invalid planning context";
         return smmRPSearchBest;
     }
-    foreach resource, pool in resources smmRPSearchRemaining[resource] = smmRPSpendable(resource, context.owner, resources, reservations);
+    boolean [string] knownResources;
+    foreach resource, pool in resources {
+        string key=smmRPResourceKey(resource);
+        knownResources[key]=(!(knownResources contains key) || knownResources[key]) && pool.known;
+        smmRPSearchRemaining[key]=smmRPSpendable(resource,context.owner,resources,reservations);
+    }
     smmRPSearchRemaining["budget.collection"] = context.collection_budget;
     foreach id, original in actions {
         SmmRPAction action = smmRPCloneAction(original);
         string reason;
+        int [string] canonicalCosts;
+        foreach resource, cost in action.costs {
+            string key=smmRPResourceKey(resource);
+            if (canonicalCosts contains key) reason="duplicate aliases for resource: "+key;
+            canonicalCosts[key]=cost;
+        }
+        action.costs=canonicalCosts;
         if (!smmRPIdentifier(id)) reason = "invalid action ID";
         else if (!action.eligible) reason = action.unavailable_reason == "" ? "ineligible" : action.unavailable_reason;
         else if (!action.valued) reason = action.unavailable_reason == "" ? "value not supplied" : action.unavailable_reason;
@@ -549,7 +574,7 @@ SmmRPPlan smmRPSolveRequiringGoals(SmmRPAction [string] actions, SmmRPResource [
             if (resource == "budget.collection" && action.goal == "") {
                 reason = "collection budget is reserved for goal actions"; break;
             }
-            if (resource != "budget.collection" && (!(resources contains resource) || !resources[resource].known)) {
+            if (resource != "budget.collection" && !knownResources[resource]) {
                 reason = "unknown resource: " + resource; break;
             }
             if (smmRPSearchRemaining[resource] < cost) {
@@ -614,7 +639,7 @@ boolean smmRPReservePlan(SmmRPPlan plan, SmmRPAction [string] actions,
     int [string] demand;
     foreach id, q in plan.quantity foreach pool, cost in actions[id].costs {
         if (pool == "carrier.free" || pool == "budget.collection") continue;
-        demand[pool] += q*cost;
+        demand[smmRPResourceKey(pool)] += q*cost;
     }
     SmmRPReservation [int] updated;
     foreach i, e in entries if (e.owner != context.owner) updated[count(updated)]=e;

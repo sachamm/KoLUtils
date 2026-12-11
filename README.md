@@ -546,6 +546,11 @@ The integrated planner accepts named banish hold pools as aliases of the native
 the entire source from another owner; native FIFO queue positions are not
 independent reservable objects. Skill costs use the canonical permission once.
 The integrated mechanics fixture passes 354 checks on both supported revisions.
+Allocation also treats named banish pools and their native slot names as one
+capacity. Competing actions cannot allocate it twice through different spellings;
+duplicate spellings within one action are refused. Supplied alias snapshots use
+the lowest known capacity, and any unknown alias keeps that permission unavailable.
+Plan reservations are recorded under the canonical native slot name.
 `smmRPSolveFundedPrepared` extends staged forecasts to explicit cash and paid-turn
 setup, keeping the original free-only entrypoint strict. A paid preparation
 needs known existing `meat.current`, separately funded `budget.setup`, and paid
