@@ -6120,11 +6120,20 @@ boolean canBreatheWater() {
 }
 
 
+// The Robortender breathes water for the rest of the day once it has drunk a
+// low tide martini or a Bloody Nora (KoL wiki, Underwater; Sacha, 2026-12-11).
+// roboDrinks is KoLmafia's _roboDrinks list.
+boolean robortenderBreathesWater(string roboDrinks) {
+	string drinks = roboDrinks.to_lower_case();
+	return drinks.contains_text("low tide martini") || drinks.contains_text("bloody nora");
+}
+
 int familiarBreatheWaterTurns(familiar companion) {
 	// KoLmafia's familiar data (type "underwater") says which familiars breathe
 	// water. A hand-written list here wrongly had the Robortender: on 2026-12-11
 	// KoL refused An Octopus's Garden ("Wudolph wouldn't be able to breathe!").
 	if (companion == $familiar[none] || companion.underwater) return kMaxInt; // no familiar has nothing to drown
+	if (companion == $familiar[Robortender] && robortenderBreathesWater(get_property("_roboDrinks"))) return kMaxInt;
 
 	// Familiar gear with KoLmafia's "Underwater Familiar" modifier.
 	switch (familiar_equipped_equipment(companion)) {
