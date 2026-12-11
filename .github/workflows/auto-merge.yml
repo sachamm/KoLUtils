@@ -469,7 +469,11 @@ jobs:
               }
               // PRs already found to hold no live turn this run, so the scan stays linear.
               const notSlotHolders = new Set();
+              // Set when a possible holder could not be checked: no update starts this run,
+              // not even for that PR itself once a later read of it succeeds.
+              let holderCheckFailed = false;
               async function branchUpdateSlotHolder(pullNumber) {
+                if (holderCheckFailed) return -1;
                 if (branchUpdateSlot !== null) return branchUpdateSlot === pullNumber ? null : branchUpdateSlot;
                 for (const other of prNumbers) {
                   if (other === pullNumber || notSlotHolders.has(other)) continue;
@@ -491,7 +495,7 @@ jobs:
                     // Fail closed: if a possible holder can't be checked, start no update this
                     // run. The next wake-up (at most 15 minutes on hosted runners) retries.
                     core.warning(`Could not read branch-update requests on PR #${other}: ${error.message}; starting no branch update this run.`);
-                    branchUpdateSlot = other;
+                    holderCheckFailed = true;
                     return other;
                   }
                 }
@@ -514,6 +518,10 @@ jobs:
                 // behind PR after each merge reruns CI and review on all of them, although only
                 // one can merge next and the rest fall behind again.
                 const holder = await branchUpdateSlotHolder(pullNumber);
+                if (holder === -1) {
+                  core.info(`PR #${pullNumber}: no branch update this run; another PR's update state could not be checked.`);
+                  return;
+                }
                 if (holder) {
                   core.info(`PR #${pullNumber}: waiting its turn; PR #${holder} is being brought up to date with ${targetBase}@${baseSha}.`);
                   return;
