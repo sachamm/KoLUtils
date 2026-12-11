@@ -654,6 +654,7 @@ void main() {
  check(smmRPAllowedUses(1,smmRPItemCosts($item[magical sausage]),"diet",foodPools,foodHolds)==0,"unknown sausage capacity cannot satisfy another owner's hold");
  check(familiarBreatheWaterTurns($familiar[Barrrnacle])==kMaxInt && familiarBreatheWaterTurns($familiar[Red-Nosed Snapper])==kMaxInt,"intrinsic underwater familiars retain a full-horizon breathing guarantee");
  check(familiarBreatheWaterTurns($familiar[Robortender])==0,"the Robortender cannot breathe underwater (KoL refused An Octopus's Garden, 2026-12-11)");
+ check(robortenderBreathesWater("Newark,Bloody Nora") && robortenderBreathesWater("low tide martini") && !robortenderBreathesWater("Newark,drive-by shooting") && !robortenderBreathesWater(""),"a low tide martini or a Bloody Nora lets the Robortender breathe water");
  check(familiarBreatheWaterTurns($familiar[none])==kMaxInt,"no familiar never blocks an underwater zone");
  check(familiarBreatheWaterTurns($familiar[Cat Burglar])==0,"a land familiar without gear or a familiar-breathing effect cannot breathe underwater");
  SmmRPBanishNeed [string] needs;
