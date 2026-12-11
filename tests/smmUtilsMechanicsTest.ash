@@ -152,6 +152,50 @@ void testRecoveryPolicy() {
  clear(smmRecoveryTestProperties);
  smmRecoveryPolicyTestMode=false;
 }
+void testBumperTimelineTiming() {
+ SmmBTSource [string] sources;
+ sources["bumper"]=smmBTNativeSource($skill[Asdon Martin: Spring-Loaded Front Bumper]);
+ SmmBTReward [monster] rewards;
+ rewards[$monster[fluffy bunny]]=new SmmBTReward(1,0,true);
+ rewards[$monster[dairy goat]]=new SmmBTReward(1,50,true);
+ rewards[$monster[spooky vampire]]=new SmmBTReward(1,100,true);
+ SmmBTEntry [int] initial;
+ initial[0]=new SmmBTEntry("bumper",$monster[spooky vampire],$phylum[none],3,-1,0,true);
+ SmmBTEvent [string] events;
+ events["early"]=new SmmBTEvent(0,"bumper",$monster[fluffy bunny],0,true);
+ events["early"].costs["asdon.fuel"]=50;
+ events["expired"]=new SmmBTEvent(3,"bumper",$monster[fluffy bunny],0,true);
+ events["expired"].costs["asdon.fuel"]=50;
+ SmmRPResource [string] pools;
+ pools[sources["bumper"].permission]=new SmmRPResource("source permission",1,true,"");
+ pools["asdon.fuel"]=new SmmRPResource("fuel",150,true,"");
+ pools["turns.paid"]=new SmmRPResource("paid horizon",40,true,"");
+ SmmRPReservation [int] holds;
+ SmmRPContext context=new SmmRPContext("bumper.timeline",0,false,0,10000);
+ SmmBTPlan plan=smmBTSolve(sources,rewards,initial,events,4,pools,holds,context);
+ check(plan.valid && plan.optimal && !plan.chosen["early"] && plan.chosen["expired"] && plan.value==25,"the native bumper waits for an active initial banish to expire instead of choosing a profitable unavailable overwrite");
+ check(initial[0].expires==3 && pools["asdon.fuel"].remaining==150,"native bumper timing forecasts leave initial records and physical fuel unchanged");
+ smmBTEvents["repeat"]=new SmmBTEvent(1,"bumper",$monster[dairy goat],0,true);
+ smmBTEvents["repeat"].costs["asdon.fuel"]=50;
+ smmBTEvents["recharged"]=new SmmBTEvent(30,"bumper",$monster[dairy goat],0,true);
+ smmBTEvents["recharged"].costs["asdon.fuel"]=50;
+ smmBTNextEntry=0;
+ SmmBTState state;
+ check(smmBTApply("early",0,state) && state.entries[0].expires==30,"a fresh native bumper casts immediately with its native thirty-turn expiry");
+ check(!smmBTApply("repeat",1,state),"a native bumper cannot cast again against a different target before its current banish expires");
+ check(state.spent["asdon.fuel"]==50 && count(state.sequence)==1 && count(state.entries)==1,"a refused bumper recast changes neither fuel, sequence nor FIFO entries");
+ check(smmBTApply("recharged",30,state) && state.spent["asdon.fuel"]==100 && count(state.sequence)==2,"the native bumper can cast again exactly at the prior banish expiry");
+ SmmBTSource ordinary=smmBTNativeSource($skill[Snokebomb]);
+ smmBTSources["bumper"]=ordinary; smmBTCapacity[ordinary.permission]=1;
+ SmmBTState overwrite;
+ overwrite.entries[0]=new SmmBTEntry("bumper",$monster[spooky vampire],$phylum[none],3,-1,0,true);
+ check(smmBTApply("early",0,overwrite) && overwrite.entries[0].target==$monster[fluffy bunny],"ordinary native FIFO sources can still overwrite active entries");
+ SmmBTSource legacy=new SmmBTSource(3,1,false,"banish.slot.fixture",true,true);
+ smmBTSources["bumper"]=legacy; smmBTCapacity[legacy.permission]=1;
+ SmmBTState supplied;
+ supplied.entries[0]=new SmmBTEntry("bumper",$monster[spooky vampire],$phylum[none],3,-1,0,true);
+ check(smmBTApply("early",0,supplied),"shorter supplied source constructors retain their existing overwrite behavior");
+}
 void testFundedPreparations() {
  SmmRPAction [string] actions; actions["cast"]=smmRPNewAction("enabled return",1,300);
  actions["cast"].costs["mp.current"]=10;
@@ -672,6 +716,7 @@ void main() {
  testNativeMPPreparations();
  testRecoveryPolicy();
  testFundedPreparations();
+ testBumperTimelineTiming();
  SmmRPResource [string] aliasPools;
  string snoke=smmRPBanishSlot($skill[Snokebomb]);
  aliasPools[snoke]=new SmmRPResource("native permission",1,true,"");
