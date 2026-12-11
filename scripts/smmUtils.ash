@@ -6121,27 +6121,10 @@ boolean canBreatheWater() {
 
 
 int familiarBreatheWaterTurns(familiar companion) {
-	switch (companion) {
-		case $familiar[Barrrnacle]:
-		case $familiar[Emo Squid]:
-		case $familiar[Cuddlefish]:
-		case $familiar[Imitation Crab]:
-		case $familiar[Magic Dragonfish]:
-		case $familiar[Midget Clownfish]:
-		case $familiar[Rock Lobster]:
-		case $familiar[Urchin Urchin]:
-		case $familiar[Grouper Groupie]:
-		case $familiar[Squamous Gibberer]:
-		case $familiar[Dancing Frog]:
-		case $familiar[Reagnimated Gnome]:
-		case $familiar[Adorable Space Buddy]:
-		case $familiar[Space Jellyfish]:
-		case $familiar[Robortender]:
-		case $familiar[God Lobster]:
-		case $familiar[Red-nosed Snapper]:
-		case $familiar[none]: // no familiar has nothing to drown
-			return kMaxInt;
-	}
+	// KoLmafia's familiar data (type "underwater") says which familiars breathe
+	// water. A hand-written list here wrongly had the Robortender: on 2026-12-11
+	// KoL refused An Octopus's Garden ("Wudolph wouldn't be able to breathe!").
+	if (companion == $familiar[none] || companion.underwater) return kMaxInt; // no familiar has nothing to drown
 
 	// Familiar gear with KoLmafia's "Underwater Familiar" modifier.
 	switch (familiar_equipped_equipment(companion)) {
