@@ -497,8 +497,163 @@ void testBanishAliasAllocation() {
  plan=smmRPSolve(actions,pools,holds,context);
  check(plan.quantity["legacy"]==1,"the owner can allocate its own shared overwrite permission");
 }
+void testBanishAliasReview() {
+ SmmRPResource [string] liveSlots;
+ smmRPBanishSlots(liveSlots,true,true);
+ string hammer=smmRPBanishSlot($skill[Reflex Hammer]);
+ string heart=smmRPResourceKey("banish.heartstone");
+ check(liveSlots[hammer].known && liveSlots[hammer].remaining==1 && liveSlots["banish.hammer"].known && liveSlots["banish.hammer"].remaining==1,"unequipped granting skills do not remove ownership of a reusable banish overwrite permission");
+ check(liveSlots[heart].remaining==1 && liveSlots["banish.heartstone"].remaining==1,"Heartstone aliases retain the same reusable permission independent of current skill availability");
+ SmmRPReservation [int] holds;
+ check(smmRPSpendable(hammer,"alias.review",liveSlots,holds)==1,"the canonical permission remains reservable while granting equipment is inactive");
+ holds[0]=new SmmRPReservation("banish.hammer","other.owner",1);
+ check(smmRPSpendable(hammer,"alias.review",liveSlots,holds)==0,"the normalized source still honors an alias owner's overwrite hold");
+ clear(holds);
+ smmRPBanishSlots(liveSlots,true,false);
+ check(liveSlots[hammer].known && liveSlots[hammer].remaining==0 && liveSlots["banish.hammer"].remaining==0,"both live permission spellings are unavailable outside unrestricted aftercore");
+ smmRPBanishSlots(liveSlots,false,false);
+ check(!liveSlots[hammer].known && !liveSlots["banish.hammer"].known,"logged-out native and alias permissions are consistently unknown");
+ string native=smmRPBanishSlot($skill[Snokebomb]); string legacy="banish.snokebomb";
+ SmmRPResource [string] pools;
+ pools[native]=new SmmRPResource("native",1,true,""); pools[legacy]=new SmmRPResource("alias",1,true,"");
+ SmmRPAction [string] actions;
+ actions["native"]=smmRPNewAction("valued native contender",1,100); actions["native"].costs[native]=1;
+ actions["legacy"]=smmRPNewAction("unvalued alias contender",1,90); actions["legacy"].costs[legacy]=1; actions["legacy"].valued=false;
+ SmmRPContext context=new SmmRPContext("alias.review",0,false,0,1000);
+ SmmRPMarginal [string] quotes=smmRPMarginals(actions,pools,holds,context);
+ check(!quotes[native].known && !quotes[legacy].known,"an unvalued alias competitor prevents a confident quote through either spelling");
+ actions["native"].valued=false; actions["legacy"].valued=true;
+ quotes=smmRPMarginals(actions,pools,holds,context);
+ check(!quotes[native].known && !quotes[legacy].known,"an unvalued canonical competitor also blocks the legacy marginal quote");
+ actions["native"].valued=true; pools[legacy].remaining=2;
+ quotes=smmRPMarginals(actions,pools,holds,context);
+ check(quotes[native].known && quotes[legacy].known && quotes[native].economic==100 && quotes[legacy].economic==100,"every alias quotes removal from the same conservative physical balance");
+ remove pools[native]; remove actions["legacy"]; pools[legacy].remaining=1;
+ quotes=smmRPMarginals(actions,pools,holds,context);
+ check(quotes[legacy].known && quotes[legacy].economic==100,"marginal completeness accepts a canonical cost backed by its alias-only snapshot");
+ check(pools[legacy].remaining==1 && count(holds)==0 && actions["native"].costs[native]==1,"marginal alias normalization changes no caller capacities costs or holds");
+}
+void testSausageCounterSnapshot() {
+ SmmRPResource [string] pools;
+ SmmRPResource fresh=smmRPSausageResource(true,true,"0");
+ check(fresh.known && fresh.remaining==23,"a known unused sausage counter exposes the normal daily allowance");
+ SmmRPResource partial=smmRPSausageResource(true,true,"7");
+ check(partial.known && partial.remaining==16,"used sausages reduce the remaining daily allowance");
+ SmmRPResource exhausted=smmRPSausageResource(true,true,"23");
+ check(exhausted.known && exhausted.remaining==0,"a spent sausage allowance remains known and exhausted");
+ SmmRPResource inactive=smmRPSausageResource(false,true,"0");
+ check(!inactive.known && inactive.remaining==0,"a logged-out snapshot cannot grant sausage uses");
+ SmmRPResource missing=smmRPSausageResource(true,false,"0");
+ check(!missing.known && missing.remaining==0,"an absent native sausage property cannot manufacture a fresh day");
+ int [string] costs; costs["food.sausage"]=1;
+ SmmRPReservation [int] holds;
+ SmmRPAction [string] actions;
+ actions["sausage"].limit=23; actions["sausage"].eligible=true; actions["sausage"].valued=true;
+ actions["sausage"].direct_meat=1; actions["sausage"].costs["food.sausage"]=1;
+ SmmRPContext context=new SmmRPContext("sausage.fixture",0,false,0,1000);
+ pools["food.sausage"]=fresh;
+ check(smmRPSolve(actions,pools,holds,context).quantity["sausage"]==23,
+     "normal sausage capacity remains usable by a modeled allocation");
+ string [int] invalidCounts={"","garbage","-1","1.5","24","2147483648","99999999999"," 1","1e1"};
+ foreach i, raw in invalidCounts {
+  pools["food.sausage"]=smmRPSausageResource(true,true,raw);
+  SmmRPPlan plan=smmRPSolve(actions,pools,holds,context);
+  check(!pools["food.sausage"].known && pools["food.sausage"].remaining==0
+      && plan.valid && plan.quantity["sausage"]==0,
+      "malformed sausage count '"+raw+"' cannot fund a modeled allocation");
+ }
+ pools["food.sausage"]=smmRPSausageResource(true,true,"22");
+ holds[0]=new SmmRPReservation("food.sausage","another.task",1);
+ check(smmRPAllowedUses(1,costs,"sausage.fixture",pools,holds)==0
+     && smmRPAllowedUses(1,costs,"another.task",pools,holds)==1,
+     "the final known sausage use preserves other owners' holds");
+}
+
+void testNativeRouteMPCap() {
+ SmmRPResource [string] pools;
+ pools["mp.current"]=new SmmRPResource("MP",100,true,"");
+ pools["route.mp"]=new SmmRPResource("route MP",1000000000,true,"");
+ pools["mp.oscus"]=new SmmRPResource("soda",1,true,"");
+ pools["mp.battery"]=new SmmRPResource("battery",1,true,"");
+ SmmRPPrepPrice [string] prices;
+ prices["mp.oscus"]=new SmmRPPrepPrice(1,true);
+ prices["mp.battery"]=new SmmRPPrepPrice(1,true);
+ SmmRPReservation [int] holds;
+ SmmRPNativeMPState state=new SmmRPNativeMPState(true,1000000000,false,true);
+ SmmRPPreparation [string] choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==1000000000,"derived native route MP stays within the model's physical capacity bound");
+ SmmRPAction [string] actions;
+ actions["cast"]=smmRPNewAction("cast",1,100);
+ actions["cast"].costs["mp.current"]=250;
+ actions["cast"].costs["route.mp"]=250;
+ SmmRPContext context=new SmmRPContext("farm",100,false,0,10000);
+ SmmRPPreparedPlan plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.economic==99 && plan.allocation.quantity["cast"]==1,"large supported route allowances do not invalidate an otherwise feasible native soda forecast");
+ state.battery=true; actions["cast"].costs["mp.current"]=340; actions["cast"].costs["route.mp"]=340;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.economic==98 && count(plan.preparations)==2,"independent native restores compose at the bounded route cap without inventing extra physical MP");
+ check(pools["mp.current"].remaining==100 && pools["route.mp"].remaining==1000000000 && pools["mp.oscus"].remaining==1 && pools["mp.battery"].remaining==1,"bounded future caps leave input resources and daily charges unchanged");
+ pools["route.mp"].remaining=100;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==1000000000,"a derived route cap exactly at the limit is retained");
+ pools["route.mp"].remaining=99;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==999999999,"a derived route cap just below the limit keeps its exact value");
+ state.maxmp=1500; pools["route.mp"].remaining=40;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["oscus-soda"].caps["route.mp"]==1440 && choices["oscus-soda"].gains["mp.current"]==200 && choices["eternal-battery"].gains["mp.current"]==45,"ordinary route reserves and guaranteed source gains retain their existing contracts");
+}
+
+void testOrdinarySuppliedInputs() {
+ SmmRPAction [string] actions; actions["work"]=smmRPNewAction("one physical unit per use",3,10);
+ actions["work"].costs["turns.paid"]=1;
+ SmmRPResource [string] pools; pools["turns.paid"]=new SmmRPResource("physical turns",1,true,"");
+ SmmRPReservation [int] holds;
+ SmmRPContext context=new SmmRPContext("solver.inputs",0,false,0,1000);
+ check(smmRPSolve(actions,pools,holds,context).quantity["work"]==1,"ordinary allocation starts from its actual one-unit physical capacity");
+ holds[0]=new SmmRPReservation("turns.paid","another.task",-2);
+ SmmRPPlan plan=smmRPSolve(actions,pools,holds,context);
+ check(!plan.valid && plan.nodes==0 && count(plan.quantity)==0,"a negative other-owner reservation cannot manufacture three actions from one physical turn");
+ check(holds[0].units== -2 && pools["turns.paid"].remaining==1,"rejecting supplied allocation inputs does not rewrite caller resources or holds");
+ holds[0].owner=context.owner;
+ check(!smmRPSolve(actions,pools,holds,context).valid,"a malformed own-owner hold also invalidates supplied input");
+ holds[0]=new SmmRPReservation("turns.paid","another.task",1000000001);
+ check(!smmRPSolve(actions,pools,holds,context).valid,"reservation units above the supported bound are rejected");
+ holds[0]=new SmmRPReservation("turns,paid","another.task",1);
+ check(!smmRPSolve(actions,pools,holds,context).valid,"invalid supplied reservation resource identifiers are rejected");
+ holds[0]=new SmmRPReservation("turns.paid","bad owner",1);
+ check(!smmRPSolve(actions,pools,holds,context).valid,"invalid supplied reservation owner identifiers are rejected");
+ clear(holds); pools["turns.paid"].remaining= -1;
+ check(!smmRPSolve(actions,pools,holds,context).valid,"known negative physical capacity is invalid input rather than an exhausted plan");
+ pools["turns.paid"].remaining=1000000001;
+ check(!smmRPSolve(actions,pools,holds,context).valid,"known capacity above the supported bound is rejected");
+ pools["turns.paid"].remaining=1; pools["bad resource"]=new SmmRPResource("invalid unused pool",1,true,"");
+ check(!smmRPSolve(actions,pools,holds,context).valid,"invalid supplied resource identifiers are rejected even when unused");
+ remove pools["bad resource"]; pools["turns.paid"].remaining= -1; pools["turns.paid"].known=false;
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.valid && plan.quantity["work"]==0,"unknown physical capacity remains unavailable without pretending its numeric payload is known");
+ pools["turns.paid"]=new SmmRPResource("physical turns",0,true,"");
+ holds[0]=new SmmRPReservation("turns.paid","another.task",0);
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.valid && plan.quantity["work"]==0,"zero capacity and a zero-unit reservation remain valid boundaries");
+ pools["turns.paid"].remaining=1000000000; holds[0].units=1000000000; holds[0].owner=context.owner;
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.valid && plan.quantity["work"]==3,"the supported upper bound and the caller's own hold remain usable");
+ holds[0].owner="another.task";
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.valid && plan.quantity["work"]==0,"a valid upper-bound other-owner hold protects the physical pool");
+ holds[0].units= -1;
+ boolean [string] goals;
+ check(!smmRPSolveRequiringGoals(actions,pools,holds,context,goals).valid,"the direct required-goal entrypoint shares supplied-input validation");
+}
+
 void main() {
+ testBanishAliasReview();
  testBanishAliasAllocation();
+ testNativeRouteMPCap();
+ testOrdinarySuppliedInputs();
+ testSausageCounterSnapshot();
  testExpressCardPreparation();
  testCinchRecovery();
  testNativeMPPreparations();

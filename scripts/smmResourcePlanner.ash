@@ -237,6 +237,20 @@ void smmRPPool(SmmRPResource [string] pools, string id, string label, string pro
     pools[id] = pool;
 }
 
+// Supplied snapshot seam: a missing/invalid daily count cannot grant fresh uses.
+SmmRPResource smmRPSausageResource(boolean active, boolean countKnown, string used) {
+    SmmRPResource pool; pool.label="Magical sausage daily uses";
+    if (!active) { pool.reason="no active character"; return pool; }
+    if (!countKnown) { pool.reason="unknown Mafia property _sausagesEaten"; return pool; }
+    // Native counts are bounded by the 23-use daily limit. Validate before
+    // conversion so malformed or overflowing text cannot become zero uses.
+    if (!create_matcher("^[0-9]{1,2}$",used).find() || used.to_int()>23) {
+        pool.reason="invalid value for _sausagesEaten"; return pool;
+    }
+    pool.known=true; pool.remaining=23-used.to_int();
+    return pool;
+}
+
 // Supplied snapshot seam: daily-flag parsing and physical ownership stay pure.
 SmmRPResource smmRPExpressCardResource(boolean active, boolean inventoryOwned, boolean flagKnown, string flag) {
     SmmRPResource pool; pool.label="Express Card daily charge";
@@ -316,17 +330,25 @@ string smmRPResourceKey(string resource) {
     return resource;
 }
 
-void smmRPBanishSlots(SmmRPResource [string] p) {
+void smmRPBanishSlots(SmmRPResource [string] p,boolean active,boolean aftercore) {
     foreach name, pool in kSmmRPBanishPools {
-        boolean owned = smmRPOwns("skill", name);
-        p[pool] = new SmmRPResource(name + " banish overwrite permission", owned ? 1 : 0, true,
-            owned ? "" : "source unavailable in unrestricted aftercore: " + name);
         string canonical=smmRPBanishSlot(to_skill(name));
-        if (canonical!="") p[canonical]=new SmmRPResource(name+" banish overwrite permission",can_interact() ? 1 : 0,my_id()>0,"");
+        // Permission protects an existing native record, including after the
+        // granting item is unequipped. Cast eligibility is checked separately.
+        boolean permission=active && aftercore && canonical!="";
+        string reason=!active ? "no active character" : permission ? "" : "native overwrite permission unavailable";
+        p[pool]=new SmmRPResource(name+" banish overwrite permission",permission ? 1 : 0,active,reason);
+        if (canonical!="") p[canonical]=new SmmRPResource(name+" banish overwrite permission",permission ? 1 : 0,active,reason);
     }
-    boolean heart = can_interact() && have_skill(to_skill(7587));
-    p["banish.heartstone"] = new SmmRPResource("Heartstone banish slots", heart ? 1 : 0, true,
-        heart ? "" : "source unavailable in unrestricted aftercore: Heartstone banish");
+    string heart=smmRPBanishSlot(to_skill(7587));
+    boolean permission=active && aftercore && heart!="";
+    string reason=!active ? "no active character" : permission ? "" : "native overwrite permission unavailable";
+    p["banish.heartstone"]=new SmmRPResource("Heartstone banish overwrite permission",permission ? 1 : 0,active,reason);
+    if (heart!="") p[heart]=new SmmRPResource("Heartstone banish overwrite permission",permission ? 1 : 0,active,reason);
+}
+
+void smmRPBanishSlots(SmmRPResource [string] p) {
+    smmRPBanishSlots(p,my_id()>0,can_interact());
 }
 
 SmmRPResource [string] smmRPLiveResources() {
@@ -334,7 +356,7 @@ SmmRPResource [string] smmRPLiveResources() {
     boolean active=my_id()>0;
     p["mp.current"]=new SmmRPResource("MP on hand",active ? max(0,my_mp()) : 0,active,active ? "" : "no active character");
     p["turns.paid"]=new SmmRPResource("Adventures on hand",active ? max(0,my_adventures()) : 0,active,active ? "" : "no active character");
-    p["food.sausage"]=new SmmRPResource("Magical sausage daily uses",active ? max(0,23-get_property("_sausagesEaten").to_int()) : 0,active,active ? "" : "no active character");
+    p["food.sausage"]=smmRPSausageResource(active,property_exists("_sausagesEaten"),get_property("_sausagesEaten"));
     p["organ.stomach"]=new SmmRPResource("Unfilled stomach",active ? max(0,fullness_limit()-my_fullness()) : 0,active,active ? "" : "no active character");
     p["organ.liver"]=new SmmRPResource("Unfilled liver",active ? max(0,inebriety_limit()-my_inebriety()) : 0,active,active ? "" : "no active character");
     p["organ.spleen"]=new SmmRPResource("Unfilled spleen",active ? max(0,spleen_limit()-my_spleen_use()) : 0,active,active ? "" : "no active character");
@@ -529,6 +551,17 @@ SmmRPPlan smmRPSolveRequiringGoals(SmmRPAction [string] actions, SmmRPResource [
     }
     if (!smmRPIdentifier(context.owner) || !(context.turn_value >= 0 && context.turn_value <= 1000000000.0) || context.collection_budget < 0) {
         smmRPSearchBest.valid = false; smmRPSearchBest.error = "invalid planning context";
+        return smmRPSearchBest;
+    }
+    // Validate supplied inputs before subtracting reservations: a negative hold
+    // would otherwise create spendable capacity beyond the physical snapshot.
+    foreach i, hold in reservations if (!smmRPIdentifier(hold.resource) || !smmRPIdentifier(hold.owner)
+        || hold.units<0 || hold.units>1000000000) {
+        smmRPSearchBest.valid=false; smmRPSearchBest.error="Invalid supplied allocation reservation";
+        return smmRPSearchBest;
+    }
+    foreach id, pool in resources if (!smmRPIdentifier(id) || (pool.known && (pool.remaining<0 || pool.remaining>1000000000))) {
+        smmRPSearchBest.valid=false; smmRPSearchBest.error="Invalid supplied physical allocation capacity";
         return smmRPSearchBest;
     }
     boolean [string] knownResources;
@@ -1025,22 +1058,40 @@ SmmRPMarginal [string] smmRPMarginals(SmmRPAction [string] actions,SmmRPResource
  SmmRPReservation [int] reservations,SmmRPContext context) {
  SmmRPMarginal [string] result;
  SmmRPPlan baseline=smmRPSolve(actions,resources,reservations,context);
+ SmmRPResource [string] physical;
  foreach pool, resource in resources {
+  string key=smmRPResourceKey(pool);
+  if (!(physical contains key)) physical[key]=new SmmRPResource(resource.label,resource.remaining,resource.known,resource.reason);
+  else {
+   physical[key].known=physical[key].known && resource.known;
+   physical[key].remaining=min(physical[key].remaining,resource.remaining);
+  }
+ }
+ foreach pool, resource in resources {
+  string key=smmRPResourceKey(pool);
   SmmRPMarginal quote; boolean modeled; boolean complete=true;
-  foreach id, action in actions if (action.eligible && action.limit>0 && (action.costs contains pool)
+  foreach id, action in actions if (action.eligible && action.limit>0
       && (action.goal=="" || (context.collection && action.missing>0))) {
+   boolean usesPool; boolean actionComplete=true;
+   boolean [string] costKeys;
+   foreach costPool, units in action.costs {
+    string costKey=smmRPResourceKey(costPool);
+    if (costKey==key) usesPool=true;
+    if (!(physical contains costKey) || !physical[costKey].known || units<1 || (costKeys contains costKey)) actionComplete=false;
+    costKeys[costKey]=true;
+   }
+   if (!usesPool) continue;
    modeled=true;
-   if (!action.valued) complete=false;
-   foreach costPool, units in action.costs if (!(resources contains costPool) || !resources[costPool].known || units<1) complete=false;
+   if (!action.valued || !actionComplete) complete=false;
   }
   if (!modeled) quote.reason="no modeled compatible use; actual value unknown";
-  else if (!complete || !resource.known) quote.reason="incomplete competing values or resource capacities";
+  else if (!complete || !physical[key].known) quote.reason="incomplete competing values or resource capacities";
   else if (smmRPSpendable(pool,context.owner,resources,reservations)<1) quote.reason="no unreserved unit available to value";
   else if (!baseline.valid || !baseline.optimal) quote.reason="baseline search did not establish an optimum";
   else {
    SmmRPResource [string] reduced;
    foreach id, original in resources reduced[id]=new SmmRPResource(original.label,original.remaining,original.known,original.reason);
-   reduced[pool].remaining-=1;
+   foreach id, original in resources if (smmRPResourceKey(id)==key) reduced[id].remaining=physical[key].remaining-1;
    SmmRPPlan without=smmRPSolve(actions,reduced,reservations,context);
    if (!without.valid || !without.optimal) quote.reason="reduced-capacity search did not establish an optimum";
    else {

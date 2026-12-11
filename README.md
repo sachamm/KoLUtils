@@ -551,6 +551,10 @@ capacity. Competing actions cannot allocate it twice through different spellings
 duplicate spellings within one action are refused. Supplied alias snapshots use
 the lowest known capacity, and any unknown alias keeps that permission unavailable.
 Plan reservations are recorded under the canonical native slot name.
+The live snapshot gives both names the same reusable overwrite permission;
+unequipping a granting item does not release protection of an existing banish.
+Cast eligibility is checked separately. Marginal quotes include competitors
+under either name and remove one unit from their shared physical balance.
 `smmRPSolveFundedPrepared` extends staged forecasts to explicit cash and paid-turn
 setup, keeping the original free-only entrypoint strict. A paid preparation
 needs known existing `meat.current`, separately funded `budget.setup`, and paid
