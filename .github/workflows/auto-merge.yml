@@ -464,16 +464,22 @@ jobs:
                 const local = review.matchedReviews?.find(result => result.kind === 'agent-review-state' && result.channel === 'code');
                 return request.ageMs >= BRANCH_UPDATE_SLOT_MS && local?.state.status === 'error';
               }
+              // PRs already found to hold no live turn this run, so the scan stays linear.
+              const notSlotHolders = new Set();
               async function branchUpdateSlotHolder(pullNumber) {
                 if (branchUpdateSlot !== null) return branchUpdateSlot === pullNumber ? null : branchUpdateSlot;
                 for (const other of prNumbers) {
-                  if (other === pullNumber) continue;
+                  if (other === pullNumber || notSlotHolders.has(other)) continue;
                   try {
                     const comments = await listPrComments(other);
                     const request = currentBaseUpdateRequest(comments);
-                    if (!request) continue;
+                    if (!request) {
+                      notSlotHolders.add(other);
+                      continue;
+                    }
                     if (await slotHolderIsStuck(other, request, comments)) {
                       core.info(`PR #${other} was brought up to date but cannot merge without a new push; passing its turn on.`);
+                      notSlotHolders.add(other);
                       continue;
                     }
                     branchUpdateSlot = other;
@@ -525,7 +531,10 @@ jobs:
                   });
                   if (!res.ok) throw new Error(`HTTP ${res.status}`);
                   core.info(`Dispatched update-pr-branch for PR #${pullNumber} (head ${headSha}).`);
+                  // Claimed before the marker is posted: if posting fails, the next run sees no
+                  // holder and may start a second update. That costs one extra CI/review cycle.
                   branchUpdateSlot = pullNumber;
+                  notSlotHolders.delete(pullNumber);
                   const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha });
                   const { data: posted } = await github.rest.issues.createComment({
                     owner,
