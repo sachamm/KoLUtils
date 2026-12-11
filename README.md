@@ -499,6 +499,10 @@ outside-block retained values and complete stable encounter forecasts must be
 supplied; no game actions or future capacity are invented. `smmBTNativeSource`
 reads supported native queue/type/duration/reset metadata. The main repository
 provides the read-only `resources banish-timeline` command and input schema.
+Supplied resource and reservation identifiers must be valid, and known physical
+capacity and hold amounts must stay between zero and one billion. Malformed
+inputs refuse before spendable-capacity arithmetic, so a negative hold cannot
+manufacture turns. Unknown optional capacity remains unavailable.
 
 `smmRPMarginals` computes the loss from removing one unreserved unit by
 reoptimizing the whole competing plan. Economic and collection-objective deltas
