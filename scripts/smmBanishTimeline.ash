@@ -1,6 +1,6 @@
 import <smmResourcePlanner.ash>
 
-record SmmBTSource { int duration; int queue; boolean phylum; string permission; boolean known; boolean free; };
+record SmmBTSource { int duration; int queue; boolean phylum; string permission; boolean known; boolean free; boolean wait_for_expiry; };
 record SmmBTReward { float weight; float value; boolean known; };
 record SmmBTEntry { string source; monster target; phylum family; int expires; int order; float retained; boolean known; };
 record SmmBTEvent { int offset; string source; monster target; float input; boolean valued; int [string] costs; float carrier_value; };
@@ -54,6 +54,7 @@ boolean smmBTApply(string id,int offset,SmmBTState state) {
  foreach pool, units in costs if (units>smmBTCapacity[pool]-state.spent[pool]) return false;
  int active; int oldest=-1; int order=2000000000;
  foreach i, entry in state.entries if (entry.source==event.source && entry.expires>offset) {
+  if (source.wait_for_expiry) return false;
   active+=1;
   if (entry.order<order) { order=entry.order; oldest=i; }
  }

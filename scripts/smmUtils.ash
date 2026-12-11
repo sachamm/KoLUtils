@@ -5117,7 +5117,7 @@ boolean smmRestoreMP(int target,boolean ownedOnly) {
  foreach i, entry in saved["mpAutoRecoveryItems"].split_string(";") {
   string trimmed=smmRecoveryTrim(entry);
   if (trimmed.to_lower_case()=="visit the nuns") {
-   int nunsUsed=smmRecoveryProperty("nunsVisits").to_int();
+   int nunsUsed=smmRecoveryNunsVisitsUsed(smmRecoveryProperty("nunsVisits"));
    int nunsRemaining=nunsUsed<0 ? 0 : max(0,3-nunsUsed);
    int [string] nunsCost;
    nunsCost["mp.nuns"]=1;
@@ -11638,6 +11638,7 @@ SmmBTSource smmBTNativeSource(skill sk) {
  string name=smmRPBanisherName(sk);
  source.duration=banisher_duration(name); source.queue=banisher_queue_size(name);
  source.phylum=banisher_type(name)=="phylum"; source.permission=smmRPBanishSlot(sk); source.free=banisher_is_turn_free(name);
+ source.wait_for_expiry=sk==$skill[Asdon Martin: Spring-Loaded Front Bumper];
  string reset=banisher_reset(name);
  source.known=source.queue>0 && source.permission!="" && (source.duration>0 || (source.duration== -1 && (reset=="rollover" || reset=="avatar" || reset=="never")))
      && (reset=="turn" || reset=="turn_rollover" || reset=="rollover" || reset=="avatar" || reset=="never");
@@ -11664,13 +11665,13 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  if (state.bat && (prices contains "bat.rest") && prices["bat.rest"].known
      && prices["bat.rest"].opportunity>=0 && prices["bat.rest"].opportunity<=1000000000.0) {
   int uses=min(11,smmRPSpendable("bat.rest",owner,resources,holds));
-  if (uses>0) for quantity from 1 to uses
+  if (uses>0) for quantity from 1 to uses if (quantity*prices["bat.rest"].opportunity<=1000000000.0)
    result["bat-rest."+quantity]=smmRPMPPreparation(quantity+" already-equipped bat-wing rests before the block","bat.rest",quantity,1000,0,state.maxmp,prices["bat.rest"].opportunity,resources);
  }
  if (state.nuns && (prices contains "mp.nuns") && prices["mp.nuns"].known
      && prices["mp.nuns"].opportunity>=0 && prices["mp.nuns"].opportunity<=1000000000.0) {
   int visits=min(3,smmRPSpendable("mp.nuns",owner,resources,holds));
-  if (visits>0) for quantity from 1 to visits
+  if (visits>0) for quantity from 1 to visits if (quantity*prices["mp.nuns"].opportunity<=1000000000.0)
    result["nuns-visit."+quantity]=smmRPMPPreparation(quantity+" available fratboy nuns visits before the block","mp.nuns",quantity,1000,1,state.maxmp,prices["mp.nuns"].opportunity,resources);
  }
  if (state.oscus && (prices contains "mp.oscus") && prices["mp.oscus"].known

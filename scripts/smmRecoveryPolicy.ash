@@ -31,6 +31,12 @@ boolean smmOwnedRecoveryNunsReady(string entry,string sidequestNunsCompleted,int
  return smmRecoveryTrim(sidequestNunsCompleted).to_lower_case()=="fratboy" && remaining>0 && allowedVisits>=remaining;
 }
 
+// Native tracking has exactly four states. Validate before to_int(), which
+// otherwise turns missing, malformed and overflowing counters into zero.
+int smmRecoveryNunsVisitsUsed(string raw) {
+ return create_matcher("^[0-3]$",raw).find() ? raw.to_int() : -1;
+}
+
 boolean smmRecoveryScriptOwnedSafe(string script) {
  return script=="" || script.to_lower_case()=="smmrecovery" || script.to_lower_case()=="smmrecovery.ash";
 }
