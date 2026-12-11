@@ -139,6 +139,16 @@ void testRecoveryPolicy() {
  check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="visit the nuns" && smmRecoveryTestProperties["mpAutoRecoveryItems"]==" visit the nuns ;magical mystery juice","smmRestoreOwnedMP preserves eligible free fratboy Nuns visits, strips unowned items, and restores preferences");
  smmRecoveryTestState.mp=10; smmRecoveryTestProperties["nunsVisits"]="3";
  check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="" && smmRecoveryTestProperties["mpAutoRecoveryItems"]==" visit the nuns ;magical mystery juice","smmRestoreOwnedMP strips exhausted Nuns visits and restores preferences");
+ string [int] validNuns={"0","1","2"};
+ foreach i, raw in validNuns {
+  smmRecoveryTestState.mp=10; smmRecoveryTestProperties["nunsVisits"]=raw;
+  check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="visit the nuns","a valid tracked Nuns count retains eligible no-hold recovery: "+raw);
+ }
+ string [int] invalidNuns={"","unknown","0.5","-1","4","3","9223372036854775808","999999999999999999999999999999999999"," 1 "};
+ foreach i, raw in invalidNuns {
+  smmRecoveryTestState.mp=10; smmRecoveryTestProperties["nunsVisits"]=raw;
+  check(smmRestoreOwnedMP(100) && recoveryItemsSeen=="" && smmRecoveryTestProperties["mpAutoRecoveryItems"]==" visit the nuns ;magical mystery juice" && !smmRecoveryRunning,"malformed or exhausted Nuns counts cannot become zero visits and recovery settings restore: '"+raw+"'");
+ }
  clear(smmRecoveryTestProperties);
  smmRecoveryPolicyTestMode=false;
 }
