@@ -895,6 +895,10 @@ int [string] smmRPSkillCosts(skill sk) {
         costs[permission]=1;
         if (!banisher_is_turn_free(source)) costs["turns.paid"]=1;
     }
+    // KoLmafia SkillDatabase.getFuelCost: all installed Asdon combat skills
+    // spend the same tank, so each must honor another owner's fuel hold.
+    if (sk==$skill[Asdon Martin: Missile Launcher]) costs["asdon.fuel"]=100;
+    if (sk==$skill[Asdon Martin: Bean Bag Cannon]) costs["asdon.fuel"]=10;
     if (sk==$skill[Asdon Martin: Spring-Loaded Front Bumper]) costs["asdon.fuel"]=50;
     if (sk==$skill[Batter Up!]) costs["fury"]=5;
     return costs;
