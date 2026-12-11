@@ -401,6 +401,49 @@ jobs:
                 }
               }
 
+              // A branch update requested onto the current base holds the slot until the base
+              // moves (normally when that PR merges) or the window ends, so a PR whose update
+              // fails or whose review finds problems cannot hold up the others for long.
+              const BRANCH_UPDATE_SLOT_MS = 30 * 60 * 1000;
+              let branchUpdateSlot = null;
+              const prCommentsCache = new Map();
+              async function listPrComments(pullNumber) {
+                if (!prCommentsCache.has(pullNumber)) {
+                  prCommentsCache.set(pullNumber, await github.paginate(github.rest.issues.listComments, {
+                    owner, repo, issue_number: pullNumber, per_page: 100,
+                  }));
+                }
+                return prCommentsCache.get(pullNumber);
+              }
+              function hasCurrentBaseUpdateRequest(comments) {
+                const pattern = /<!--\s*agent-branch-update-request:v1\s+(\{[\s\S]*?\})\s*-->/;
+                return comments.some(comment => {
+                  if (comment.user?.login !== 'github-actions[bot]') return false;
+                  const marker = comment.body?.match(pattern);
+                  if (!marker) return false;
+                  try {
+                    const state = JSON.parse(marker[1]);
+                    const age = Date.now() - new Date(comment.created_at).getTime();
+                    return state.base_ref === targetBase && state.base_sha === baseSha && age >= 0 && age < BRANCH_UPDATE_SLOT_MS;
+                  } catch { return false; }
+                });
+              }
+              async function branchUpdateSlotHolder(pullNumber) {
+                if (branchUpdateSlot !== null) return branchUpdateSlot === pullNumber ? null : branchUpdateSlot;
+                for (const other of prNumbers) {
+                  if (other === pullNumber) continue;
+                  try {
+                    if (hasCurrentBaseUpdateRequest(await listPrComments(other))) {
+                      branchUpdateSlot = other;
+                      return other;
+                    }
+                  } catch (error) {
+                    core.warning(`Could not read branch-update requests on PR #${other}: ${error.message}`);
+                  }
+                }
+                return null;
+              }
+
               async function requestBranchUpdate(pullNumber, headSha, getComments) {
                 // The dispatch token reaches agent-ops; its update-pr-branch workflow uses
                 // local gh USER auth, not GITHUB_TOKEN, so the update triggers PR CI/review.
@@ -411,6 +454,14 @@ jobs:
                 }
                 if (!dispatchToken) {
                   core.warning(`PR #${pullNumber} is behind ${targetBase} but AGENT_OPS_DISPATCH_TOKEN is not configured.`);
+                  return;
+                }
+                // Only one PR at a time is brought up to date with the base. Updating every
+                // behind PR after each merge reruns CI and review on all of them, although only
+                // one can merge next and the rest fall behind again.
+                const holder = await branchUpdateSlotHolder(pullNumber);
+                if (holder) {
+                  core.info(`PR #${pullNumber}: waiting its turn; PR #${holder} is being brought up to date with ${targetBase}@${baseSha}.`);
                   return;
                 }
                 try {
@@ -433,6 +484,7 @@ jobs:
                   });
                   if (!res.ok) throw new Error(`HTTP ${res.status}`);
                   core.info(`Dispatched update-pr-branch for PR #${pullNumber} (head ${headSha}).`);
+                  branchUpdateSlot = pullNumber;
                   const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha });
                   await github.rest.issues.createComment({
                     owner,
@@ -491,7 +543,9 @@ jobs:
               const openPrs = await github.paginate(github.rest.pulls.list, {
                 owner, repo, state: 'open', base: targetBase, per_page: 100,
               });
-              const prNumbers = openPrs.map(p => p.number).sort((a, b) => (b === priorityPr) - (a === priorityPr));
+              // Oldest first, so PRs take their turn at being updated and merged in order.
+              const prNumbers = openPrs.map(p => p.number)
+                .sort((a, b) => ((b === priorityPr) - (a === priorityPr)) || a - b);
 
               if (prNumbers.length === 0) {
                 core.info(`No matching open PRs targeting ${targetBase}.`);
@@ -562,14 +616,7 @@ jobs:
 
                 let cachedComments = null;
                 async function getComments() {
-                  if (!cachedComments) {
-                    cachedComments = await github.paginate(github.rest.issues.listComments, {
-                      owner,
-                      repo,
-                      issue_number: pr.number,
-                      per_page: 100,
-                    });
-                  }
+                  if (!cachedComments) cachedComments = await listPrComments(pr.number);
                   return cachedComments;
                 }
 
