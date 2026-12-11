@@ -580,6 +580,10 @@ stock is held rather than letting native recovery choose an unbounded batch.
 This is a boundary for cooperative repository calls, not arbitrary external
 scripts or KoLmafia's independent recovery. The current fixture passes 399
 checks on r29462 and r29502, including 20 recovery contract/scope cases.
+Owned MP recovery validates the raw `nunsVisits` counter against its native
+states `0` through `3` before allowing the free Nuns source. Missing, malformed,
+overflowing or out-of-range values exclude visits even when no planner hold
+exists; they cannot be converted into a fresh three-visit allowance.
 Cooperative consumption now requires finished inventory through the acquisition
 callback before entering native use/eat/drink/overdrink/chew. A refused buy cannot
 fall through to native sourcing. Zero quantities are refused. Magical sausages
