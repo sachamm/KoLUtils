@@ -532,6 +532,17 @@ SmmRPPlan smmRPSolveRequiringGoals(SmmRPAction [string] actions, SmmRPResource [
         smmRPSearchBest.valid = false; smmRPSearchBest.error = "invalid planning context";
         return smmRPSearchBest;
     }
+    // Validate supplied inputs before subtracting reservations: a negative hold
+    // would otherwise create spendable capacity beyond the physical snapshot.
+    foreach i, hold in reservations if (!smmRPIdentifier(hold.resource) || !smmRPIdentifier(hold.owner)
+        || hold.units<0 || hold.units>1000000000) {
+        smmRPSearchBest.valid=false; smmRPSearchBest.error="Invalid supplied allocation reservation";
+        return smmRPSearchBest;
+    }
+    foreach id, pool in resources if (!smmRPIdentifier(id) || (pool.known && (pool.remaining<0 || pool.remaining>1000000000))) {
+        smmRPSearchBest.valid=false; smmRPSearchBest.error="Invalid supplied physical allocation capacity";
+        return smmRPSearchBest;
+    }
     foreach resource, pool in resources smmRPSearchRemaining[resource] = smmRPSpendable(resource, context.owner, resources, reservations);
     smmRPSearchRemaining["budget.collection"] = context.collection_budget;
     foreach id, original in actions {

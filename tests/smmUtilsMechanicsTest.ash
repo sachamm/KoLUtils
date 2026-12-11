@@ -524,8 +524,52 @@ void testNativeRouteMPCap() {
  check(choices["oscus-soda"].caps["route.mp"]==1440 && choices["oscus-soda"].gains["mp.current"]==200 && choices["eternal-battery"].gains["mp.current"]==45,"ordinary route reserves and guaranteed source gains retain their existing contracts");
 }
 
+void testOrdinarySuppliedInputs() {
+ SmmRPAction [string] actions; actions["work"]=smmRPNewAction("one physical unit per use",3,10);
+ actions["work"].costs["turns.paid"]=1;
+ SmmRPResource [string] pools; pools["turns.paid"]=new SmmRPResource("physical turns",1,true,"");
+ SmmRPReservation [int] holds;
+ SmmRPContext context=new SmmRPContext("solver.inputs",0,false,0,1000);
+ check(smmRPSolve(actions,pools,holds,context).quantity["work"]==1,"ordinary allocation starts from its actual one-unit physical capacity");
+ holds[0]=new SmmRPReservation("turns.paid","another.task",-2);
+ SmmRPPlan plan=smmRPSolve(actions,pools,holds,context);
+ check(!plan.valid && plan.nodes==0 && count(plan.quantity)==0,"a negative other-owner reservation cannot manufacture three actions from one physical turn");
+ check(holds[0].units== -2 && pools["turns.paid"].remaining==1,"rejecting supplied allocation inputs does not rewrite caller resources or holds");
+ holds[0].owner=context.owner;
+ check(!smmRPSolve(actions,pools,holds,context).valid,"a malformed own-owner hold also invalidates supplied input");
+ holds[0]=new SmmRPReservation("turns.paid","another.task",1000000001);
+ check(!smmRPSolve(actions,pools,holds,context).valid,"reservation units above the supported bound are rejected");
+ holds[0]=new SmmRPReservation("turns,paid","another.task",1);
+ check(!smmRPSolve(actions,pools,holds,context).valid,"invalid supplied reservation resource identifiers are rejected");
+ holds[0]=new SmmRPReservation("turns.paid","bad owner",1);
+ check(!smmRPSolve(actions,pools,holds,context).valid,"invalid supplied reservation owner identifiers are rejected");
+ clear(holds); pools["turns.paid"].remaining= -1;
+ check(!smmRPSolve(actions,pools,holds,context).valid,"known negative physical capacity is invalid input rather than an exhausted plan");
+ pools["turns.paid"].remaining=1000000001;
+ check(!smmRPSolve(actions,pools,holds,context).valid,"known capacity above the supported bound is rejected");
+ pools["turns.paid"].remaining=1; pools["bad resource"]=new SmmRPResource("invalid unused pool",1,true,"");
+ check(!smmRPSolve(actions,pools,holds,context).valid,"invalid supplied resource identifiers are rejected even when unused");
+ remove pools["bad resource"]; pools["turns.paid"].remaining= -1; pools["turns.paid"].known=false;
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.valid && plan.quantity["work"]==0,"unknown physical capacity remains unavailable without pretending its numeric payload is known");
+ pools["turns.paid"]=new SmmRPResource("physical turns",0,true,"");
+ holds[0]=new SmmRPReservation("turns.paid","another.task",0);
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.valid && plan.quantity["work"]==0,"zero capacity and a zero-unit reservation remain valid boundaries");
+ pools["turns.paid"].remaining=1000000000; holds[0].units=1000000000; holds[0].owner=context.owner;
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.valid && plan.quantity["work"]==3,"the supported upper bound and the caller's own hold remain usable");
+ holds[0].owner="another.task";
+ plan=smmRPSolve(actions,pools,holds,context);
+ check(plan.valid && plan.quantity["work"]==0,"a valid upper-bound other-owner hold protects the physical pool");
+ holds[0].units= -1;
+ boolean [string] goals;
+ check(!smmRPSolveRequiringGoals(actions,pools,holds,context,goals).valid,"the direct required-goal entrypoint shares supplied-input validation");
+}
+
 void main() {
  testNativeRouteMPCap();
+ testOrdinarySuppliedInputs();
  testSausageCounterSnapshot();
  testExpressCardPreparation();
  testCinchRecovery();
