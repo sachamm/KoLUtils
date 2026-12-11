@@ -11663,13 +11663,13 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  if (state.bat && (prices contains "bat.rest") && prices["bat.rest"].known
      && prices["bat.rest"].opportunity>=0 && prices["bat.rest"].opportunity<=1000000000.0) {
   int uses=min(11,smmRPSpendable("bat.rest",owner,resources,holds));
-  if (uses>0) for quantity from 1 to uses
+  if (uses>0) for quantity from 1 to uses if (quantity*prices["bat.rest"].opportunity<=1000000000.0)
    result["bat-rest."+quantity]=smmRPMPPreparation(quantity+" already-equipped bat-wing rests before the block","bat.rest",quantity,1000,0,state.maxmp,prices["bat.rest"].opportunity,resources);
  }
  if (state.nuns && (prices contains "mp.nuns") && prices["mp.nuns"].known
      && prices["mp.nuns"].opportunity>=0 && prices["mp.nuns"].opportunity<=1000000000.0) {
   int visits=min(3,smmRPSpendable("mp.nuns",owner,resources,holds));
-  if (visits>0) for quantity from 1 to visits
+  if (visits>0) for quantity from 1 to visits if (quantity*prices["mp.nuns"].opportunity<=1000000000.0)
    result["nuns-visit."+quantity]=smmRPMPPreparation(quantity+" available fratboy nuns visits before the block","mp.nuns",quantity,1000,1,state.maxmp,prices["mp.nuns"].opportunity,resources);
  }
  if (state.oscus && (prices contains "mp.oscus") && prices["mp.oscus"].known
