@@ -5117,7 +5117,7 @@ boolean smmRestoreMP(int target,boolean ownedOnly) {
  foreach i, entry in saved["mpAutoRecoveryItems"].split_string(";") {
   string trimmed=smmRecoveryTrim(entry);
   if (trimmed.to_lower_case()=="visit the nuns") {
-   int nunsUsed=smmRecoveryProperty("nunsVisits").to_int();
+   int nunsUsed=smmRecoveryNunsVisitsUsed(smmRecoveryProperty("nunsVisits"));
    int nunsRemaining=nunsUsed<0 ? 0 : max(0,3-nunsUsed);
    int [string] nunsCost;
    nunsCost["mp.nuns"]=1;
