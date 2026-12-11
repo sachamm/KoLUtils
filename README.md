@@ -499,6 +499,10 @@ outside-block retained values and complete stable encounter forecasts must be
 supplied; no game actions or future capacity are invented. `smmBTNativeSource`
 reads supported native queue/type/duration/reset metadata. The main repository
 provides the read-only `resources banish-timeline` command and input schema.
+The native Asdon bumper waits for its existing banish to expire before another
+cast. Supplied sources may opt into the same rule with the appended
+`SmmBTSource.wait_for_expiry` flag; shorter constructors keep ordinary FIFO
+overwrite behavior.
 
 `smmRPMarginals` computes the loss from removing one unreserved unit by
 reoptimizing the whole competing plan. Economic and collection-objective deltas

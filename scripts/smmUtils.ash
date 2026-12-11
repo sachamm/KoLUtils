@@ -11638,6 +11638,7 @@ SmmBTSource smmBTNativeSource(skill sk) {
  string name=smmRPBanisherName(sk);
  source.duration=banisher_duration(name); source.queue=banisher_queue_size(name);
  source.phylum=banisher_type(name)=="phylum"; source.permission=smmRPBanishSlot(sk); source.free=banisher_is_turn_free(name);
+ source.wait_for_expiry=sk==$skill[Asdon Martin: Spring-Loaded Front Bumper];
  string reset=banisher_reset(name);
  source.known=source.queue>0 && source.permission!="" && (source.duration>0 || (source.duration== -1 && (reset=="rollover" || reset=="avatar" || reset=="never")))
      && (reset=="turn" || reset=="turn_rollover" || reset=="rollover" || reset=="avatar" || reset=="never");
