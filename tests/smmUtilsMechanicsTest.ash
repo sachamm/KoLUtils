@@ -539,7 +539,6 @@ void testSausageCounterSnapshot() {
 }
 
 void main() {
- testNativePropertyPoolParsing();
  testSausageCounterSnapshot();
  testExpressCardPreparation();
  testCinchRecovery();
@@ -1237,6 +1236,7 @@ void main() {
 	set_property("retryFailedNetworkRequests",retry);
 	smmExternalSave(""); smmExternalFileOverride="";
 	check(isHalloweenOn("","20261031") && isHalloweenOn("Halloween","20261030") && !isHalloweenOn("","20261030") && !isHalloweenOn("","20310310"),"Halloween is the KoL day's October 31 or KoL's own holiday, and no other date");
+	testNativePropertyPoolParsing();
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
 }
