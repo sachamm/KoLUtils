@@ -406,6 +406,46 @@ void testNativeMPPreparations() {
  plan=smmRPSolvePrepared(actions,choices,pools,holds,new SmmRPContext("farm",100,false,0,10000));
  check(plan.valid && choices["license-to-chill"].gains["mp.current"]==1000000,"very large full restores promise a conservative bounded gain without invalidating the complete native menu");
 }
+void testTimelineSuppliedCapacity() {
+ SmmBTSource [string] sources;
+ SmmBTReward [monster] rewards;
+ rewards[$monster[fluffy bunny]]=new SmmBTReward(1,0,true);
+ rewards[$monster[spooky vampire]]=new SmmBTReward(1,100,true);
+ SmmBTEntry [int] initial; SmmBTEvent [string] events;
+ SmmRPResource [string] resources;
+ resources["turns.paid"]=new SmmRPResource("physical paid turns",1,true,"");
+ SmmRPReservation [int] holds;
+ holds[0]=new SmmRPReservation("turns.paid","other.owner",-2);
+ SmmRPContext context=new SmmRPContext("timeline.inputs",0,false,0,1000);
+ check(!smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"a negative supplied hold cannot manufacture a three-turn timeline from one physical turn");
+ check(resources["turns.paid"].remaining==1 && holds[0].units== -2,"rejecting malformed timeline inputs leaves supplied resources and reservations unchanged");
+ resources["turns.paid"].remaining=3;
+ holds[0].units=0; holds[0].resource="invalid pool";
+ check(!smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"timeline reservation pool identifiers must be valid even for a zero hold");
+ holds[0].resource="turns.paid"; holds[0].owner="invalid owner";
+ check(!smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"timeline reservation owners must be valid identifiers");
+ holds[0].owner="other.owner"; holds[0].units=1000000001;
+ check(!smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"timeline reservations above the supported bound refuse before capacity arithmetic");
+ holds[0].units=0;
+ check(smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"a valid zero reservation preserves the physical timeline horizon");
+ holds[0].units=1;
+ check(!smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"another owner's valid hold still reduces available timeline turns");
+ holds[0].owner=context.owner;
+ check(smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"the current owner can use its own valid timeline hold");
+ clear(holds); resources["turns.paid"].remaining= -1;
+ check(!smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"known negative timeline capacity is invalid");
+ resources["turns.paid"].remaining=1000000001;
+ check(!smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"known timeline capacity above the supported bound is invalid");
+ resources["turns.paid"].remaining=1000000000;
+ holds[0]=new SmmRPReservation("turns.paid",context.owner,1000000000);
+ check(smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"exact-boundary timeline capacity and own reservation remain valid");
+ clear(holds); resources["invalid pool"]=new SmmRPResource("invalid identifier",0,false,"");
+ check(!smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"unknown timeline resources still require valid identifiers");
+ remove resources["invalid pool"]; resources["turns.paid"].known=false;
+ check(!smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"unknown paid-turn capacity still cannot fund a timeline");
+ resources["turns.paid"].known=true; resources["unused.unknown"]=new SmmRPResource("unknown optional source",-1,false,"");
+ check(smmBTSolve(sources,rewards,initial,events,3,resources,holds,context).valid,"an unused unknown optional resource remains unavailable without invalidating known physical turns");
+}
 void testExpressCardPreparation() {
  item card=$item[Platinum Yendorian Express Card];
  string originalFlag=get_property("expressCardUsed"); int inventoryBefore=item_amount(card);
@@ -800,6 +840,7 @@ void main() {
  testRecoveryPolicy();
  testFundedPreparations();
  testBumperTimelineTiming();
+ testTimelineSuppliedCapacity();
  SmmRPResource [string] aliasPools;
  string snoke=smmRPBanishSlot($skill[Snokebomb]);
  aliasPools[snoke]=new SmmRPResource("native permission",1,true,"");
