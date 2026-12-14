@@ -90,7 +90,7 @@ jobs:
               }
             }
 
-            function evaluateReviewComments(comments, { headSha, baseRef, baseSha, agentReviewer, codexReviewer = 'chatgpt-codex-connector[bot]', staleInProgressMs = 30 * 60 * 1000, nowMs = Date.now(), core } = {}) {
+            function evaluateReviewComments(comments, { headSha, baseRef, agentReviewer, codexReviewer = 'chatgpt-codex-connector[bot]', staleInProgressMs = 30 * 60 * 1000, nowMs = Date.now(), core } = {}) {
               function isTrustedMarker(login, kind) {
                 return (kind === 'agent-review-state' && login === agentReviewer) ||
                   (kind === 'codex-review-state' && login === codexReviewer);
@@ -363,10 +363,49 @@ jobs:
                 // pull_requests[] on old runs contains LIVE metadata. Consumer CI records the
                 // event snapshot in its immutable run-name; PR CI counts for this PR, head and
                 // target branch, whichever base commit it was merged with when it ran.
-                const expectedPrefix = `PR #${pr.number} ${pr.head.sha} -> ${targetBase}@`;
-                const latest = latestRun(runs.filter(run => run.display_title?.startsWith(expectedPrefix)));
-                if (!latest) return null;
-                return latest.status === 'completed' && latest.conclusion === 'success' ? latest : null;
+                const latest = latestRun(runs.filter(run => isPrCiTitleFor(run.display_title, pr.number, pr.head.sha)));
+                // Only this PR's own runs for another target (a retarget) call for a notice;
+                // another PR sharing the head does not.
+                const otherTargets = runs.filter(run => (run.display_title || '').startsWith(`PR #${pr.number} ${pr.head.sha} -> `));
+                if (!latest) return { run: null, unmatched: otherTargets.map(run => run.display_title) };
+                return { run: latest.status === 'completed' && latest.conclusion === 'success' ? latest : null, unmatched: [] };
+              }
+
+              // Exact match: a branch name may itself contain '@', so a prefix test could take
+              // CI for another target branch whose name starts with `${targetBase}@`.
+              function isPrCiTitleFor(title, number, headSha) {
+                const escapedBase = targetBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                return new RegExp(`^PR #${number} ${headSha} -> ${escapedBase}@[0-9a-f]{40}$`).test(title || '');
+              }
+
+              async function notifyUnboundCi(pullNumber, headSha, getComments) {
+                // PR CI ran for this PR and head, but none of its runs was for this target
+                // branch (for example after a retarget, which starts no CI). Nothing else will
+                // start a matching run, so say once per head what is needed.
+                try {
+                  const comments = getComments ? await getComments() : [];
+                  const pattern = /<!--\s*agent-ci-binding-notice:v1\s+(\{[\s\S]*?\})\s*-->/;
+                  const alreadyNotified = comments.some(comment => {
+                    if (comment.user?.login !== 'github-actions[bot]') return false;
+                    const marker = comment.body?.match(pattern);
+                    if (!marker) return false;
+                    try {
+                      const state = JSON.parse(marker[1]);
+                      return state.commit_sha === headSha && state.base_ref === targetBase;
+                    } catch { return false; }
+                  });
+                  if (alreadyNotified) return;
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pullNumber,
+                    body: `<!-- agent-ci-binding-notice:v1 ${JSON.stringify({ commit_sha: headSha, base_ref: targetBase })} -->\n` +
+                      `\`${ciWorkflowName}\` ran for this head, but not for this PR targeting \`${targetBase}\` (for example, the PR was retargeted). ` +
+                      `Push a commit, or close and reopen the PR, to start CI that the auto-merge gate can use.`,
+                  });
+                } catch (error) {
+                  core.warning(`Could not record the CI binding notice for PR #${pullNumber}: ${error.message}`);
+                }
               }
 
               function hasActiveRequestLease(comments, markerName, headSha, channels = [], { anyBaseSha = false } = {}) {
@@ -462,7 +501,7 @@ jobs:
                 if (ci && ci.status === 'completed' && ci.conclusion !== 'success') return true;
                 if (!ci && request.ageMs >= BRANCH_UPDATE_SLOT_MS) return true;
                 const review = evaluateReviewComments(comments, {
-                  headSha: holder.head.sha, baseRef: targetBase, baseSha, agentReviewer, codexReviewer, core,
+                  headSha: holder.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, core,
                 });
                 if (review.stickyFindings) return true;
                 // Green and reviewed but waiting on a person to resolve review threads: no push
@@ -635,6 +674,7 @@ jobs:
               // A later PR's evaluation can throw after earlier merges in this run. Pushes made
               // with GITHUB_TOKEN start no workflows, so integration CI for the new tip must be
               // requested whatever happens; its completion wakes the gate again.
+              let loopError = null;
               try {
                 for (const pullNumber of prNumbers) {
                   const { data: initialPr } = await github.rest.pulls.get({
@@ -700,7 +740,9 @@ jobs:
                     return cachedComments;
                   }
 
-                  // Refresh outdated heads before demanding CI for the new base.
+                  // PR CI and review are bound to the head, so a PR need not be up to date.
+                  // 'behind' is reported only while the base still requires up-to-date branches;
+                  // the branch update is the fallback for that setting.
                   if (pr.mergeable_state === 'dirty') {
                     core.info(`Skipping PR #${pr.number}: has merge conflicts and requires manual resolution.`);
                     await notifyMergeConflict(pr.number, headSha, getComments);
@@ -711,9 +753,15 @@ jobs:
                     continue;
                   }
 
-                  const passingCi = await getLatestPassingCiRun(pr);
+                  const ciResult = await getLatestPassingCiRun(pr);
+                  const passingCi = ciResult.run;
                   if (!passingCi) {
-                    core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
+                    if (ciResult.unmatched.length > 0) {
+                      core.warning(`Skipping PR #${pr.number}: '${ciWorkflowName}' ran for ${headSha}, but no run is for PR #${pr.number} targeting ${targetBase} (${ciResult.unmatched.join('; ')}).`);
+                      await notifyUnboundCi(pr.number, headSha, getComments);
+                    } else {
+                      core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
+                    }
                     continue;
                   }
 
@@ -722,7 +770,6 @@ jobs:
                   const reviewEval = evaluateReviewComments(comments, {
                     headSha,
                     baseRef: targetBase,
-                    baseSha,
                     agentReviewer,
                     codexReviewer,
                     core,
@@ -840,12 +887,22 @@ jobs:
                     core.warning(`Could not record the gate comment on PR #${pr.number}: ${error.message}`);
                   }
                 }
+              } catch (error) {
+                loopError = error;
+                throw error;
               } finally {
                 // Every ready PR merges in the same run; request integration CI once for the
-                // final tip.
+                // final tip. If the request fails, the next run finds no integration CI for
+                // that tip and requests it again before merging anything.
                 if (merged.length > 0) {
                   core.info(`Merged ${merged.length} PR(s) this run: ${merged.map(n => `#${n}`).join(', ')}.`);
-                  await dispatchIntegrationCi(baseSha);
+                  try {
+                    await dispatchIntegrationCi(baseSha);
+                  } catch (dispatchError) {
+                    (core.error || core.warning)(`Could not request integration CI for ${targetBase}@${baseSha}: ${dispatchError.message}`);
+                    // Keep the original failure when one is already propagating.
+                    if (!loopError) throw dispatchError;
+                  }
                 }
               }
             }
