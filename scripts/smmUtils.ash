@@ -5067,23 +5067,36 @@ record SmmMuseumStock {
 	int inventory;
 };
 
-boolean smmMuseumEnsureSpare(item it, int quantity, int reserved, SmmMuseumStock stock, string fixture) {
-	boolean adapted = smmAcquisitionBuyAdapter != "";
-	while (stock.owned - reserved < quantity) {
-		if (!it.tradeable || stock.inventory < 0 || stock.owned < stock.inventory) return false;
-		int outside = stock.owned - stock.inventory;
-		int target = smmMuseumRetrievalTarget(quantity, reserved, stock.owned, stock.inventory, adapted);
-		boolean retrieved;
-		if (fixture == "") {
-			retrieved = smmAcquisitionRetrieve(target, it);
-			stock.owned = smmMuseumOwnedCopies(it);
-			stock.inventory = item_amount(it);
-		} else retrieved = call boolean fixture(target, stock);
+string smmMuseumRetrievalFixture;
 
-		// A successful native request can fill inventory from existing reserves.
-		// Continue only while those transfers strictly reduce off-inventory stock.
-		// Each request can buy at most the remaining deficit.
-		if (adapted || !retrieved || stock.owned - stock.inventory >= outside) break;
+boolean smmMuseumEnsureSpare(item it, int quantity, int reserved, SmmMuseumStock stock) {
+	if (stock.inventory < 0 || stock.owned < stock.inventory) return false;
+	if (stock.owned - reserved >= quantity) return true;
+	if (!it.tradeable) return false;
+
+	boolean adapted = smmAcquisitionBuyAdapter != "";
+	// Bulk-transfer only sources enabled for native retrieval. Count actual
+	// inventory afterwards so a failed transfer cannot inflate a purchase.
+	if (!adapted) {
+		if (smmMuseumRetrievalFixture != "") {
+			if (!(call boolean smmMuseumRetrievalFixture(0, stock))) return false;
+		} else {
+			int closet = closet_amount(it);
+			int storage = storage_amount(it);
+			if (closet > 0 && get_property("autoSatisfyWithCloset").to_boolean()
+				&& !take_closet(closet, it)) return false;
+			if (storage > 0 && can_interact() && get_property("autoSatisfyWithStorage").to_boolean()
+				&& !take_storage(storage, it)) return false;
+			stock.inventory = item_amount(it);
+			stock.owned = smmMuseumOwnedCopies(it);
+		}
+	}
+	int target = smmMuseumRetrievalTarget(quantity, reserved, stock.owned, stock.inventory, adapted);
+	if (smmMuseumRetrievalFixture == "") {
+		smmAcquisitionRetrieve(target, it);
+		stock.owned = smmMuseumOwnedCopies(it);
+	} else {
+		boolean retrieved = call boolean smmMuseumRetrievalFixture(target, stock);
 	}
 	return stock.owned - reserved >= quantity;
 }
@@ -5095,7 +5108,7 @@ boolean smmMuseumMaySpend(item it, int quantity) {
 	int reserved = smmMuseumReservedCopies(it);
 	if (reserved <= 0) return true;
 	SmmMuseumStock stock = new SmmMuseumStock(smmMuseumOwnedCopies(it), item_amount(it));
-	if (smmMuseumEnsureSpare(it, quantity, reserved, stock, "")) return true;
+	if (smmMuseumEnsureSpare(it, quantity, reserved, stock)) return true;
 	print("Museum: keeping " + reserved + " " + it + " for the Display Case (#1 target), so not spending " + quantity
 		+ ". Set smm.IR.museumSpend." + it.to_int() + "=true to allow it.", "orange");
 	return false;

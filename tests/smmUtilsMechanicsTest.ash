@@ -10,10 +10,13 @@ int museumBought;
 int museumRequests;
 boolean museumCanBuy;
 boolean museumRetrieveFixture(int target, SmmMuseumStock stock) {
+ // Zero denotes the bulk transfer phase before the single inventory request.
+ if (target==0) {
+  stock.inventory+=museumMovable;
+  museumMovable=0;
+  return true;
+ }
  museumRequests+=1;
- int moved=min(museumMovable,target-stock.inventory);
- museumMovable-=moved;
- stock.inventory+=moved;
  if (museumCanBuy) {
   int bought=target-stock.inventory;
   stock.owned+=bought;
@@ -1030,22 +1033,30 @@ void main() {
      && !smmBTBlocked($monster[fluffy bunny],0,fifo.entries) && smmBTBlocked($monster[spooky vampire],0,fifo.entries)
      && smmBTBlocked($monster[dairy goat],0,fifo.entries) && fifo.sequence[0]=="a" && fifo.sequence[2]=="c",
      "multiple free casts at one paid offset retain their true FIFO order and a replayable event sequence");
+ smmMuseumRetrievalFixture="museumRetrieveFixture";
  SmmMuseumStock stock=new SmmMuseumStock(11,1);
  museumCanBuy=true;
- check(smmMuseumEnsureSpare($item[fortune cookie],1,11,stock,"museumRetrieveFixture")
+ check(smmMuseumEnsureSpare($item[fortune cookie],1,11,stock)
      && museumRequests==1 && museumBought==1 && stock.inventory==2,"disabled closet retrieval buys only the deficit");
  stock=new SmmMuseumStock(11,1); museumMovable=10; museumBought=0; museumRequests=0;
- check(smmMuseumEnsureSpare($item[fortune cookie],1,11,stock,"museumRetrieveFixture")
-     && museumRequests==11 && museumBought==1 && stock.owned==12,"closet-first retrieval still funds the spend");
+ check(smmMuseumEnsureSpare($item[fortune cookie],1,11,stock)
+     && museumRequests==1 && museumBought==1 && stock.owned==12,"closet-first retrieval still funds the spend");
  stock=new SmmMuseumStock(11,1); museumMovable=2; museumBought=0; museumRequests=0;
- check(smmMuseumEnsureSpare($item[fortune cookie],3,11,stock,"museumRetrieveFixture")
-     && museumRequests==2 && museumBought==3 && stock.owned==14,"mixed transfer and purchase only replaces the remaining deficit");
+ check(smmMuseumEnsureSpare($item[fortune cookie],3,11,stock)
+     && museumRequests==1 && museumBought==3 && stock.owned==14,"mixed transfer and purchase only replaces the remaining deficit");
+ stock=new SmmMuseumStock(10001,1); museumMovable=10000; museumRequests=0; museumBought=0;
+ check(smmMuseumEnsureSpare($item[fortune cookie],1,10001,stock)
+     && museumRequests==1 && museumBought==1 && stock.inventory==10002,"large reserves move in bulk before a single retrieval");
+ stock=new SmmMuseumStock(4,1); museumRequests=0; museumBought=0;
+ check(smmMuseumEnsureSpare($item[fortune cookie],1,4,stock)
+     && museumRequests==1 && museumBought==1 && stock.inventory==2,"equipped or inaccessible storage copies stay outside inventory");
  stock=new SmmMuseumStock(11,1); museumMovable=1; museumCanBuy=false; museumRequests=0;
- check(!smmMuseumEnsureSpare($item[fortune cookie],1,11,stock,"museumRetrieveFixture")
-     && museumRequests==2 && stock.owned==11,"a transfer followed by a failed purchase protects the reserve");
+ check(!smmMuseumEnsureSpare($item[fortune cookie],1,11,stock)
+     && museumRequests==1 && stock.owned==11,"a transfer followed by a failed purchase protects the reserve");
  stock=new SmmMuseumStock(1,2); museumRequests=0;
- check(!smmMuseumEnsureSpare($item[fortune cookie],1,1,stock,"museumRetrieveFixture")
+ check(!smmMuseumEnsureSpare($item[fortune cookie],1,1,stock)
      && museumRequests==0,"inconsistent ownership refuses retrieval");
+ smmMuseumRetrievalFixture="";
  check(smmMuseumRetrievalTarget(1,11,11,1,false)==2,"ten closeted reserve copies do not inflate the native inventory target");
  check(smmMuseumRetrievalTarget(4,11,13,3,false)==5,"native retrieval replaces only the batch shortfall above spare stock");
  check(smmMuseumRetrievalTarget(3,11,11,0,false)==3,"a reserve entirely outside inventory needs only the spending batch");
