@@ -5062,18 +5062,40 @@ int smmMuseumRetrievalTarget(int quantity, int reserved, int owned, int inventor
 	return inventory + max(0, quantity - (owned - reserved));
 }
 
+record SmmMuseumStock {
+	int owned; // Inventory plus closet, storage and equipped copies.
+	int inventory;
+};
+
+boolean smmMuseumEnsureSpare(item it, int quantity, int reserved, SmmMuseumStock stock, string fixture) {
+	boolean adapted = smmAcquisitionBuyAdapter != "";
+	while (stock.owned - reserved < quantity) {
+		if (!it.tradeable || stock.inventory < 0 || stock.owned < stock.inventory) return false;
+		int outside = stock.owned - stock.inventory;
+		int target = smmMuseumRetrievalTarget(quantity, reserved, stock.owned, stock.inventory, adapted);
+		boolean retrieved;
+		if (fixture == "") {
+			retrieved = smmAcquisitionRetrieve(target, it);
+			stock.owned = smmMuseumOwnedCopies(it);
+			stock.inventory = item_amount(it);
+		} else retrieved = call boolean fixture(target, stock);
+
+		// A successful native request can fill inventory from existing reserves.
+		// Continue only while those transfers strictly reduce off-inventory stock.
+		// Each request can buy at most the remaining deficit.
+		if (adapted || !retrieved || stock.owned - stock.inventory >= outside) break;
+	}
+	return stock.owned - reserved >= quantity;
+}
+
 // True when quantity copies can be spent without touching the Museum reserve.
 // For tradeable items, first gets enough fresh copies to leave the reserve intact.
 boolean smmMuseumMaySpend(item it, int quantity) {
 	if (quantity <= 0) return true;
 	int reserved = smmMuseumReservedCopies(it);
 	if (reserved <= 0) return true;
-	int owned = smmMuseumOwnedCopies(it);
-	if (it.tradeable && owned - reserved < quantity)
-		smmAcquisitionRetrieve(smmMuseumRetrievalTarget(quantity, reserved, owned, item_amount(it), smmAcquisitionBuyAdapter != ""), it);
-	// Native retrieval may only have moved existing copies. Recheck the
-	// reserve before spending, without issuing another purchase request.
-	if (smmMuseumOwnedCopies(it) - reserved >= quantity) return true;
+	SmmMuseumStock stock = new SmmMuseumStock(smmMuseumOwnedCopies(it), item_amount(it));
+	if (smmMuseumEnsureSpare(it, quantity, reserved, stock, "")) return true;
 	print("Museum: keeping " + reserved + " " + it + " for the Display Case (#1 target), so not spending " + quantity
 		+ ". Set smm.IR.museumSpend." + it.to_int() + "=true to allow it.", "orange");
 	return false;
