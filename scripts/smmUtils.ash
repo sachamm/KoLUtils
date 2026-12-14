@@ -8,6 +8,13 @@ import <smmExternal.ash>
 
 string __smm_utils_version = "1.0";
 
+// Console prompts ignore the timeout in headless runs. Keep the native
+// prompt here so all interactive questions wait at most one minute.
+boolean smmUtilsConfirm(string question, boolean defaultAnswer) {
+ if (is_headless()) return defaultAnswer;
+ return user_confirm(question, 60000, defaultAnswer);
+}
+
 // Interpreter-local cooperative boundary. The caller installs and restores
 // its typed callback; an empty adapter preserves standalone native behavior.
 string smmAcquisitionBuyAdapter;
@@ -1348,8 +1355,8 @@ int newAcquire(item anItem, int target, int priceLimit) {
 			craftingTurns = creatable_turns(anItem, craftableComponents, false);
 			boolean proceed = true;
 			if (craftingTurns > 0)
-				if (!user_confirm("Will spend " + craftingTurns + " turns crafting " + craftableComponents + "X " + anItem
-					+ ", we have " + availableFreeCraftTurns("all") + " turns of free crafting available. Proceed?", 60000, true))
+				if (!smmUtilsConfirm("Will spend " + craftingTurns + " turns crafting " + craftableComponents + "X " + anItem
+					+ ", we have " + availableFreeCraftTurns("all") + " turns of free crafting available. Proceed?", true))
 					break;
 
 			acquiredThisPass = 0;
@@ -1490,7 +1497,7 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 	// CRAFT OR PURCHASE
 	if (needed > 0 && acquireCost > 0) {
 		boolean doit = fullAcquireWithoutConfirmation(acquireCost,needed,maxAcquireCost)
-			|| user_confirm("Craft or purchase the " + needed + "X " + anItem + " @ " + acquireCost + ", total cost with 5% slop: " + (acquireCost * needed * kSlop) + "?", 60000, true);
+			|| smmUtilsConfirm("Craft or purchase the " + needed + "X " + anItem + " @ " + acquireCost + ", total cost with 5% slop: " + (acquireCost * needed * kSlop) + "?", false);
 		if (!doit) return item_amount(anItem);
 		int acquireCostToUse = max(maxAcquireCost, acquireCost * kSlop); // if the actual cost is higher than maxAcquireCost, we'll get a warning, but if accepted we must use the higher meat cost to actually acquire it!
 		if (doit)
@@ -2628,7 +2635,7 @@ boolean burnHP(int buffTurns) {
 	if (casts == 0) return true;
 
 	if (my_maxhp() < kCocoonHealing) {
-		if (!user_confirm("burnHP: proceed with max hp " + my_maxhp() + " less than " + kCocoonHealing + "?\nTry maximize 5 mp, hp 1000 min", 30000, true))
+		if (!smmUtilsConfirm("burnHP: proceed with max hp " + my_maxhp() + " less than " + kCocoonHealing + "?\nTry maximize 5 mp, hp 1000 min", true))
 			abort();
 // 		maximize("5 mp, hp 1000 min", false); // this ensures we don't lose mp while increasing the max hp as well
 	}
@@ -3228,7 +3235,7 @@ void equipWithLetters(string aLetter, boolean wantMost) {
 
 void removeEffectsWithLetter(string aLetter) {
 	foreach ef in my_effects() {
-		if (ef.to_string().to_lower_case().contains_text(aLetter.to_lower_case()) && user_confirm("Remove " + ef + "?", 6000, true)) {
+		if (ef.to_string().to_lower_case().contains_text(aLetter.to_lower_case()) && smmUtilsConfirm("Remove " + ef + "?", true)) {
 			boolean unuused = cli_execute("uneffect " + ef);
 		} else
 			print("no " + aLetter + " in " + ef);
@@ -6825,10 +6832,10 @@ void buffColdRes(AnalyzeRecord [item] itemsToAnalyze, int buffTurnsNeeded, int m
 	print("total cost: " + totalCostPerTurn + "/turn, total buff: " + totalBuffs + ", total cost/buff/turn: " + (totalCostPerTurn / totalBuffs), "blue");
 
 	// BUFF UP
-	if (!user_confirm("Proceed under the following circumstances?\nTotal buff cost: " + totalCostPerTurn + ", total buff: "
+	if (!smmUtilsConfirm("Proceed under the following circumstances?\nTotal buff cost: " + totalCostPerTurn + ", total buff: "
 		+ totalBuffs + "%, total cost per buff percent: " + (totalCostPerTurn / totalBuffs)
 		+ " meat\nTurn cost: " + (kTurnValue * 30) + " -- total cost per buff: "
-		+ totalCostPerTurn + "\n", 60000, false))
+		+ totalCostPerTurn + "\n", false))
 		abort();
 
 	// ACQUIRE AND CONSUME ITEMS
@@ -6921,9 +6928,9 @@ void coldResBuff(AnalyzeRecord [item] coldResItemsToAnalyze, int buffTurnsNeeded
 	int baseColdRes = currentColdRes - buffCurrentlyOn; // the cold res minus the buffs we're managing
 
 	// BUFF UP
-// 	if (!user_confirm("Proceed under the following circumstances?\nTotal buff cost: " + totalCost + ", total buff: "
+// 	if (!smmUtilsConfirm("Proceed under the following circumstances?\nTotal buff cost: " + totalCost + ", total buff: "
 // 		+ (buffCurrentlyOn + newBuffs) + ", total cost per buff: " + (totalCost / (buffCurrentlyOn + newBuffs))
-// 		+ " meat\nTOTAL COST: " + totalCost, 60000, false))
+// 		+ " meat\nTOTAL COST: " + totalCost, false))
 // 		abort("user aborted");
 //
 // 	// ACQUIRE AND CONSUME ITEMS
@@ -7172,7 +7179,7 @@ boolean applyConsumablesBuff(string modifierName, int buffDuration, int maxCostP
 
 	int totalCost = consumablesCost(consumablesBuffToApply, buffDuration);
 	print("Consumables that buff " + modifierName + ", planning to buff for " + buffDuration + " turns at a cost of " + maxCostPerBuffPerTurn + " meat maximum per buff per turn, total cost: " + totalCost + " or " + (totalCost / buffDuration) + "/turn");
-	if (!user_confirm("Do you want to proceed applying the listed buffs at a cost of " + totalCost + "?", 60000, true)) {
+	if (!smmUtilsConfirm("Do you want to proceed applying the listed buffs at a cost of " + totalCost + "?", true)) {
 		print("Operation cancelled by user.", "red");
 		return false;
 	}
@@ -8687,7 +8694,7 @@ void cycleFavouriteFamiliars() {
 	if (have_item($item[blue plate]))
 		equip($item[blue plate]);
 
-	if (equipped_amount($item[blue plate]) == 0 && !user_confirm("The Shorter-Order Cook isn't equipped with a blue plate... continue anyway?", 60000, true))
+	if (equipped_amount($item[blue plate]) == 0 && !smmUtilsConfirm("The Shorter-Order Cook isn't equipped with a blue plate... continue anyway?", true))
 		abort("cycleFavouriteFamiliars");
 
 	foreach fam in favorite_familiars() {
@@ -9937,6 +9944,16 @@ int cinchRestsUsed() {
 }
 
 
+int freeRestsAvailableNow(int total, int used) {
+	if (used < 0) return 0;
+	return max(0, total - used);
+}
+
+int freeRestsAvailableNow() {
+	return freeRestsAvailableNow(total_free_rests(), get_property("timesRested").to_int());
+}
+
+
 record SmmCinchRecoveryState {
  int cinch; int free; int allowed; int held; boolean equipped; boolean active;
  int meat; int turns; int adventures; string epoch;
@@ -9947,7 +9964,7 @@ string smmCinchRecoveryTestAction;
 SmmCinchRecoveryState smmCinchRecoveryState() {
  if (smmCinchRecoveryTestMode) return smmCinchRecoveryTestState;
  SmmCinchRecoveryState state;
- state.cinch=100-cinchUsed(); state.free=max(0,total_free_rests()-get_property("timesRested").to_int());
+ state.cinch=100-cinchUsed(); state.free=freeRestsAvailableNow();
  int [string] costs; costs["rest.free"]=1;
  state.allowed=smmRPAllowedUses(state.free,costs);
  state.held=smmRPReservedForOthers("cinch.points",smmRPOwner(),smmRPReservations());
@@ -10075,20 +10092,6 @@ boolean haveCampgroundItem(item checkItem) {
 }
 
 
-int freeRestsAvailableNow() {
-	return (have_skill($skill[Adventurer of Leisure]) ? 2 : 0)
-		+ (have_skill($skill[Disco Nap]) ? 1 : 0)
-		+ "_mayamRests".get_property().to_int()
-		+ (haveCampgroundItem($item[forest canopy bed]) ? 5 : 0)
-		+ (have_item($item[Cincho de Mayo]) ? 3 : 0)
-		+ (have_item($item[mother's necklace]) ? 5 : 0)
-		+ (have_skill($skill[Long Winter's Nap]) ? 5 : 0)
-		+ (have_skill($skill[Executive Narcolepsy]) ? 1 : 0)
-		+ ("getawayCampsiteUnlocked".get_property().to_boolean() ? 1 : 0)
-		+ (have_skill($skill[Elf Guard Relaxation Techniques]) ? 3 : 0);
-}
-
-// 
 int freeRestsPossible() {
 	return freeRestsAvailableNow()
 		+ ((!"_mayamSymbolsUsed".get_property().contains_text("chair") && mayamCalendarUsesAvailable() >= 1) ? 5 : 0) // use the Mayam Calendar with the chair icon in the outer ring
@@ -10098,19 +10101,28 @@ int freeRestsPossible() {
 
 
 
-// returns the amount of cinch that would be regenerated by rests rests
+// Match KoL's smmDTCinchRestore. The first five rests restore 30 each,
+// then 25, 20, 15, 10 and 5 for every subsequent rest.
+int cinchForRests(int rests, int cinchoRests) {
+	if (rests <= 0 || cinchoRests < 0) return 0;
+	int gain = 0;
+	while (rests > 0 && cinchoRests < 9) {
+		gain += min(30, 50 - 5 * cinchoRests);
+		cinchoRests += 1;
+		rests -= 1;
+	}
+	return gain + 5 * rests;
+}
+
 int cinchForRests(int rests) {
-	return (rests <= 5) ? (30 * rests) : 
-		   (rests <= 9) ? (150 + 25 * (rests - 5)) : 
-						  (220 + 5 * (rests - 9));
+	return cinchForRests(rests, 0);
 }
 
 
-// returns the total possible cinch we could have if we used all FREE rests that are available now (doesn't consider future possible free rests)
+// Total spendable across uses, assuming we spend before each refill would cap.
 int cinchPossibleWithFreeRests() {
-	return cinchCurrentlyAvailable() + cinchForRests(freeRestsAvailableNow());
+	return cinchCurrentlyAvailable() + cinchForRests(freeRestsAvailableNow(), cinchRestsUsed());
 }
-
 
 
 // -------------------------------------
@@ -11237,7 +11249,7 @@ void preAdventureChecks(int checkTurns) {
 
 	// CURSED MAGNIFYING GLASS WARNING
 	if (inRonin() && get_property("cursedMagnifyingGlassCount").to_int() >= 13 && !get_property("_smm.VoidMonsterWarningDone").to_boolean() && equipped_amount($item[cursed magnifying glass]) >= 1) {
-		if (!user_confirm("You're about to adventure with the cursed magnifying glass when a void monster is expected next... Continue?", 60000, true))
+		if (!smmUtilsConfirm("You're about to adventure with the cursed magnifying glass when a void monster is expected next... Continue?", true))
 			abort("user aborted");
 		set_property("_smm.VoidMonsterWarningDone", true);
 	} else if (get_property("cursedMagnifyingGlassCount").to_int() == 0)
@@ -11256,7 +11268,7 @@ void preAdventureChecks(int checkTurns) {
 	ensureStillsuitEquipped();
 
 	// TELEPORTITIS -- since we have a ring that gets us this debuff whenever we want, we generally want to ensure we don't have it
-	if (have_effect($effect[Teleportitis]) > 0 && user_confirm("Uneffect Teleportitis?", 12000, true))
+	if (have_effect($effect[Teleportitis]) > 0 && smmUtilsConfirm("Uneffect Teleportitis?", true))
 		ensureNoTeleportitis();
 
 	// ASDON MARTIN fuel
@@ -11327,7 +11339,7 @@ boolean postAdventure() {
 
 	// bug fix for guyMadeOfBeesDefeated, which isn't always updated
 	if (item_amount($item[guy made of bee pollen]) >= 1 && !"guyMadeOfBeesDefeated".get_property().to_boolean()
-		&& user_confirm("we now have guy made of bee pollen in our inventory but guyMadeOfBeesDefeated is false, set it to true?", 60000, true))
+		&& smmUtilsConfirm("we now have guy made of bee pollen in our inventory but guyMadeOfBeesDefeated is false, set it to true?", true))
 		set_property("guyMadeOfBeesDefeated", "true");
 
 	// AFTERCORE

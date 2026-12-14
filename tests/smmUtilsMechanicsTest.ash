@@ -56,6 +56,13 @@ void freshCinch() {
  smmCinchRecoveryTestAction="cinchRestFixture"; cinchRests=0; cinchFailure="";
 }
 void testCinchRecovery() {
+ check(freeRestsAvailableNow(8,3)==5 && freeRestsAvailableNow(8,8)==0 && freeRestsAvailableNow(8,10)==0,"only unused native free rests count, even after paid rests");
+ check(cinchForRests(0)==0 && cinchForRests(1)==30 && cinchForRests(5)==150,"first five Cincho rests grant 30 each");
+ check(cinchForRests(6)==175 && cinchForRests(7)==195 && cinchForRests(8)==210,"Cincho recovery tapers after five rests");
+ check(cinchForRests(9)==220 && cinchForRests(10)==225 && cinchForRests(12)==235,"Cincho recovery stays monotonic at the five-point floor");
+ check(cinchForRests(3,4)==75 && cinchForRests(4,8)==25 && cinchForRests(3,12)==15,"refill starts at the next Cincho rest, including mid-tier and late-day starts");
+ check((10+cinchForRests(freeRestsAvailableNow(8,6),5))/60==0,"two remaining rests at 25 and 20 cannot fund a Fiesta Exit from 10 Cinch");
+ check(cinchForRests(0,5)==0 && cinchForRests(-1)==0 && cinchForRests(1,-1)==0,"exhausted rests and invalid counters grant no Cinch");
  smmCinchRecoveryTestMode=true; freshCinch();
  check(readyCinch(60) && cinchRests==2 && smmCinchRecoveryTestState.free==3,"Cincho refill confirms each free-rest charge and stops at its requested target");
  check(readyCinch(60) && cinchRests==2,"already sufficient Cinch never rests again");
@@ -837,6 +844,11 @@ void testNativeMPPreparationPrices() {
 }
 
 void main() {
+ check(is_headless(), "confirmation tests require a headless JVM");
+ if (is_headless()) {
+  check(smmUtilsConfirm("Do not prompt for yes", true), "headless confirmation defaults to yes");
+  check(!smmUtilsConfirm("Do not prompt for no", false), "headless confirmation defaults to no");
+ }
  testBanishAliasReview();
  testBanishAliasAllocation();
  testNativeMPPreparationPrices();
