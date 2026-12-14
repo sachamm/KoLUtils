@@ -8,6 +8,13 @@ import <smmExternal.ash>
 
 string __smm_utils_version = "1.0";
 
+// Console prompts ignore the timeout in headless runs. Keep the native
+// prompt here so all interactive questions wait at most one minute.
+boolean smmUtilsConfirm(string question, boolean defaultAnswer) {
+ if (is_headless()) return defaultAnswer;
+ return user_confirm(question, 60000, defaultAnswer);
+}
+
 // Interpreter-local cooperative boundary. The caller installs and restores
 // its typed callback; an empty adapter preserves standalone native behavior.
 string smmAcquisitionBuyAdapter;
@@ -1348,8 +1355,8 @@ int newAcquire(item anItem, int target, int priceLimit) {
 			craftingTurns = creatable_turns(anItem, craftableComponents, false);
 			boolean proceed = true;
 			if (craftingTurns > 0)
-				if (!user_confirm("Will spend " + craftingTurns + " turns crafting " + craftableComponents + "X " + anItem
-					+ ", we have " + availableFreeCraftTurns("all") + " turns of free crafting available. Proceed?", 60000, true))
+				if (!smmUtilsConfirm("Will spend " + craftingTurns + " turns crafting " + craftableComponents + "X " + anItem
+					+ ", we have " + availableFreeCraftTurns("all") + " turns of free crafting available. Proceed?", true))
 					break;
 
 			acquiredThisPass = 0;
@@ -1490,7 +1497,7 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 	// CRAFT OR PURCHASE
 	if (needed > 0 && acquireCost > 0) {
 		boolean doit = fullAcquireWithoutConfirmation(acquireCost,needed,maxAcquireCost)
-			|| user_confirm("Craft or purchase the " + needed + "X " + anItem + " @ " + acquireCost + ", total cost with 5% slop: " + (acquireCost * needed * kSlop) + "?", 60000, true);
+			|| smmUtilsConfirm("Craft or purchase the " + needed + "X " + anItem + " @ " + acquireCost + ", total cost with 5% slop: " + (acquireCost * needed * kSlop) + "?", false);
 		if (!doit) return item_amount(anItem);
 		int acquireCostToUse = max(maxAcquireCost, acquireCost * kSlop); // if the actual cost is higher than maxAcquireCost, we'll get a warning, but if accepted we must use the higher meat cost to actually acquire it!
 		if (doit)
@@ -2628,7 +2635,7 @@ boolean burnHP(int buffTurns) {
 	if (casts == 0) return true;
 
 	if (my_maxhp() < kCocoonHealing) {
-		if (!user_confirm("burnHP: proceed with max hp " + my_maxhp() + " less than " + kCocoonHealing + "?\nTry maximize 5 mp, hp 1000 min", 30000, true))
+		if (!smmUtilsConfirm("burnHP: proceed with max hp " + my_maxhp() + " less than " + kCocoonHealing + "?\nTry maximize 5 mp, hp 1000 min", true))
 			abort();
 // 		maximize("5 mp, hp 1000 min", false); // this ensures we don't lose mp while increasing the max hp as well
 	}
@@ -3228,7 +3235,7 @@ void equipWithLetters(string aLetter, boolean wantMost) {
 
 void removeEffectsWithLetter(string aLetter) {
 	foreach ef in my_effects() {
-		if (ef.to_string().to_lower_case().contains_text(aLetter.to_lower_case()) && user_confirm("Remove " + ef + "?", 6000, true)) {
+		if (ef.to_string().to_lower_case().contains_text(aLetter.to_lower_case()) && smmUtilsConfirm("Remove " + ef + "?", true)) {
 			boolean unuused = cli_execute("uneffect " + ef);
 		} else
 			print("no " + aLetter + " in " + ef);
@@ -6825,10 +6832,10 @@ void buffColdRes(AnalyzeRecord [item] itemsToAnalyze, int buffTurnsNeeded, int m
 	print("total cost: " + totalCostPerTurn + "/turn, total buff: " + totalBuffs + ", total cost/buff/turn: " + (totalCostPerTurn / totalBuffs), "blue");
 
 	// BUFF UP
-	if (!user_confirm("Proceed under the following circumstances?\nTotal buff cost: " + totalCostPerTurn + ", total buff: "
+	if (!smmUtilsConfirm("Proceed under the following circumstances?\nTotal buff cost: " + totalCostPerTurn + ", total buff: "
 		+ totalBuffs + "%, total cost per buff percent: " + (totalCostPerTurn / totalBuffs)
 		+ " meat\nTurn cost: " + (kTurnValue * 30) + " -- total cost per buff: "
-		+ totalCostPerTurn + "\n", 60000, false))
+		+ totalCostPerTurn + "\n", false))
 		abort();
 
 	// ACQUIRE AND CONSUME ITEMS
@@ -6921,9 +6928,9 @@ void coldResBuff(AnalyzeRecord [item] coldResItemsToAnalyze, int buffTurnsNeeded
 	int baseColdRes = currentColdRes - buffCurrentlyOn; // the cold res minus the buffs we're managing
 
 	// BUFF UP
-// 	if (!user_confirm("Proceed under the following circumstances?\nTotal buff cost: " + totalCost + ", total buff: "
+// 	if (!smmUtilsConfirm("Proceed under the following circumstances?\nTotal buff cost: " + totalCost + ", total buff: "
 // 		+ (buffCurrentlyOn + newBuffs) + ", total cost per buff: " + (totalCost / (buffCurrentlyOn + newBuffs))
-// 		+ " meat\nTOTAL COST: " + totalCost, 60000, false))
+// 		+ " meat\nTOTAL COST: " + totalCost, false))
 // 		abort("user aborted");
 //
 // 	// ACQUIRE AND CONSUME ITEMS
@@ -7172,7 +7179,7 @@ boolean applyConsumablesBuff(string modifierName, int buffDuration, int maxCostP
 
 	int totalCost = consumablesCost(consumablesBuffToApply, buffDuration);
 	print("Consumables that buff " + modifierName + ", planning to buff for " + buffDuration + " turns at a cost of " + maxCostPerBuffPerTurn + " meat maximum per buff per turn, total cost: " + totalCost + " or " + (totalCost / buffDuration) + "/turn");
-	if (!user_confirm("Do you want to proceed applying the listed buffs at a cost of " + totalCost + "?", 60000, true)) {
+	if (!smmUtilsConfirm("Do you want to proceed applying the listed buffs at a cost of " + totalCost + "?", true)) {
 		print("Operation cancelled by user.", "red");
 		return false;
 	}
@@ -8687,7 +8694,7 @@ void cycleFavouriteFamiliars() {
 	if (have_item($item[blue plate]))
 		equip($item[blue plate]);
 
-	if (equipped_amount($item[blue plate]) == 0 && !user_confirm("The Shorter-Order Cook isn't equipped with a blue plate... continue anyway?", 60000, true))
+	if (equipped_amount($item[blue plate]) == 0 && !smmUtilsConfirm("The Shorter-Order Cook isn't equipped with a blue plate... continue anyway?", true))
 		abort("cycleFavouriteFamiliars");
 
 	foreach fam in favorite_familiars() {
@@ -11237,7 +11244,7 @@ void preAdventureChecks(int checkTurns) {
 
 	// CURSED MAGNIFYING GLASS WARNING
 	if (inRonin() && get_property("cursedMagnifyingGlassCount").to_int() >= 13 && !get_property("_smm.VoidMonsterWarningDone").to_boolean() && equipped_amount($item[cursed magnifying glass]) >= 1) {
-		if (!user_confirm("You're about to adventure with the cursed magnifying glass when a void monster is expected next... Continue?", 60000, true))
+		if (!smmUtilsConfirm("You're about to adventure with the cursed magnifying glass when a void monster is expected next... Continue?", true))
 			abort("user aborted");
 		set_property("_smm.VoidMonsterWarningDone", true);
 	} else if (get_property("cursedMagnifyingGlassCount").to_int() == 0)
@@ -11256,7 +11263,7 @@ void preAdventureChecks(int checkTurns) {
 	ensureStillsuitEquipped();
 
 	// TELEPORTITIS -- since we have a ring that gets us this debuff whenever we want, we generally want to ensure we don't have it
-	if (have_effect($effect[Teleportitis]) > 0 && user_confirm("Uneffect Teleportitis?", 12000, true))
+	if (have_effect($effect[Teleportitis]) > 0 && smmUtilsConfirm("Uneffect Teleportitis?", true))
 		ensureNoTeleportitis();
 
 	// ASDON MARTIN fuel
@@ -11327,7 +11334,7 @@ boolean postAdventure() {
 
 	// bug fix for guyMadeOfBeesDefeated, which isn't always updated
 	if (item_amount($item[guy made of bee pollen]) >= 1 && !"guyMadeOfBeesDefeated".get_property().to_boolean()
-		&& user_confirm("we now have guy made of bee pollen in our inventory but guyMadeOfBeesDefeated is false, set it to true?", 60000, true))
+		&& smmUtilsConfirm("we now have guy made of bee pollen in our inventory but guyMadeOfBeesDefeated is false, set it to true?", true))
 		set_property("guyMadeOfBeesDefeated", "true");
 
 	// AFTERCORE
