@@ -371,11 +371,12 @@ jobs:
                 return { run: latest.status === 'completed' && latest.conclusion === 'success' ? latest : null, unmatched: [] };
               }
 
-              // Exact match: a branch name may itself contain '@', so a prefix test could take
-              // CI for another target branch whose name starts with `${targetBase}@`.
+              // Exact match on the target: a branch name may itself contain '@', so a prefix
+              // test could take CI for a branch such as `${targetBase}@x`. A commit SHA never
+              // contains '@', whatever its length or case.
               function isPrCiTitleFor(title, number, headSha) {
                 const escapedBase = targetBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                return new RegExp(`^PR #${number} ${headSha} -> ${escapedBase}@[0-9a-f]{40}$`).test(title || '');
+                return new RegExp(`^PR #${number} ${headSha} -> ${escapedBase}@[^@\\s]+$`).test(title || '');
               }
 
               async function notifyUnboundCi(pullNumber, headSha, getComments) {
