@@ -102,7 +102,10 @@ existing category defaults still apply. No flag file is written by this helper.
 allowance is strictly below 500 Meat per copy and 10,000 Meat for the missing
 batch. Configure `smm.fullAcquire.unitLimit` and `.totalLimit`; zero disables
 that allowance. An explicit caller ceiling keeps its existing meaning. Declining
-the question stops before the retrieval fallback.
+the question stops before the retrieval fallback. Over-limit requests default
+to **no**. All utility confirmations use `smmUtilsConfirm(question, defaultAnswer)`,
+which returns the default immediately in a headless run and waits up to 60
+seconds for an answer in an interactive session.
 
 `collectNumberologyAdventures` uses the learned `skillLevel144` limit and
 rechecks the recorded use after each successful result. `prepForYellowRay(psr)`
