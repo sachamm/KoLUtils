@@ -664,6 +664,15 @@ void testNativePropertyPoolParsing() {
  actions["use"]=smmRPNewAction("native daily use",1,10); actions["use"].costs["native"]=1;
  SmmRPReservation [int] holds;
  SmmRPContext context=new SmmRPContext("native.counter.fixture",0,false,0,100);
+ string [int] endings={"%0A","%0D","%0D%0A","%E2%80%A8"};
+ foreach i, ending in endings {
+  string raw="1"+url_decode(ending);
+  pools["native"]=smmRPPropertyResource("fixture","native.used",3,"used",true,raw);
+  SmmRPPlan plan=smmRPSolve(actions,pools,holds,context);
+  check(!pools["native"].known && plan.valid && plan.quantity["use"]==0,"a final "+ending+" cannot grant native uses");
+  check(!smmRPSausageResource(true,true,raw).known,"a final "+ending+" invalidates a sausage count");
+  check(smmRecoveryNunsVisitsUsed(raw)==-1,"a final "+ending+" invalidates the Nuns visit count");
+ }
  string [int] overflows={"9223372036854775808","18446744073709551616","999999999999999999999999999999999999999","0009223372036854775808"};
  foreach i, raw in overflows {
   pools["native"]=smmRPPropertyResource("fixture","native.used",3,"used",true,raw);

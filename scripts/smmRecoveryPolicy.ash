@@ -34,7 +34,7 @@ boolean smmOwnedRecoveryNunsReady(string entry,string sidequestNunsCompleted,int
 // Native tracking has exactly four states. Validate before to_int(), which
 // otherwise turns missing, malformed and overflowing counters into zero.
 int smmRecoveryNunsVisitsUsed(string raw) {
- return create_matcher("^[0-3]$",raw).find() ? raw.to_int() : -1;
+ return create_matcher("^[0-3]\\z",raw).find() ? raw.to_int() : -1;
 }
 
 boolean smmRecoveryScriptOwnedSafe(string script) {

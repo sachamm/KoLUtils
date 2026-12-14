@@ -214,7 +214,7 @@ boolean smmRPOwns(string kind, string name) {
 // ASH ints are signed 64-bit values. to_int() returns zero on positive overflow,
 // so validate the significant digits before conversion can invent a fresh day.
 boolean smmRPValidNativeCounter(string raw) {
-    matcher number=create_matcher("^0*([0-9]{1,19})$",raw);
+    matcher number=create_matcher("^0*([0-9]{1,19})\\z",raw);
     if (!number.find()) return false;
     string digits=number.group(1);
     if (digits.length()<19) return true;
@@ -262,7 +262,7 @@ SmmRPResource smmRPSausageResource(boolean active, boolean countKnown, string us
     if (!countKnown) { pool.reason="unknown Mafia property _sausagesEaten"; return pool; }
     // Native counts are bounded by the 23-use daily limit. Validate before
     // conversion so malformed or overflowing text cannot become zero uses.
-    if (!create_matcher("^[0-9]{1,2}$",used).find() || used.to_int()>23) {
+    if (!create_matcher("^[0-9]{1,2}\\z",used).find() || used.to_int()>23) {
         pool.reason="invalid value for _sausagesEaten"; return pool;
     }
     pool.known=true; pool.remaining=23-used.to_int();
