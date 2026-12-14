@@ -632,217 +632,221 @@ jobs:
               if (!await hasPassingIntegrationCi(baseSha)) return;
               const merged = [];
 
-              for (const pullNumber of prNumbers) {
-                const { data: initialPr } = await github.rest.pulls.get({
-                  owner,
-                  repo,
-                  pull_number: pullNumber,
-                });
-                let pr = initialPr;
-
-                if (pr.state !== 'open' || pr.draft || pr.base.ref !== targetBase) {
-                  core.info(`Skipping PR #${pr.number}: not an open non-draft PR targeting ${targetBase}.`);
-                  continue;
-                }
-                if (pr.head.repo?.full_name !== `${owner}/${repo}`) {
-                  core.info(`Skipping PR #${pr.number}: fork PRs are not auto-merged.`);
-                  continue;
-                }
-                if (!allowedAuthors.has(pr.user?.login)) {
-                  core.info(`Skipping PR #${pr.number}: author '${pr.user?.login}' is not in allowedAuthors.`);
-                  continue;
-                }
-                const labels = pr.labels.map(l => (typeof l === 'string' ? l : l.name));
-                if (labels.some(name => holdLabels.has(name))) {
-                  core.info(`Skipping PR #${pr.number}: has hold label.`);
-                  continue;
-                }
-
-                const headSha = pr.head.sha;
-
-                const changedFiles = await github.paginate(github.rest.pulls.listFiles, {
-                  owner,
-                  repo,
-                  pull_number: pr.number,
-                  per_page: 100,
-                });
-                const touchesGithubDir = changedFiles.some(f =>
-                  f.filename.startsWith('.github/') || (f.previous_filename || '').startsWith('.github/')
-                );
-                // listFiles stops at 3000 files; if the list is incomplete, assume .github/ is touched.
-                const fileListIncomplete = Number(pr.changed_files) > changedFiles.length;
-                if (touchesGithubDir || fileListIncomplete) {
-                  core.info(`Skipping PR #${pr.number}: changes .github/ (workflows, CI or merge gate) and requires a manual merge.`);
-                  continue;
-                }
-                if (manualMergePaths.length > 0) {
-                  const touchesManualPath = changedFiles.some(f =>
-                    manualMergePaths.some(pattern => {
-                      const prev = f.previous_filename || '';
-                      return pattern.endsWith('/')
-                        ? f.filename.startsWith(pattern) || prev.startsWith(pattern)
-                        : f.filename === pattern || prev === pattern;
-                    })
-                  );
-                  if (touchesManualPath) {
-                    core.info(`Skipping PR #${pr.number}: touches protected manual-merge path (${manualMergePaths.join(', ')}) and requires a manual merge.`);
-                    continue;
-                  }
-                }
-
-                let cachedComments = null;
-                async function getComments() {
-                  if (!cachedComments) cachedComments = await listPrComments(pr.number);
-                  return cachedComments;
-                }
-
-                // Refresh outdated heads before demanding CI for the new base.
-                if (pr.mergeable_state === 'dirty') {
-                  core.info(`Skipping PR #${pr.number}: has merge conflicts and requires manual resolution.`);
-                  await notifyMergeConflict(pr.number, headSha, getComments);
-                  continue;
-                }
-                if (pr.mergeable_state === 'behind') {
-                  await requestBranchUpdate(pr.number, headSha, getComments);
-                  continue;
-                }
-
-                const passingCi = await getLatestPassingCiRun(pr);
-                if (!passingCi) {
-                  core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
-                  continue;
-                }
-
-                const comments = await getComments();
-
-                const reviewEval = evaluateReviewComments(comments, {
-                  headSha,
-                  baseRef: targetBase,
-                  baseSha,
-                  agentReviewer,
-                  codexReviewer,
-                  core,
-                });
-                if (!reviewEval.ok) {
-                  core.info(`Skipping PR #${pr.number}: ${reviewEval.reason}`);
-                  if (reviewEval.needsLocalReview) await requestLocalReview(pr.number, headSha, comments, reviewEval.codexRefreshChannels || []);
-                  continue;
-                }
-                const matchedReviews = reviewEval.matchedReviews;
-
-                const unresolvedThreads = await getUnresolvedThreadCount(pr.number);
-                if (unresolvedThreads > 0) {
-                  core.info(`Skipping PR #${pr.number}: ${unresolvedThreads} unresolved review thread(s).`);
-                  continue;
-                }
-
-                if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
-                  pr = await resolvePrWithMergeability(github, {
+              // A later PR's evaluation can throw after earlier merges in this run. Pushes made
+              // with GITHUB_TOKEN start no workflows, so integration CI for the new tip must be
+              // requested whatever happens; its completion wakes the gate again.
+              try {
+                for (const pullNumber of prNumbers) {
+                  const { data: initialPr } = await github.rest.pulls.get({
                     owner,
                     repo,
-                    pullNumber: pr.number,
-                    initialPr: pr,
-                    sleepImpl,
+                    pull_number: pullNumber,
                   });
-                  const refreshedLabels = (pr.labels || []).map(l => (typeof l === 'string' ? l : l.name));
-                  if (
-                    pr.state !== 'open' ||
-                    pr.draft ||
-                    pr.base?.ref !== targetBase ||
-                    pr.head?.sha !== headSha ||
-                    refreshedLabels.some(name => holdLabels.has(name))
-                  ) {
-                    core.info(`Skipping PR #${pr.number}: PR eligibility or head SHA changed while resolving mergeability.`);
+                  let pr = initialPr;
+
+                  if (pr.state !== 'open' || pr.draft || pr.base.ref !== targetBase) {
+                    core.info(`Skipping PR #${pr.number}: not an open non-draft PR targeting ${targetBase}.`);
                     continue;
                   }
-                }
+                  if (pr.head.repo?.full_name !== `${owner}/${repo}`) {
+                    core.info(`Skipping PR #${pr.number}: fork PRs are not auto-merged.`);
+                    continue;
+                  }
+                  if (!allowedAuthors.has(pr.user?.login)) {
+                    core.info(`Skipping PR #${pr.number}: author '${pr.user?.login}' is not in allowedAuthors.`);
+                    continue;
+                  }
+                  const labels = pr.labels.map(l => (typeof l === 'string' ? l : l.name));
+                  if (labels.some(name => holdLabels.has(name))) {
+                    core.info(`Skipping PR #${pr.number}: has hold label.`);
+                    continue;
+                  }
 
-                if (pr.mergeable_state === 'dirty') {
-                  core.info(`Skipping PR #${pr.number}: has merge conflicts and requires manual resolution.`);
-                  continue;
-                }
-                if (pr.mergeable_state === 'behind') {
-                  await requestBranchUpdate(pr.number, headSha, getComments);
-                  continue;
-                }
+                  const headSha = pr.head.sha;
 
-                // Recheck even when the initial mergeability state was already known.
-                const { data: finalPr } = await github.rest.pulls.get({ owner, repo, pull_number: pr.number });
-                const finalLabels = (finalPr.labels || []).map(l => typeof l === 'string' ? l : l.name);
-                if (finalPr.state !== 'open' || finalPr.draft || finalPr.base?.ref !== targetBase ||
-                    finalPr.head?.sha !== headSha ||
-                    finalLabels.some(name => holdLabels.has(name))) {
-                  core.info(`Skipping PR #${pr.number}: PR changed before merge.`);
-                  continue;
-                }
-                // The tip this PR merges onto. It need not be the one PR CI tested, but it must
-                // be one whose integration CI this run checked or that this run's own merges
-                // produced. Another writer (a manual merge or push) moving the base mid-run
-                // stops the batch; the next run checks integration CI on that new tip first.
-                const { data: finalBase } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
-                const mergedOnto = finalBase.commit.sha;
-                if (mergedOnto !== baseSha) {
-                  core.info(`Stopping: ${targetBase} moved to ${mergedOnto} outside this run; its integration CI must pass before more merges.`);
-                  break;
-                }
-                if (finalPr.mergeable_state === 'dirty') {
-                  core.info(`Skipping PR #${pr.number}: has merge conflicts before merge.`);
-                  continue;
-                }
-                if (finalPr.mergeable_state === 'behind') {
-                  await requestBranchUpdate(pr.number, headSha, getComments);
-                  continue;
-                }
-
-                let mergeSha;
-                try {
-                  const { data: result } = await github.rest.pulls.merge({
+                  const changedFiles = await github.paginate(github.rest.pulls.listFiles, {
                     owner,
                     repo,
                     pull_number: pr.number,
-                    sha: headSha,
-                    merge_method: 'merge',
+                    per_page: 100,
                   });
-                  if (!result.merged || !result.sha) throw new Error(`GitHub did not confirm the merge of PR #${pr.number}.`);
-                  mergeSha = result.sha;
-                  core.info(`Merged PR #${pr.number} (${pr.title}).`);
-                } catch (error) {
-                  if (error.status === 405 || error.status === 409) {
-                    // 405 also covers a base that still requires up-to-date branches.
-                    core.warning(`Could not merge PR #${pr.number} (status ${error.status}): ${error.message}`);
+                  const touchesGithubDir = changedFiles.some(f =>
+                    f.filename.startsWith('.github/') || (f.previous_filename || '').startsWith('.github/')
+                  );
+                  // listFiles stops at 3000 files; if the list is incomplete, assume .github/ is touched.
+                  const fileListIncomplete = Number(pr.changed_files) > changedFiles.length;
+                  if (touchesGithubDir || fileListIncomplete) {
+                    core.info(`Skipping PR #${pr.number}: changes .github/ (workflows, CI or merge gate) and requires a manual merge.`);
                     continue;
                   }
-                  throw error;
-                }
-                baseSha = mergeSha;
-                merged.push(pr.number);
+                  if (manualMergePaths.length > 0) {
+                    const touchesManualPath = changedFiles.some(f =>
+                      manualMergePaths.some(pattern => {
+                        const prev = f.previous_filename || '';
+                        return pattern.endsWith('/')
+                          ? f.filename.startsWith(pattern) || prev.startsWith(pattern)
+                          : f.filename === pattern || prev === pattern;
+                      })
+                    );
+                    if (touchesManualPath) {
+                      core.info(`Skipping PR #${pr.number}: touches protected manual-merge path (${manualMergePaths.join(', ')}) and requires a manual merge.`);
+                      continue;
+                    }
+                  }
 
-                try {
-                  await github.rest.issues.createComment({
-                    owner,
-                    repo,
-                    issue_number: pr.number,
-                    body: [
-                      `Integration gate record (auto-merge):`,
-                      `- Head SHA: \`${headSha}\``,
-                      `- Merged onto: \`${mergedOnto}\``,
-                      `- Merge SHA: \`${mergeSha}\` (integration CI on \`${targetBase}\` checks the combined result before the next batch)`,
-                      `- PR CI (\`${ciWorkflowName}\`): passed for this head (${passingCi.html_url})`,
-                      ...matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
-                      `- Unresolved review threads: 0`,
-                    ].join('\n'),
+                  let cachedComments = null;
+                  async function getComments() {
+                    if (!cachedComments) cachedComments = await listPrComments(pr.number);
+                    return cachedComments;
+                  }
+
+                  // Refresh outdated heads before demanding CI for the new base.
+                  if (pr.mergeable_state === 'dirty') {
+                    core.info(`Skipping PR #${pr.number}: has merge conflicts and requires manual resolution.`);
+                    await notifyMergeConflict(pr.number, headSha, getComments);
+                    continue;
+                  }
+                  if (pr.mergeable_state === 'behind') {
+                    await requestBranchUpdate(pr.number, headSha, getComments);
+                    continue;
+                  }
+
+                  const passingCi = await getLatestPassingCiRun(pr);
+                  if (!passingCi) {
+                    core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
+                    continue;
+                  }
+
+                  const comments = await getComments();
+
+                  const reviewEval = evaluateReviewComments(comments, {
+                    headSha,
+                    baseRef: targetBase,
+                    baseSha,
+                    agentReviewer,
+                    codexReviewer,
+                    core,
                   });
-                } catch (error) {
-                  core.warning(`Could not record the gate comment on PR #${pr.number}: ${error.message}`);
-                }
-              }
+                  if (!reviewEval.ok) {
+                    core.info(`Skipping PR #${pr.number}: ${reviewEval.reason}`);
+                    if (reviewEval.needsLocalReview) await requestLocalReview(pr.number, headSha, comments, reviewEval.codexRefreshChannels || []);
+                    continue;
+                  }
+                  const matchedReviews = reviewEval.matchedReviews;
 
-              // Every ready PR merges in the same run. Pushes made with GITHUB_TOKEN start no
-              // workflows, so request integration CI for the final tip explicitly. Its
-              // completion wakes the gate again.
-              if (merged.length > 0) {
-                core.info(`Merged ${merged.length} PR(s) this run: ${merged.map(n => `#${n}`).join(', ')}.`);
-                await dispatchIntegrationCi(baseSha);
+                  const unresolvedThreads = await getUnresolvedThreadCount(pr.number);
+                  if (unresolvedThreads > 0) {
+                    core.info(`Skipping PR #${pr.number}: ${unresolvedThreads} unresolved review thread(s).`);
+                    continue;
+                  }
+
+                  if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
+                    pr = await resolvePrWithMergeability(github, {
+                      owner,
+                      repo,
+                      pullNumber: pr.number,
+                      initialPr: pr,
+                      sleepImpl,
+                    });
+                    const refreshedLabels = (pr.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+                    if (
+                      pr.state !== 'open' ||
+                      pr.draft ||
+                      pr.base?.ref !== targetBase ||
+                      pr.head?.sha !== headSha ||
+                      refreshedLabels.some(name => holdLabels.has(name))
+                    ) {
+                      core.info(`Skipping PR #${pr.number}: PR eligibility or head SHA changed while resolving mergeability.`);
+                      continue;
+                    }
+                  }
+
+                  if (pr.mergeable_state === 'dirty') {
+                    core.info(`Skipping PR #${pr.number}: has merge conflicts and requires manual resolution.`);
+                    continue;
+                  }
+                  if (pr.mergeable_state === 'behind') {
+                    await requestBranchUpdate(pr.number, headSha, getComments);
+                    continue;
+                  }
+
+                  // Recheck even when the initial mergeability state was already known.
+                  const { data: finalPr } = await github.rest.pulls.get({ owner, repo, pull_number: pr.number });
+                  const finalLabels = (finalPr.labels || []).map(l => typeof l === 'string' ? l : l.name);
+                  if (finalPr.state !== 'open' || finalPr.draft || finalPr.base?.ref !== targetBase ||
+                      finalPr.head?.sha !== headSha ||
+                      finalLabels.some(name => holdLabels.has(name))) {
+                    core.info(`Skipping PR #${pr.number}: PR changed before merge.`);
+                    continue;
+                  }
+                  // The tip this PR merges onto. It need not be the one PR CI tested, but it must
+                  // be one whose integration CI this run checked or that this run's own merges
+                  // produced. Another writer (a manual merge or push) moving the base mid-run
+                  // stops the batch; the next run checks integration CI on that new tip first.
+                  const { data: finalBase } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
+                  const mergedOnto = finalBase.commit.sha;
+                  if (mergedOnto !== baseSha) {
+                    core.info(`Stopping: ${targetBase} moved to ${mergedOnto} outside this run; its integration CI must pass before more merges.`);
+                    break;
+                  }
+                  if (finalPr.mergeable_state === 'dirty') {
+                    core.info(`Skipping PR #${pr.number}: has merge conflicts before merge.`);
+                    continue;
+                  }
+                  if (finalPr.mergeable_state === 'behind') {
+                    await requestBranchUpdate(pr.number, headSha, getComments);
+                    continue;
+                  }
+
+                  let mergeSha;
+                  try {
+                    const { data: result } = await github.rest.pulls.merge({
+                      owner,
+                      repo,
+                      pull_number: pr.number,
+                      sha: headSha,
+                      merge_method: 'merge',
+                    });
+                    if (!result.merged || !result.sha) throw new Error(`GitHub did not confirm the merge of PR #${pr.number}.`);
+                    mergeSha = result.sha;
+                    core.info(`Merged PR #${pr.number} (${pr.title}).`);
+                  } catch (error) {
+                    if (error.status === 405 || error.status === 409) {
+                      // 405 also covers a base that still requires up-to-date branches.
+                      core.warning(`Could not merge PR #${pr.number} (status ${error.status}): ${error.message}`);
+                      continue;
+                    }
+                    throw error;
+                  }
+                  baseSha = mergeSha;
+                  merged.push(pr.number);
+
+                  try {
+                    await github.rest.issues.createComment({
+                      owner,
+                      repo,
+                      issue_number: pr.number,
+                      body: [
+                        `Integration gate record (auto-merge):`,
+                        `- Head SHA: \`${headSha}\``,
+                        `- Merged onto: \`${mergedOnto}\``,
+                        `- Merge SHA: \`${mergeSha}\` (integration CI on \`${targetBase}\` checks the combined result before the next batch)`,
+                        `- PR CI (\`${ciWorkflowName}\`): passed for this head (${passingCi.html_url})`,
+                        ...matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
+                        `- Unresolved review threads: 0`,
+                      ].join('\n'),
+                    });
+                  } catch (error) {
+                    core.warning(`Could not record the gate comment on PR #${pr.number}: ${error.message}`);
+                  }
+                }
+              } finally {
+                // Every ready PR merges in the same run; request integration CI once for the
+                // final tip.
+                if (merged.length > 0) {
+                  core.info(`Merged ${merged.length} PR(s) this run: ${merged.map(n => `#${n}`).join(', ')}.`);
+                  await dispatchIntegrationCi(baseSha);
+                }
               }
             }
 
