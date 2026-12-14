@@ -992,6 +992,12 @@ void main() {
      && !smmBTBlocked($monster[fluffy bunny],0,fifo.entries) && smmBTBlocked($monster[spooky vampire],0,fifo.entries)
      && smmBTBlocked($monster[dairy goat],0,fifo.entries) && fifo.sequence[0]=="a" && fifo.sequence[2]=="c",
      "multiple free casts at one paid offset retain their true FIFO order and a replayable event sequence");
+ check(smmMuseumRetrievalTarget(1,11,11,1,false)==2,"ten closeted reserve copies do not inflate the native inventory target");
+ check(smmMuseumRetrievalTarget(4,11,13,3,false)==5,"native retrieval replaces only the batch shortfall above spare stock");
+ check(smmMuseumRetrievalTarget(3,11,11,0,false)==3,"a reserve entirely outside inventory needs only the spending batch");
+ check(smmMuseumRetrievalTarget(1,11,11,11,false)==12,"a reserve entirely in inventory keeps its original target");
+ check(smmMuseumRetrievalTarget(1,11,12,1,false)==1,"enough spare stock leaves the native inventory target unchanged");
+ check(smmMuseumRetrievalTarget(1,11,11,1,true)==12,"the adapter still transfers closet stock before buying the deficit");
  smmAcquisitionBuyAdapter="acquisitionFixture";
  smmConsumeSpaceTestMode=true; smmConsumeTestStomachRoom=0; smmConsumeTestSpleenRoom=0;
  check(!consume(1,$item[fortune cookie]) && acquisitionCalls==0,"a full stomach refuses generic food before buying food or milk");

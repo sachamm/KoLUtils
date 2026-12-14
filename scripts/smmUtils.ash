@@ -5048,14 +5048,24 @@ string smmMuseumGuardMacro(string macro) {
   : "abort Museum: combat macro needs unreserved owned items and bounded uses;";
 }
 
+// Native retrieval targets inventory. Only the deficit in total owned stock
+// needs replacing. The adapter explicitly moves closet/storage stock first.
+int smmMuseumRetrievalTarget(int quantity, int reserved, int owned, int inventory, boolean adapted) {
+	if (adapted) return quantity + reserved;
+	return inventory + max(0, quantity - (owned - reserved));
+}
+
 // True when quantity copies can be spent without touching the Museum reserve.
 // For tradeable items, first gets enough fresh copies to leave the reserve intact.
 boolean smmMuseumMaySpend(item it, int quantity) {
 	if (quantity <= 0) return true;
 	int reserved = smmMuseumReservedCopies(it);
 	if (reserved <= 0) return true;
-	if (it.tradeable && smmMuseumOwnedCopies(it) - reserved < quantity)
-		smmAcquisitionRetrieve(quantity + reserved, it);
+	int owned = smmMuseumOwnedCopies(it);
+	if (it.tradeable && owned - reserved < quantity)
+		smmAcquisitionRetrieve(smmMuseumRetrievalTarget(quantity, reserved, owned, item_amount(it), smmAcquisitionBuyAdapter != ""), it);
+	// Native retrieval may only have moved existing copies. Recheck the
+	// reserve before spending, without issuing another purchase request.
 	if (smmMuseumOwnedCopies(it) - reserved >= quantity) return true;
 	print("Museum: keeping " + reserved + " " + it + " for the Display Case (#1 target), so not spending " + quantity
 		+ ". Set smm.IR.museumSpend." + it.to_int() + "=true to allow it.", "orange");
