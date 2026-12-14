@@ -114,6 +114,9 @@ the change needs newer `main` code. Merge by hand only when the workflow cannot 
 example a PR that changes `.github/`), only once `Repository CI` has passed and the
 `agent-review` status is success for the PR's current head commit, with no
 unresolved review threads, and only while the latest integration CI on `main` is green.
+When integration CI on `main` is red, the workflow merges nothing until it is fixed: merge
+by hand only the PR that fixes or reverts the cause, once its own `Repository CI` and
+`agent-review` are green for its current head.
 
 Use `Closes #N` only when the PR fully resolves that issue and required evidence
 is ready. If integration/manual verification or parent scope remains, use
