@@ -40,17 +40,20 @@ test('late Codex refresh is independent of the completed local review request le
   assert.deepEqual(JSON.parse(security.createdComments[0].body.match(/\{.*\}/)[0]).channels, ['security']);
 });
 
-test('local review is bound to the target base ref and SHA', async () => {
-  for (const fields of [{ base_ref: 'another-base' }, { base_sha: 'old-base' }, { base_ref: null, base_sha: null }]) {
+test('local review is bound to the head and target base ref, not the base SHA', async () => {
+  for (const fields of [{ base_ref: 'another-base' }, { base_ref: null, base_sha: null }]) {
     const result = await evaluateDetailed([cleanComment(fields)]);
     assert.equal(result.merged.length, 0);
     assert.equal(result.hubDispatches[0].event_type, 'review-pr');
   }
+  const moved = await evaluateDetailed([cleanComment({ base_sha: 'old-base' })]);
+  assert.equal(moved.merged.length, 1);
+  assert.equal(moved.hubDispatches.length, 0);
 });
 
-test('CI must record the same PR, head and base in its immutable run name', async () => {
+test('CI must record the same PR, head and target branch in its immutable run name', async () => {
   for (const title of [`PR #99 ${HEAD} -> ${base}@${BASE}`, `PR #1 old-head -> ${base}@${BASE}`,
-    `PR #1 ${HEAD} -> another-base@${BASE}`, binding(1, 'old-base'), undefined]) {
+    `PR #1 ${HEAD} -> another-base@${BASE}`, undefined]) {
     const runs = defaultRuns();
     runs[1].display_title = title;
     const result = await evaluateDetailed(undefined, { runs });
@@ -58,12 +61,12 @@ test('CI must record the same PR, head and base in its immutable run name', asyn
   }
 });
 
-test('live PR metadata on old runs cannot certify a different tested base', async () => {
+test('head CI that ran against an older base still counts, with no branch update', async () => {
   const runs = defaultRuns();
   runs[1].display_title = binding(1, 'old-base');
-  assert.equal(runs[1].pull_requests[0].base.sha, BASE);
   const result = await evaluateDetailed(undefined, { runs });
-  assert.equal(result.merged.length, 0);
+  assert.equal(result.merged.length, 1);
+  assert.equal(result.hubDispatches.length, 0);
 });
 
 test('dynamic REST run names do not hide the configured CI workflow', async () => {
@@ -73,10 +76,9 @@ test('dynamic REST run names do not hide the configured CI workflow', async () =
   assert.equal(result.merged.length, 1);
 });
 
-test('merge explicitly dispatches integration CI and stops after one PR', async () => {
+test('every ready PR merges in one run, then integration CI is dispatched once', async () => {
   const result = await evaluateDetailed(undefined, { prNumbers: [1, 2], eventName: 'workflow_dispatch', payload: { inputs: {} } });
-  assert.equal(result.merged.length, 1);
-  assert.equal(result.merged[0], 1);
+  assert.deepEqual(result.merged, [1, 2]);
   assert.equal(result.ciDispatches.length, 1);
   assert.equal(result.ciDispatches[0].workflow_id, ciFile);
   assert.equal(result.ciDispatches[0].ref, base);
@@ -116,8 +118,7 @@ test('all PR events share one repository concurrency group', () => {
 
 test('coalesced events still evaluate a ready PR when the priority PR cannot merge', async () => {
   const result = await evaluateDetailed(undefined, { prNumbers: [1, 2], draftPrs: [2], payload: { issue: { number: 2 } } });
-  assert.equal(result.merged.length, 1);
-  assert.equal(result.merged[0], 1);
+  assert.deepEqual(result.merged, [1]);
 });
 
 test('stale live PR base metadata does not hide authoritative current-base evidence', async () => {
@@ -129,7 +130,7 @@ test('consumer CI supports explicit integration dispatch', () => {
   assert.match(ciWorkflow, /^ {2}workflow_dispatch\s*:/m);
 });
 
-test('every CI checkout proves its actual merge parents match the immutable snapshot', () => {
+test('every CI checkout proves it tested the immutable head snapshot', () => {
   const snapshotSteps = [...ciWorkflow.matchAll(/ {6}- name: Verify PR CI snapshot\n[\s\S]*? {10}script: \|\n([\s\S]*?)(?=\n {6}-|\n {2}\S|$)/g)];
   assert.ok(snapshotSteps.length > 0);
   assert.equal(snapshotSteps.length, [...ciWorkflow.matchAll(/uses: actions\/checkout@/g)].length);
@@ -142,12 +143,14 @@ test('every CI checkout proves its actual merge parents match the immutable snap
     });
     execute();
     execute({ message: 'fixture\nparent deadbeef\n' });
-    for (const fields of [{ parents: ['dddd', 'bbbb'] }, { parents: ['aaaa', 'eeee'] },
+    // A newer base than the event's is fine: CI is bound to the head.
+    execute({ parents: ['dddd', 'bbbb'] });
+    for (const fields of [{ parents: ['aaaa', 'eeee'] }, { parents: ['bbbb', 'aaaa'] },
       { parents: ['aaaa'] }, { checkedOut: 'another-commit' }]) assert.throws(() => execute(fields), /CI|snapshot/);
   }
 });
 
-test('queued review requests are leased to the trusted current head and base', async () => {
+test('queued review requests are leased to the trusted current head', async () => {
   const first = await evaluateDetailed([]);
   assert.equal(first.hubDispatches.length, 1);
   const request = { user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString(),
@@ -157,10 +160,12 @@ test('queued review requests are leased to the trusted current head and base', a
   assert.equal(repeated.merged.length, 0);
   for (const change of [
     { user: { login: 'untrusted' } }, { created_at: new Date(Date.now() - 3600001).toISOString() },
-    { body: request.body.replace(HEAD, 'old-head') }, { body: request.body.replace(BASE, 'old-base') },
+    { body: request.body.replace(HEAD, 'old-head') },
   ]) {
     assert.equal((await evaluateDetailed([{ ...request, ...change }])).hubDispatches.length, 1);
   }
+  // A request made before the base moved still covers the same head.
+  assert.equal((await evaluateDetailed([{ ...request, body: request.body.replace(BASE, 'old-base') }])).hubDispatches.length, 0);
 });
 
 test('a failed review dispatch does not block another ready PR', async () => {
