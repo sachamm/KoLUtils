@@ -143,8 +143,11 @@ jobs:
 
                 // Once a reviewer participates, it must re-review subsequent heads.
                 if (parsed.review && parsed.review.status !== null) requiredChannels.add(`${service}:code`);
+                // The review covers the PR's own diff (merge base to head), which only a new
+                // head can change. A base that moved on does not need another review, but a
+                // review made for another target branch does not count.
                 const matchesBase = parsed.kind !== 'agent-review-state' ||
-                  (baseRef && baseSha && parsed.review?.base_ref === baseRef && parsed.review?.base_sha === baseSha);
+                  (baseRef && parsed.review?.base_ref === baseRef);
                 if (parsed.review?.commit_sha === headSha && matchesBase && !reviewStreams.has(`${streamKey}:code`)) {
                   reviewStreams.set(`${streamKey}:code`, { comment, kind: parsed.kind, channel: 'code', state: parsed.review });
                   currentChannels.add(`${service}:code`);
@@ -173,7 +176,7 @@ jobs:
               if (!localCodeReview) {
                 return {
                   ok: false,
-                  reason: `awaiting the required local agent review from ${agentReviewer} for ${headSha} against ${baseRef}@${baseSha}.`,
+                  reason: `awaiting the required local agent review from ${agentReviewer} for ${headSha} on ${baseRef}.`,
                   needsLocalReview: true,
                   stickyFindings: null,
                   matchedReviews,
@@ -205,7 +208,7 @@ jobs:
                 return {
                   ok: false,
                   reason: localNeedsRetry
-                    ? `local review for ${headSha} against ${baseRef}@${baseSha} did not complete (${localCodeReview.state.status}); requesting a retry.`
+                    ? `local review for ${headSha} on ${baseRef} did not complete (${localCodeReview.state.status}); requesting a retry.`
                     : `awaiting clean code/security review from every participant for ${headSha}.`,
                   ...(localNeedsRetry || needsCodexRefresh ? { needsLocalReview: true } : {}),
                   ...(needsCodexRefresh ? { codexRefreshChannels: missingCodexChannels } : {}),
@@ -266,16 +269,21 @@ jobs:
               const holdLabels = new Set(['do-not-merge', 'hold', 'status:blocked']);
               if (!ciWorkflowFile) throw new Error('ciWorkflowFile is required for integration validation.');
               const { data: baseBranch } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
-              const baseSha = baseBranch.commit.sha;
+              // The current target tip. It moves forward as this run merges PRs.
+              let baseSha = baseBranch.commit.sha;
 
-              // pulls.merge only guards the PR head. Supported consumers must retain strict
-              // up-to-date checks on GitHub to reject base movement after our last read.
+              // Reviews and PR CI are bound to the PR head only: a PR does not have to be up
+              // to date with its base to merge. Integration CI on the target branch checks the
+              // combined result after each batch of merges, and the next batch waits for it to
+              // pass, so a failed run stops all further merges until it is fixed. Protection
+              // must still enforce the required checks (CI and agent-review on the head) for
+              // everyone, so nothing merges without them.
               // Use the branch metadata available to GITHUB_TOKEN; detailed protection
               // queries require administration access, which the merge workflow never gets.
               const checks = baseBranch.protection?.required_status_checks;
               if (baseBranch.protected !== true || baseBranch.protection?.enabled !== true ||
                   checks?.enforcement_level !== 'everyone' || !checks.contexts?.length) {
-                core.warning(`Stopping: ${targetBase} lacks enforced required checks for everyone; merge manually. Strict up-to-date protection is required for automatic merging.`);
+                core.warning(`Stopping: ${targetBase} lacks enforced required checks for everyone; merge manually.`);
                 return;
               }
 
@@ -307,6 +315,8 @@ jobs:
                 core.info(`Dispatched integration CI for ${targetBase}@${sha}.`);
               }
 
+              // Every merge waits for integration CI to pass on the current tip. A run merges
+              // all PRs that are ready at once, so this costs one CI run per batch, not per PR.
               async function hasPassingIntegrationCi(sha) {
                 const run = latestRun((await listRuns(sha)).filter(run =>
                   isCiWorkflow(run) && run.head_sha === sha && run.head_branch === targetBase &&
@@ -346,24 +356,20 @@ jobs:
                 return unresolved;
               }
 
-              async function getLatestPassingCiRun(pr, getComments) {
+              async function getLatestPassingCiRun(pr) {
                 const runs = (await listRuns(pr.head.sha, 'pull_request')).filter(run =>
                   isCiWorkflow(run) && run.head_sha === pr.head.sha && run.event === 'pull_request'
                 );
-                // pull_requests[] on old runs contains LIVE metadata, not the tested base.
-                // Consumer CI records the event snapshot in its immutable run-name instead.
-                const expectedTitle = `PR #${pr.number} ${pr.head.sha} -> ${targetBase}@${baseSha}`;
-                const latest = latestRun(runs.filter(run => run.display_title === expectedTitle));
-                // A base push does not necessarily restart PR CI. Updating an outdated head
-                // triggers synchronize and fresh PR CI/review instead of leaving it stranded.
-                if (!latest && runs.length > 0 && pr.mergeable_state !== 'dirty') {
-                  await requestBranchUpdate(pr.number, pr.head.sha, getComments);
-                }
+                // pull_requests[] on old runs contains LIVE metadata. Consumer CI records the
+                // event snapshot in its immutable run-name; PR CI counts for this PR, head and
+                // target branch, whichever base commit it was merged with when it ran.
+                const expectedPrefix = `PR #${pr.number} ${pr.head.sha} -> ${targetBase}@`;
+                const latest = latestRun(runs.filter(run => run.display_title?.startsWith(expectedPrefix)));
                 if (!latest) return null;
                 return latest.status === 'completed' && latest.conclusion === 'success' ? latest : null;
               }
 
-              function hasActiveRequestLease(comments, markerName, headSha, channels = []) {
+              function hasActiveRequestLease(comments, markerName, headSha, channels = [], { anyBaseSha = false } = {}) {
                 const pattern = new RegExp(`<!--\\s*${markerName}:v1\\s+(\\{[\\s\\S]*?\\})\\s*-->`);
                 return comments.some(comment => {
                   if (comment.user?.login !== 'github-actions[bot]') return false;
@@ -372,7 +378,7 @@ jobs:
                   try {
                     const state = JSON.parse(marker[1]);
                     const age = Date.now() - new Date(comment.created_at).getTime();
-                    return state.commit_sha === headSha && state.base_ref === targetBase && state.base_sha === baseSha &&
+                    return state.commit_sha === headSha && state.base_ref === targetBase && (anyBaseSha || state.base_sha === baseSha) &&
                       age >= 0 && age < 60 * 60 * 1000 &&
                       channels.every(channel => Array.isArray(state.channels) && state.channels.includes(channel));
                   } catch { return false; }
@@ -570,12 +576,14 @@ jobs:
                 // must not suppress a later request to refresh newly participating Codex channels.
                 const refreshCodex = codexRefreshChannels.length > 0;
                 const markerName = refreshCodex ? 'agent-codex-refresh-request' : 'agent-review-request';
-                if (hasActiveRequestLease(comments, markerName, headSha, codexRefreshChannels)) {
-                  core.info(`PR #${pullNumber}: a review for this head/base was already requested within the last hour.`);
+                // Reviews are bound to the head only, so a base that moved since the request
+                // does not call for another one.
+                if (hasActiveRequestLease(comments, markerName, headSha, codexRefreshChannels, { anyBaseSha: true })) {
+                  core.info(`PR #${pullNumber}: a review for this head was already requested within the last hour.`);
                   return;
                 }
                 if (!dispatchToken) {
-                  core.warning(`PR #${pullNumber} requires a review for the current base; AGENT_OPS_DISPATCH_TOKEN is not configured.`);
+                  core.warning(`PR #${pullNumber} requires a review of its head; AGENT_OPS_DISPATCH_TOKEN is not configured.`);
                   return;
                 }
                 try {
@@ -622,6 +630,7 @@ jobs:
               // The target tip is the durable checkpoint. An interrupted job or a failed CI run
               // cannot be bypassed by a later PR event, manual dispatch, or a queued gate job.
               if (!await hasPassingIntegrationCi(baseSha)) return;
+              const merged = [];
 
               for (const pullNumber of prNumbers) {
                 const { data: initialPr } = await github.rest.pulls.get({
@@ -698,7 +707,7 @@ jobs:
                   continue;
                 }
 
-                const passingCi = await getLatestPassingCiRun(pr, getComments);
+                const passingCi = await getLatestPassingCiRun(pr);
                 if (!passingCi) {
                   core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
                   continue;
@@ -760,13 +769,15 @@ jobs:
                 // Recheck even when the initial mergeability state was already known.
                 const { data: finalPr } = await github.rest.pulls.get({ owner, repo, pull_number: pr.number });
                 const finalLabels = (finalPr.labels || []).map(l => typeof l === 'string' ? l : l.name);
-                const { data: finalBase } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
                 if (finalPr.state !== 'open' || finalPr.draft || finalPr.base?.ref !== targetBase ||
-                    finalBase.commit.sha !== baseSha || finalPr.head?.sha !== headSha ||
+                    finalPr.head?.sha !== headSha ||
                     finalLabels.some(name => holdLabels.has(name))) {
-                  core.info(`Skipping PR #${pr.number}: PR or base changed before merge.`);
+                  core.info(`Skipping PR #${pr.number}: PR changed before merge.`);
                   continue;
                 }
+                // The tip this PR merges onto, for the record; it need not be the one CI tested.
+                const { data: finalBase } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
+                const mergedOnto = finalBase.commit.sha;
                 if (finalPr.mergeable_state === 'dirty') {
                   core.info(`Skipping PR #${pr.number}: has merge conflicts before merge.`);
                   continue;
@@ -790,29 +801,41 @@ jobs:
                   core.info(`Merged PR #${pr.number} (${pr.title}).`);
                 } catch (error) {
                   if (error.status === 405 || error.status === 409) {
+                    // 405 also covers a base that still requires up-to-date branches.
                     core.warning(`Could not merge PR #${pr.number} (status ${error.status}): ${error.message}`);
                     continue;
                   }
                   throw error;
                 }
+                baseSha = mergeSha;
+                merged.push(pr.number);
 
-                await dispatchIntegrationCi(mergeSha);
-                await github.rest.issues.createComment({
-                  owner,
-                  repo,
-                  issue_number: pr.number,
-                  body: [
-                    `Integration gate record (auto-merge):`,
-                    `- Head SHA: \`${headSha}\``,
-                    `- Base SHA: \`${baseSha}\``,
-                    `- Merge SHA: \`${mergeSha}\` (integration CI requested; required before the next merge)`,
-                    `- CI (\`${ciWorkflowName}\`): passed (${passingCi.html_url})`,
-                    ...matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
-                    `- Unresolved review threads: 0`,
-                  ].join('\n'),
-                });
-                // One merge per run. Integration CI completion starts the next evaluation.
-                return;
+                try {
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pr.number,
+                    body: [
+                      `Integration gate record (auto-merge):`,
+                      `- Head SHA: \`${headSha}\``,
+                      `- Merged onto: \`${mergedOnto}\``,
+                      `- Merge SHA: \`${mergeSha}\` (integration CI on \`${targetBase}\` checks the combined result before the next batch)`,
+                      `- PR CI (\`${ciWorkflowName}\`): passed for this head (${passingCi.html_url})`,
+                      ...matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
+                      `- Unresolved review threads: 0`,
+                    ].join('\n'),
+                  });
+                } catch (error) {
+                  core.warning(`Could not record the gate comment on PR #${pr.number}: ${error.message}`);
+                }
+              }
+
+              // Every ready PR merges in the same run. Pushes made with GITHUB_TOKEN start no
+              // workflows, so request integration CI for the final tip explicitly. Its
+              // completion wakes the gate again.
+              if (merged.length > 0) {
+                core.info(`Merged ${merged.length} PR(s) this run: ${merged.map(n => `#${n}`).join(', ')}.`);
+                await dispatchIntegrationCi(baseSha);
               }
             }
 

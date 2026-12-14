@@ -106,13 +106,14 @@ merging; issue ownership by itself does not. The repository's `Auto-merge PRs` w
 through the pinned coordination issue; it is not a permanent agent assignment.
 
 Keep CI and review load low. Do not merge or rebase `main` into an open PR branch
-just because `main` moved: the `Auto-merge PRs` workflow brings one PR at a time up
-to date when it is next to merge, then waits for fresh CI and review. Update a
-branch yourself only to resolve a conflict or when the change needs newer `main`
-code. Merge by hand only when the workflow cannot (for example a PR that changes
-`.github/`), and only once `Repository CI` has passed and the `agent-review`
-status is success for the PR's current head commit against the current `main`,
-with no unresolved review threads.
+just because `main` moved: CI and review are bound to the PR's head commit, so a
+PR does not need to be up to date to merge. The `Auto-merge PRs` workflow merges
+every ready PR in one run, and integration CI on `main` checks the combined result
+before the next batch. Update a branch yourself only to resolve a conflict or when
+the change needs newer `main` code. Merge by hand only when the workflow cannot (for
+example a PR that changes `.github/`), only once `Repository CI` has passed and the
+`agent-review` status is success for the PR's current head commit, with no
+unresolved review threads, and only while the latest integration CI on `main` is green.
 
 Use `Closes #N` only when the PR fully resolves that issue and required evidence
 is ready. If integration/manual verification or parent scope remains, use
