@@ -828,6 +828,11 @@ void testNativeMPPreparationPrices() {
 }
 
 void main() {
+ check(is_headless(), "confirmation tests require a headless JVM");
+ if (is_headless()) {
+  check(smmUtilsConfirm("Do not prompt for yes", true), "headless confirmation defaults to yes");
+  check(!smmUtilsConfirm("Do not prompt for no", false), "headless confirmation defaults to no");
+ }
  testBanishAliasReview();
  testBanishAliasAllocation();
  testNativeMPPreparationPrices();
