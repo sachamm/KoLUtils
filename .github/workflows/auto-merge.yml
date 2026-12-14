@@ -775,9 +775,16 @@ jobs:
                   core.info(`Skipping PR #${pr.number}: PR changed before merge.`);
                   continue;
                 }
-                // The tip this PR merges onto, for the record; it need not be the one CI tested.
+                // The tip this PR merges onto. It need not be the one PR CI tested, but it must
+                // be one whose integration CI this run checked or that this run's own merges
+                // produced. Another writer (a manual merge or push) moving the base mid-run
+                // stops the batch; the next run checks integration CI on that new tip first.
                 const { data: finalBase } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
                 const mergedOnto = finalBase.commit.sha;
+                if (mergedOnto !== baseSha) {
+                  core.info(`Stopping: ${targetBase} moved to ${mergedOnto} outside this run; its integration CI must pass before more merges.`);
+                  break;
+                }
                 if (finalPr.mergeable_state === 'dirty') {
                   core.info(`Skipping PR #${pr.number}: has merge conflicts before merge.`);
                   continue;
