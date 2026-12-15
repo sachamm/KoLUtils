@@ -144,14 +144,17 @@ jobs:
               return (statuses || []).find(s => s.context === context && trustedActors.has(s.creator?.login)) || null;
             }
 
-            function hasBatchFailureMarker(comments, headSha, baseSha, trustedActors = new Set(['github-actions[bot]'])) {
+            function hasBatchFailureMarker(comments, headSha, targetBase, trustedActors = new Set(['github-actions[bot]'])) {
               return (comments || []).some(comment => {
                 if (!trustedActors.has(comment.user?.login)) return false;
                 const match = comment.body?.match(/<!--\s*auto-merge-batch-failed:v1\s+(\{[\s\S]*?\})\s*-->/);
                 if (!match) return false;
                 try {
                   const state = JSON.parse(match[1]);
-                  return state.commit_sha === headSha && state.base_sha === baseSha;
+                  // Bind isolated batch failures to (headSha, targetBase) rather than a single baseSha
+                  // so another PR landing and advancing targetBase cannot let an already-failed head
+                  // re-enter ordinary merging via stale PR CI.
+                  return state.commit_sha === headSha && (!state.base_ref || !targetBase || state.base_ref === targetBase);
                 } catch {
                   return false;
                 }
@@ -287,8 +290,35 @@ jobs:
               return true;
             }
 
-            async function resetStagingBranch({ github, owner, repo, stagingBranch, baseSha, trustedActors = new Set(['github-actions[bot]']), core }) {
-              const ref = `heads/${stagingBranch}`;
+            const ZERO_OID = '0000000000000000000000000000000000000000';
+
+            async function compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid, afterOid }) {
+              const stagingRef = `heads/${stagingBranch}`;
+              // Require atomic server-side compare-and-swap via GitHub GraphQL updateRefs(beforeOid);
+              // never fall back to a racy non-atomic REST read-then-force-write.
+              if (typeof github?.graphql !== 'function') {
+                throw new Error(`Cannot atomically update '${stagingBranch}': github.graphql is unavailable.`);
+              }
+              const repoData = await github.graphql(
+                `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { id } }`,
+                { owner, repo }
+              );
+              const repoId = repoData?.repository?.id;
+              if (!repoId) {
+                throw new Error(`Cannot atomically update '${stagingBranch}': could not resolve repository GraphQL ID.`);
+              }
+              await github.graphql(
+                `mutation($repoId: ID!, $refName: GitRefname!, $afterOid: GitObjectID!, $beforeOid: GitObjectID!) {
+                  updateRefs(input: {
+                    repositoryId: $repoId,
+                    refUpdates: [{ name: $refName, afterOid: $afterOid, beforeOid: $beforeOid, force: true }]
+                  }) { clientMutationId }
+                }`,
+                { repoId, refName: `refs/${stagingRef}`, afterOid, beforeOid }
+              );
+            }
+
+            async function assertStagingOwnership({ github, owner, repo, stagingBranch, baseSha, trustedActors = new Set(['github-actions[bot]']) }) {
               // Isolate 404 handling strictly to the initial branch lookup (never mask ownership check errors).
               let existing = null;
               try {
@@ -297,23 +327,29 @@ jobs:
               } catch (err) {
                 if (err.status !== 404) throw err;
               }
+              if (!existing) return { exists: false, existingSha: null };
 
-              if (existing) {
-                const existingSha = existing.commit?.sha;
-                let owned = existingSha === baseSha;
-                if (!owned && existingSha && github.rest.repos?.listCommitStatusesForRef) {
-                  // Require independently authenticated trusted automation attestation before force-resetting.
-                  const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: existingSha, per_page: 20 });
-                  const status = latestTrustedStatus(statuses, 'auto-merge/batch-tree', trustedActors);
-                  owned = Boolean(status && status.state === 'success');
-                }
-                if (!owned) {
-                  throw new Error(`Refusing to force-reset existing branch '${stagingBranch}' (${existingSha}): no trusted auto-merge/batch-tree attestation found.`);
-                }
-                await github.rest.git.updateRef({ owner, repo, ref, sha: baseSha, force: true });
+              const existingSha = existing.commit?.sha;
+              let owned = existingSha === baseSha;
+              if (!owned && existingSha && github.rest.repos?.listCommitStatusesForRef) {
+                // Require independently authenticated trusted automation attestation before force-resetting.
+                const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: existingSha, per_page: 20 });
+                const status = latestTrustedStatus(statuses, 'auto-merge/batch-tree', trustedActors);
+                owned = Boolean(status && status.state === 'success');
+              }
+              if (!owned) {
+                throw new Error(`Refusing to force-reset existing branch '${stagingBranch}' (${existingSha}): no trusted auto-merge/batch-tree attestation found.`);
+              }
+              return { exists: true, existingSha };
+            }
+
+            async function resetStagingBranch({ github, owner, repo, stagingBranch, baseSha, trustedActors = new Set(['github-actions[bot]']), core }) {
+              const ref = `heads/${stagingBranch}`;
+              const ownership = await assertStagingOwnership({ github, owner, repo, stagingBranch, baseSha, trustedActors });
+              if (ownership.exists) {
+                await compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid: ownership.existingSha, afterOid: baseSha });
                 return;
               }
-
               await github.rest.git.createRef({ owner, repo, ref: `refs/${ref}`, sha: baseSha });
             }
 
@@ -328,27 +364,38 @@ jobs:
               pendingBisect = [],
               maxBatchSize = DEFAULT_MAX_BATCH_SIZE,
               trustedActors = new Set(['github-actions[bot]']),
+              expectedStagingSha,
               core,
             }) {
               const selected = candidates.slice(0, maxBatchSize);
               if (selected.length === 0) return null;
 
-              await resetStagingBranch({ github, owner, repo, stagingBranch, baseSha, trustedActors, core });
-
-              const cleanupUnattestedStaging = async () => {
-                if (github.rest.git?.deleteRef) {
-                  try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${stagingBranch}` }); } catch {}
+              // Verify ownership of any existing stagingBranch BEFORE creating a build ref, and enforce
+              // continuity with the caller's initially observed staging state when provided.
+              const ownership = await assertStagingOwnership({ github, owner, repo, stagingBranch, baseSha, trustedActors });
+              if (expectedStagingSha !== undefined) {
+                const observedSha = ownership.exists ? ownership.existingSha : null;
+                if (observedSha !== expectedStagingSha) {
+                  throw new Error(`Staging branch '${stagingBranch}' changed concurrently since initial inspection (expected ${expectedStagingSha || 'absent'}, found ${observedSha || 'absent'}); aborting batch build.`);
                 }
-              };
+              }
 
-              let attested = false;
+              // Build atomically on a temporary ref and publish stagingBranch ONLY AFTER
+              // auto-merge/batch-tree attestation succeeds, so mid-build cancellation or runner
+              // termination can NEVER leave auto-merge/staging unattested and wedge the queue.
+              const tmpBranch = `${stagingBranch}-build-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+              const tmpRef = `heads/${tmpBranch}`;
+              await github.rest.git.createRef({ owner, repo, ref: `refs/${tmpRef}`, sha: baseSha });
+
               try {
                 const mergedPrs = [];
                 let stagingSha = baseSha;
                 let cumulativeFileCount = 0;
+                let skippedOversizedCount = 0;
                 for (const candidate of selected) {
                   const candFiles = Array.isArray(candidate.changedFiles) ? candidate.changedFiles.length : 0;
                   if (candFiles >= 280) {
+                    skippedOversizedCount++;
                     core?.info?.(`Skipping PR #${candidate.number} from batch (${candFiles} files >= 280-file comparison cap).`);
                     continue;
                   }
@@ -367,12 +414,12 @@ jobs:
                     const res = await github.rest.repos.merge({
                       owner,
                       repo,
-                      base: stagingBranch,
+                      base: tmpBranch,
                       head: candidate.headSha,
                       commit_message: formatBatchCommitMessage(candidate.number, candidate.title, manifest),
                     });
                     if (res.status === 204 || !res.data?.sha) {
-                      core?.info?.(`PR #${candidate.number} is already an ancestor of ${stagingBranch}; skipping from batch.`);
+                      core?.info?.(`PR #${candidate.number} is already an ancestor of ${tmpBranch}; skipping from batch.`);
                       continue;
                     }
                     const { data: stepCommit } = await github.rest.git.getCommit({ owner, repo, commit_sha: res.data.sha });
@@ -393,8 +440,19 @@ jobs:
                 }
 
                 if (mergedPrs.length === 0) {
-                  core?.info?.('No PRs could be merged cleanly into staging batch; cleaning up staging ref.');
-                  await cleanupUnattestedStaging();
+                  if (ownership.exists && ownership.existingSha === baseSha) {
+                    try {
+                      await compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid: ownership.existingSha, afterOid: ZERO_OID });
+                    } catch (err) {
+                      core?.warning?.(`Could not clear unchanged base-only staging ref ${stagingBranch}@${ownership.existingSha}: ${err.message}`);
+                      return { cleanupFailed: true };
+                    }
+                  }
+                  if (skippedOversizedCount > 0) {
+                    core?.info?.(`${skippedOversizedCount} of ${selected.length} batch candidate(s) exceeded the 280-file cap and no other candidates merged cleanly; falling back to single certified merge.`);
+                    return { oversizedOnly: true, skippedOversizedCount };
+                  }
+                  core?.info?.('No PRs could be merged cleanly into staging batch.');
                   return null;
                 }
 
@@ -405,6 +463,7 @@ jobs:
                 if (!github.rest.repos?.createCommitStatus) {
                   throw new Error('Cannot build Bors staging batch without createCommitStatus for tree attestation.');
                 }
+                // Attest BEFORE publishing stagingBranch so stagingBranch is always attested.
                 await github.rest.repos.createCommitStatus({
                   owner,
                   repo,
@@ -413,7 +472,13 @@ jobs:
                   context: 'auto-merge/batch-tree',
                   description: formatBatchTreeDescription(stagingCommit.tree.sha, baseSha),
                 });
-                attested = true;
+
+                const stagingRef = `heads/${stagingBranch}`;
+                if (ownership.exists) {
+                  await compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid: ownership.existingSha, afterOid: stagingSha });
+                } else {
+                  await github.rest.git.createRef({ owner, repo, ref: `refs/${stagingRef}`, sha: stagingSha });
+                }
 
                 await github.rest.actions.createWorkflowDispatch({
                   owner,
@@ -423,11 +488,10 @@ jobs:
                 });
                 core?.info?.(`Dispatched batch CI on ${stagingBranch}@${stagingSha} (tree ${stagingCommit.tree.sha.slice(0, 7)}) for PR(s): ${mergedPrs.map(p => `#${p.number}`).join(', ')}.`);
                 return { stagingSha, treeSha: stagingCommit.tree.sha, baseSha, prs: mergedPrs, pendingBisect };
-              } catch (err) {
-                if (!attested) {
-                  await cleanupUnattestedStaging();
+              } finally {
+                if (github.rest.git?.deleteRef) {
+                  try { await github.rest.git.deleteRef({ owner, repo, ref: tmpRef }); } catch {}
                 }
-                throw err;
               }
             }
 
@@ -592,6 +656,7 @@ jobs:
               core,
             }) {
               if (
+                typeof github?.graphql !== 'function' ||
                 !github?.rest?.git?.getCommit ||
                 !github?.rest?.git?.updateRef ||
                 !github?.rest?.repos?.merge ||
@@ -603,7 +668,7 @@ jobs:
 
               const trustedActors = new Set(['github-actions[bot]', agentReviewer].filter(Boolean));
               const eligibleCandidates = batchCandidates.filter(c =>
-                !hasBatchFailureMarker(c.comments, c.headSha, baseSha, trustedActors)
+                !hasBatchFailureMarker(c.comments, c.headSha, targetBase, trustedActors)
               );
 
               let stagingBranchData = null;
@@ -617,6 +682,16 @@ jobs:
                   return { handled: true, action: 'staging_lookup_error' };
                 }
               }
+
+              const deleteStagingIfUnchanged = async (expectedSha) => {
+                try {
+                  await compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid: expectedSha, afterOid: ZERO_OID });
+                  return true;
+                } catch (err) {
+                  core?.warning?.(`Could not conditionally delete staging ${stagingBranch}@${expectedSha}: ${err.message}`);
+                  return false;
+                }
+              };
 
               if (stagingBranchData) {
                 const stagingSha = stagingBranchData.commit?.sha;
@@ -670,9 +745,7 @@ jobs:
                       const { data: liveBase } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
                       if (liveBase.commit.sha !== baseSha) {
                         core?.info?.(`Target base ${targetBase} moved while batch CI finished (${baseSha} -> ${liveBase.commit.sha}); clearing stale staging and deferring to next run.`);
-                        if (github.rest.git?.deleteRef) {
-                          try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${stagingBranch}` }); } catch {}
-                        }
+                        await deleteStagingIfUnchanged(stagingSha);
                         return { handled: true, action: 'base_moved', liveBaseSha: liveBase.commit.sha };
                       } else {
                         const verifiedPrs = [];
@@ -707,8 +780,9 @@ jobs:
 
                         if (ancestryResult === 'oversized') {
                           core?.warning?.(`Batch ${stagingSha} exceeded 300-file comparison cap; falling back to single certified merge.`);
-                          if (github.rest.git?.deleteRef) {
-                            try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${stagingBranch}` }); } catch {}
+                          const cleared = await deleteStagingIfUnchanged(stagingSha);
+                          if (!cleared) {
+                            return { handled: true, action: 'oversized_cleanup_failed', stagingSha };
                           }
                           return { handled: false, oversizedBatch: true };
                         }
@@ -751,6 +825,7 @@ jobs:
                                 pendingBisect: next.remaining,
                                 maxBatchSize,
                                 trustedActors,
+                                expectedStagingSha: null,
                                 core,
                               });
                             }
@@ -762,13 +837,11 @@ jobs:
                           return { handled: true, action: 'landed', ...landing, nextBatch };
                         }
                         core?.info?.(`Staging batch ${stagingSha} failed final re-verification (allStillValid=${allStillValid}, ancestryResult=${ancestryResult}); clearing staging and deferring to next run.`);
-                        if (github.rest.git?.deleteRef) {
-                          try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${stagingBranch}` }); } catch {}
-                        }
+                        await deleteStagingIfUnchanged(stagingSha);
                         return { handled: true, action: 'revalidation_failed', stagingSha };
                       }
                     } else {
-                      // Distinguish interrupted/cancelled/timed_out CI from confirmed test failures.
+                      // Distinguish interrupted runs and inconclusive outcomes from confirmed test failures.
                       const isInterrupted = ['cancelled', 'timed_out', 'stale', 'startup_failure'].includes(latest.conclusion);
                       if (isInterrupted) {
                         const interruptedCount = runs.filter(r => ['cancelled', 'timed_out', 'stale', 'startup_failure'].includes(r.conclusion)).length;
@@ -782,27 +855,51 @@ jobs:
                           core?.info?.(`Batch CI ${latest.conclusion} on ${stagingBranch}@${stagingSha}; retrying once without marking PRs failed.`);
                           return { handled: true, action: 'retried_interrupted_ci', stagingSha };
                         }
-                        if (github.rest.git?.deleteRef) {
-                          try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${stagingBranch}` }); } catch {}
-                        }
+                        await deleteStagingIfUnchanged(stagingSha);
                         core?.warning?.(`Batch CI repeatedly interrupted (${latest.conclusion}) on ${stagingBranch}@${stagingSha}; cleared staging without permanently blocking PRs.`);
                         return { handled: true, action: 'staging_interrupted', stagingSha };
                       }
 
-                      // Confirmed batch CI failure: bisect or isolate culprit!
+                      if (latest.conclusion !== 'failure') {
+                        const allStillCurrent = manifest.prs.every(entry =>
+                          eligibleCandidates.some(c => c.number === entry.number && c.headSha === entry.head_sha)
+                        );
+                        if (!allStillCurrent) {
+                          const cleared = await deleteStagingIfUnchanged(stagingSha);
+                          if (!cleared) {
+                            return { handled: true, action: 'obsolete_inconclusive_staging_cleanup_failed', stagingSha };
+                          }
+                          core?.info?.(`Inconclusive staging batch ${stagingBranch}@${stagingSha} is obsolete (PR closed or updated); cleared staging.`);
+                          return { handled: true, action: 'obsolete_inconclusive_staging', stagingSha };
+                        }
+                        // Preserve the attested staging ref while its PRs are unchanged so consecutive polls
+                        // do not rebuild and redispatch the same inconclusive batch in an infinite loop.
+                        core?.warning?.(`Batch CI ended with inconclusive conclusion '${latest.conclusion}' on ${stagingBranch}@${stagingSha}; awaiting rerun or manual intervention without attributing test failure.`);
+                        return { handled: true, action: 'inconclusive_ci', conclusion: latest.conclusion, stagingSha };
+                      }
+
+                      // Confirmed batch CI failure (conclusion === 'failure'): bisect or isolate culprit!
                       if (manifest.prs.length === 1) {
                         const culprit = manifest.prs[0];
-                        const failState = JSON.stringify({
-                          commit_sha: culprit.head_sha,
-                          base_sha: baseSha,
-                          staging_sha: stagingSha,
-                        });
-                        await github.rest.issues.createComment({
-                          owner,
-                          repo,
-                          issue_number: culprit.number,
-                          body: `<!-- auto-merge-batch-failed:v1 ${failState} -->\nBatch CI failed for PR #${culprit.number} (\`${culprit.head_sha.slice(0, 10)}\`) against \`${targetBase}@${baseSha.slice(0, 7)}\` (${latest.html_url}). Blocked from auto-merging against this base until a new commit is pushed.`,
-                        });
+                        const culpritCand = batchCandidates.find(c => c.number === culprit.number && c.headSha === culprit.head_sha);
+                        let culpritComments = culpritCand?.comments;
+                        if (!Array.isArray(culpritComments) && github.paginate && github.rest.issues?.listComments) {
+                          culpritComments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: culprit.number, per_page: 100 });
+                        }
+                        if (!hasBatchFailureMarker(culpritComments, culprit.head_sha, targetBase, trustedActors)) {
+                          const failState = JSON.stringify({
+                            commit_sha: culprit.head_sha,
+                            base_ref: targetBase,
+                            base_sha: baseSha,
+                            staging_sha: stagingSha,
+                          });
+                          await github.rest.issues.createComment({
+                            owner,
+                            repo,
+                            issue_number: culprit.number,
+                            body: `<!-- auto-merge-batch-failed:v1 ${failState} -->\nBatch CI failed for PR #${culprit.number} (\`${culprit.head_sha.slice(0, 10)}\`) targeting \`${targetBase}\` (tested against \`${baseSha.slice(0, 7)}\`, ${latest.html_url}). Blocked from auto-merging until a new commit is pushed.`,
+                          });
+                        }
                         core?.info?.(`Isolated failing PR #${culprit.number} from batch; checking pending bisection queue.`);
 
                         if (pendingBisect.length > 0) {
@@ -819,15 +916,19 @@ jobs:
                               pendingBisect: next.remaining,
                               maxBatchSize,
                               trustedActors,
+                              expectedStagingSha: stagingSha,
                               core,
                             });
-                            return { handled: true, action: 'bisect_next', culprit: culprit.number, built };
+                            if (built?.cleanupFailed) {
+                              return { handled: true, action: 'staging_cleanup_failed', stagingSha };
+                            }
+                            if (built && !built.oversizedOnly) {
+                              return { handled: true, action: 'bisect_next', culprit: culprit.number, built };
+                            }
                           }
                         }
 
-                        if (github.rest.git?.deleteRef) {
-                          try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${stagingBranch}` }); } catch {}
-                        }
+                        await deleteStagingIfUnchanged(stagingSha);
                         return { handled: true, action: 'isolated_failure', culprit: culprit.number };
                       }
 
@@ -846,15 +947,19 @@ jobs:
                           pendingBisect: next.remaining,
                           maxBatchSize,
                           trustedActors,
+                          expectedStagingSha: stagingSha,
                           core,
                         });
-                        core?.info?.(`Bisected failed batch into [${next.candidates.map(c => `#${c.number}`).join(', ')}] with ${next.remaining.length} pending slice(s).`);
-                        return { handled: true, action: 'bisected', built };
+                        if (built?.cleanupFailed) {
+                          return { handled: true, action: 'staging_cleanup_failed', stagingSha };
+                        }
+                        if (built && !built.oversizedOnly) {
+                          core?.info?.(`Bisected failed batch into [${next.candidates.map(c => `#${c.number}`).join(', ')}] with ${next.remaining.length} pending slice(s).`);
+                          return { handled: true, action: 'bisected', built };
+                        }
                       }
                       // Never fall back to ordinary merge for untested candidates of a failed batch!
-                      if (github.rest.git?.deleteRef) {
-                        try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${stagingBranch}` }); } catch {}
-                      }
+                      await deleteStagingIfUnchanged(stagingSha);
                       return { handled: true, action: 'bisect_exhausted' };
                     }
                   }
@@ -862,6 +967,7 @@ jobs:
               }
 
               if (eligibleCandidates.length >= batchMinSize) {
+                const observedInitialSha = stagingBranchData?.commit?.sha || null;
                 const built = await buildAndDispatchBatch({
                   github,
                   owner,
@@ -872,8 +978,15 @@ jobs:
                   candidates: eligibleCandidates,
                   maxBatchSize,
                   trustedActors,
+                  expectedStagingSha: observedInitialSha,
                   core,
                 });
+                if (built?.cleanupFailed) {
+                  return { handled: true, action: 'staging_cleanup_failed' };
+                }
+                if (built?.oversizedOnly) {
+                  return { handled: false, oversizedBatch: true };
+                }
                 if (built) {
                   return { handled: true, action: 'started_batch', built };
                 }
@@ -1147,13 +1260,17 @@ jobs:
                   const parents = (commit.parents || []).map(p => p.sha);
                   if (parents.length !== 2) return false;
                   const [prevBase, prHead] = parents;
+                  const prNumMatch = String(treeStatus.description || '').match(/PR #(\d+) CI$/);
+                  if (!prNumMatch) return false;
+                  const expectedTitle = `PR #${prNumMatch[1]} ${prHead} -> ${targetBase}@${prevBase}`;
                   const prRuns = (await listRuns(prHead, 'pull_request')).filter(run =>
                     isCiWorkflow(run) && run.head_sha === prHead && run.event === 'pull_request'
                   );
-                  const escapedBase = targetBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                  const titlePattern = new RegExp(`^PR #\\d+ ${prHead} -> ${escapedBase}@${prevBase}$`);
-                  const latestMatching = latestRun(prRuns.filter(run => titlePattern.test(run.display_title || '')));
+                  const latestMatching = latestRun(prRuns.filter(run => (run.display_title || '') === expectedTitle));
                   if (!latestMatching || latestMatching.status !== 'completed' || latestMatching.conclusion !== 'success') {
+                    return false;
+                  }
+                  if (!treeStatus.target_url || !latestMatching.html_url || treeStatus.target_url !== latestMatching.html_url) {
                     return false;
                   }
                   core.info(`Integration CI pending for ${targetBase}@${sha}, but merge tree matches certified PR CI (${latestMatching.display_title}); continuing queue.`);
@@ -1796,10 +1913,11 @@ jobs:
                   const ciResult = await getLatestPassingCiRun(pr);
                   const passingCi = ciResult.run;
                   const comments = await getComments();
-                  // P1 #1: Enforce isolated batch-failure marker in the ordinary merge loop too so a PR that
-                  // failed isolated integration testing against (headSha, baseSha) can NEVER bypass via historical PR CI!
-                  if (batchModule?.hasBatchFailureMarker?.(comments, headSha, baseSha, trustedActors)) {
-                    core.info(`Skipping PR #${pr.number}: isolated batch CI previously failed for ${headSha} against ${targetBase}@${baseSha}.`);
+                  // Enforce isolated batch-failure marker in the ordinary merge loop too (bound to headSha + targetBase)
+                  // so a PR that failed isolated integration testing can NEVER bypass via historical PR CI even after
+                  // another PR lands and advances targetBase.
+                  if (batchModule?.hasBatchFailureMarker?.(comments, headSha, targetBase, trustedActors)) {
+                    core.info(`Skipping PR #${pr.number}: isolated batch CI previously failed for ${headSha} targeting ${targetBase}.`);
                     continue;
                   }
                   const reviewEval = evaluateReviewComments(comments, {
@@ -1896,7 +2014,15 @@ jobs:
                   }
 
                   let testedTreeSha = null;
-                  if (trustEquivalentPrTree && finalPr.merge_commit_sha && github.rest.git?.getCommit) {
+                  // Only certify tree equivalence when passingCi's immutable run title proves CI tested
+                  // the EXACT (pr.number, headSha, targetBase@mergedOnto) merge, never an older base!
+                  const exactTestedTitle = `PR #${pr.number} ${headSha} -> ${targetBase}@${mergedOnto}`;
+                  if (
+                    trustEquivalentPrTree &&
+                    finalPr.merge_commit_sha &&
+                    github.rest.git?.getCommit &&
+                    (passingCi.display_title || '') === exactTestedTitle
+                  ) {
                     try {
                       const { data: preCommit } = await github.rest.git.getCommit({ owner, repo, commit_sha: finalPr.merge_commit_sha });
                       const preParents = (preCommit.parents || []).map(p => p.sha);
