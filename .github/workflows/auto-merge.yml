@@ -1030,6 +1030,135 @@ jobs:
                       return { handled: true, action: 'bisect_exhausted' };
                     }
                   }
+                } else if (manifest && stagingSha && manifest.base_sha !== baseSha) {
+                  // Target base advanced before this stale staging run was processed. Authenticate staging
+                  // against its recorded base_sha and attribute any completed failure before clearing staging,
+                  // so remaining PRs from a failed batch cannot slip into ordinary merging via stale PR CI!
+                  const staleAuth = await verifyStagingAncestry({
+                    github,
+                    owner,
+                    repo,
+                    stagingSha,
+                    baseSha: manifest.base_sha,
+                    expectedPrs: manifest.prs,
+                    trustedActors,
+                    allowedFileSet: null,
+                    manualMergePaths,
+                    core,
+                  });
+                  if (staleAuth !== true) {
+                    core?.warning?.(`Stale staging branch ${stagingBranch}@${stagingSha} failed authentication against recorded base ${manifest.base_sha}; refusing to overwrite.`);
+                    return { handled: true, action: 'unauthenticated_staging', stagingSha };
+                  }
+                  const staleRuns = (await listRuns(stagingSha)).filter(run =>
+                    isCiWorkflow(run) &&
+                    run.head_sha === stagingSha &&
+                    run.head_branch === stagingBranch &&
+                    ['push', 'workflow_dispatch'].includes(run.event)
+                  );
+                  const latestStale = latestRun(staleRuns);
+                  if (!latestStale) {
+                    // GitHub Actions may take a few seconds to surface a newly dispatched run. Preserve fresh
+                    // stale staging (< 5 min since batch-tree attestation) so delayed failures are not lost;
+                    // after 5 min with no run registered, conservatively mark members as suspects before clearing.
+                    let statusAgeMs = Infinity;
+                    try {
+                      const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: stagingSha, per_page: 20 });
+                      const treeStatus = latestTrustedStatus(statuses, 'auto-merge/batch-tree', trustedActors);
+                      if (treeStatus?.created_at) {
+                        statusAgeMs = Date.now() - new Date(treeStatus.created_at).getTime();
+                      }
+                    } catch {}
+                    if (statusAgeMs >= 0 && statusAgeMs < 5 * 60 * 1000) {
+                      core?.info?.(`Stale staging branch ${stagingBranch}@${stagingSha} has no CI run registered yet (${Math.round(statusAgeMs / 1000)}s old); waiting for registration.`);
+                      return { handled: true, action: 'waiting_stale_ci_registration', stagingSha };
+                    }
+                    const stalePending = Array.isArray(manifest.pending_bisect) ? manifest.pending_bisect : [];
+                    const persisted = await recordBatchSuspects({
+                      github,
+                      owner,
+                      repo,
+                      targetBase,
+                      slices: [manifest.prs, ...stalePending],
+                      trustedActors,
+                      batchCandidates,
+                      core,
+                    });
+                    if (!persisted.ok) {
+                      return { handled: true, action: 'suspect_record_failed', stagingSha };
+                    }
+                  } else if (latestStale.status !== 'completed') {
+                    // Preserve stale staging while its CI is still running so a delayed failure cannot be discarded!
+                    core?.info?.(`Stale staging branch ${stagingBranch}@${stagingSha} still has ${latestStale.status} CI; waiting for completion before cleanup.`);
+                    return { handled: true, action: 'waiting_stale_ci', stagingSha };
+                  } else if (latestStale.conclusion === 'failure') {
+                    if (manifest.prs.length === 1) {
+                      const culprit = manifest.prs[0];
+                      const culpritCand = batchCandidates.find(c => c.number === culprit.number && c.headSha === culprit.head_sha);
+                      let culpritComments = culpritCand?.comments;
+                      if (!Array.isArray(culpritComments) && github.paginate && github.rest.issues?.listComments) {
+                        culpritComments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: culprit.number, per_page: 100 });
+                      }
+                      if (!hasBatchFailureMarker(culpritComments, culprit.head_sha, targetBase, trustedActors)) {
+                        const failState = JSON.stringify({
+                          commit_sha: culprit.head_sha,
+                          base_ref: targetBase,
+                          base_sha: manifest.base_sha,
+                          staging_sha: stagingSha,
+                        });
+                        try {
+                          await github.rest.issues.createComment({
+                            owner,
+                            repo,
+                            issue_number: culprit.number,
+                            body: `<!-- auto-merge-batch-failed:v1 ${failState} -->\nBatch CI failed for PR #${culprit.number} (\`${culprit.head_sha.slice(0, 10)}\`) targeting \`${targetBase}\` (tested against \`${manifest.base_sha.slice(0, 7)}\`, ${latestStale.html_url}). Blocked from auto-merging until a new commit is pushed.`,
+                          });
+                        } catch (err) {
+                          core?.warning?.(`Could not record stale-base isolated failure marker on PR #${culprit.number}: ${err.message}`);
+                          return { handled: true, action: 'failure_record_failed', stagingSha };
+                        }
+                      }
+                    } else {
+                      const stalePending = Array.isArray(manifest.pending_bisect) ? manifest.pending_bisect : [];
+                      const persisted = await recordBatchSuspects({
+                        github,
+                        owner,
+                        repo,
+                        targetBase,
+                        slices: [manifest.prs, ...stalePending],
+                        trustedActors,
+                        batchCandidates,
+                        core,
+                      });
+                      if (!persisted.ok) {
+                        return { handled: true, action: 'suspect_record_failed', stagingSha };
+                      }
+                    }
+                  } else if (latestStale.conclusion !== 'success') {
+                    // Non-success, non-failure conclusions (timed_out, cancelled, action_required, skipped, etc.)
+                    // on stale staging did not prove the batch clean: conservatively mark members as suspects
+                    // before clearing staging so remaining PRs require fresh staging CI rather than stale PR CI.
+                    const stalePending = Array.isArray(manifest.pending_bisect) ? manifest.pending_bisect : [];
+                    const persisted = await recordBatchSuspects({
+                      github,
+                      owner,
+                      repo,
+                      targetBase,
+                      slices: [manifest.prs, ...stalePending],
+                      trustedActors,
+                      batchCandidates,
+                      core,
+                    });
+                    if (!persisted.ok) {
+                      return { handled: true, action: 'suspect_record_failed', stagingSha };
+                    }
+                  }
+                  const cleared = await deleteStagingIfUnchanged(stagingSha);
+                  if (!cleared) {
+                    return { handled: true, action: 'stale_staging_cleanup_failed', stagingSha };
+                  }
+                  core?.info?.(`Processed and cleared stale staging branch ${stagingBranch}@${stagingSha} (recorded base ${manifest.base_sha.slice(0, 7)} != current ${baseSha.slice(0, 7)}).`);
+                  return { handled: true, action: 'stale_staging_processed', stagingSha };
                 }
               }
 
@@ -2015,6 +2144,19 @@ jobs:
                   }
                   if (certifiedFallbackPrs && certifiedFallbackPrs.get(pr.number) !== headSha) {
                     core.info(`Skipping PR #${pr.number}: protected-branch fallback is restricted to freshly batch-certified PR head(s).`);
+                    continue;
+                  }
+                  // On protected-branch fast-forward rejection of a multi-PR batch (A+B passed together,
+                  // !singletonCertifiedFallback), combined CI does not certify A alone against targetBase@baseSha.
+                  // Require exact current-base PR CI before merging an individual member, otherwise refresh its branch.
+                  if (
+                    certifiedFallbackPrs &&
+                    !singletonCertifiedFallback &&
+                    passingCi &&
+                    (passingCi.display_title || '') !== `PR #${pr.number} ${headSha} -> ${targetBase}@${baseSha}`
+                  ) {
+                    core.info(`Skipping PR #${pr.number} from multi-PR protected-branch fallback: PR CI tested an older base (not ${targetBase}@${baseSha}); requesting branch update for exact-base certification.`);
+                    await requestBranchUpdate(pr.number, headSha, getComments);
                     continue;
                   }
                   const reviewEval = evaluateReviewComments(comments, {
