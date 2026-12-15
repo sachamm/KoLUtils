@@ -161,6 +161,54 @@ jobs:
               });
             }
 
+            function hasBatchSuspectMarker(comments, headSha, targetBase, trustedActors = new Set(['github-actions[bot]'])) {
+              return (comments || []).some(comment => {
+                if (!trustedActors.has(comment.user?.login)) return false;
+                const match = comment.body?.match(/<!--\s*auto-merge-batch-suspect:v1\s+(\{[\s\S]*?\})\s*-->/);
+                if (!match) return false;
+                try {
+                  const state = JSON.parse(match[1]);
+                  return state.commit_sha === headSha && (!state.base_ref || !targetBase || state.base_ref === targetBase);
+                } catch {
+                  return false;
+                }
+              });
+            }
+
+            async function recordBatchSuspects({ github, owner, repo, targetBase, slices, excludeNumbers = new Set(), trustedActors, batchCandidates = [], core }) {
+              if (!github?.rest?.issues?.createComment) {
+                return { ok: false, error: 'issues.createComment unavailable' };
+              }
+              const seen = new Set();
+              for (const slice of (slices || [])) {
+                if (!Array.isArray(slice)) continue;
+                for (const item of slice) {
+                  if (!item || !Number.isInteger(item.number) || !item.head_sha) continue;
+                  if (excludeNumbers.has(item.number) || seen.has(item.number)) continue;
+                  seen.add(item.number);
+                  const cand = batchCandidates.find(c => c.number === item.number && c.headSha === item.head_sha);
+                  let existingComments = cand?.comments;
+                  if (!Array.isArray(existingComments) && github.paginate && github.rest.issues?.listComments) {
+                    existingComments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: item.number, per_page: 100 });
+                  }
+                  if (hasBatchSuspectMarker(existingComments, item.head_sha, targetBase, trustedActors)) continue;
+                  try {
+                    const state = JSON.stringify({ commit_sha: item.head_sha, base_ref: targetBase });
+                    await github.rest.issues.createComment({
+                      owner,
+                      repo,
+                      issue_number: item.number,
+                      body: `<!-- auto-merge-batch-suspect:v1 ${state} -->\nPR #${item.number} (\`${item.head_sha.slice(0, 10)}\`) was part of a failing batch targeting \`${targetBase}\`. It cannot use stale PR CI in ordinary merges and must land via passing staging CI (fast-forward of a passing bisection/batch tree, or singleton staging for protected-branch fallback) or a new commit.`,
+                    });
+                  } catch (err) {
+                    core?.warning?.(`Could not record batch suspect marker on PR #${item.number}: ${err.message}`);
+                    return { ok: false, error: err.message, pullNumber: item.number };
+                  }
+                }
+              }
+              return { ok: true };
+            }
+
             function splitBatchForBisect(prs) {
               if (!Array.isArray(prs) || prs.length <= 1) return { left: prs || [], right: [] };
               const mid = Math.ceil(prs.length / 2);
@@ -554,14 +602,19 @@ jobs:
                   return { landed: false, reason: 'base_moved', liveBaseSha: liveBase.commit.sha };
                 }
                 core?.warning?.(`Fast-forward updateRef rejected on protected branch '${targetBase}' (status ${error.status}); falling back to single certified PR merge.`);
-                if (github.rest.git?.deleteRef) {
-                  try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${stagingBranch}` }); } catch {}
+                try {
+                  await compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid: stagingSha, afterOid: ZERO_OID });
+                } catch (cleanupErr) {
+                  core?.warning?.(`Could not conditionally delete staging ${stagingBranch}@${stagingSha} after fast-forward rejection: ${cleanupErr.message}`);
+                  return { landed: false, reason: 'fast_forward_cleanup_failed' };
                 }
                 return { landed: false, reason: 'fast_forward_rejected' };
               }
 
-              if (github.rest.git?.deleteRef) {
-                try { await github.rest.git.deleteRef({ owner, repo, ref: `heads/${stagingBranch}` }); } catch {}
+              try {
+                await compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid: stagingSha, afterOid: ZERO_OID });
+              } catch (cleanupErr) {
+                core?.warning?.(`Could not conditionally delete staging ${stagingBranch}@${stagingSha} after landing: ${cleanupErr.message}`);
               }
 
               for (const item of verifiedPrs) {
@@ -804,7 +857,12 @@ jobs:
                           });
                           if (!landing.landed) {
                             if (landing.reason === 'fast_forward_rejected') {
-                              return { handled: false, fastForwardRejected: true };
+                              return {
+                                handled: false,
+                                fastForwardRejected: true,
+                                certifiedPrs: verifiedPrs.map(p => ({ number: p.number, headSha: p.headSha })),
+                                singletonCertified: verifiedPrs.length === 1,
+                              };
                             }
                             return { handled: true, action: landing.reason };
                           }
@@ -903,7 +961,8 @@ jobs:
                         core?.info?.(`Isolated failing PR #${culprit.number} from batch; checking pending bisection queue.`);
 
                         if (pendingBisect.length > 0) {
-                          const next = popNextEligibleBisectSlice(pendingBisect, eligibleCandidates, new Set([culprit.number]));
+                          const excluded = new Set([culprit.number]);
+                          const next = popNextEligibleBisectSlice(pendingBisect, eligibleCandidates, excluded);
                           if (next.candidates.length > 0) {
                             const built = await buildAndDispatchBatch({
                               github,
@@ -932,9 +991,17 @@ jobs:
                         return { handled: true, action: 'isolated_failure', culprit: culprit.number };
                       }
 
+                      // Fail closed: persist suspect markers on ALL members of the failing batch BEFORE
+                      // replacing or deleting staging so concurrent races or interruptions can never drop suspects!
+                      const allSlices = [manifest.prs, ...pendingBisect];
+                      const persisted = await recordBatchSuspects({ github, owner, repo, targetBase, slices: allSlices, trustedActors, batchCandidates, core });
+                      if (!persisted.ok) {
+                        return { handled: true, action: 'suspect_record_failed', stagingSha };
+                      }
+
                       const { left, right } = splitBatchForBisect(manifest.prs);
-                      const allSlices = [left, ...(right.length > 0 ? [right] : []), ...pendingBisect];
-                      const next = popNextEligibleBisectSlice(allSlices, eligibleCandidates);
+                      const bisectSlices = [left, ...(right.length > 0 ? [right] : []), ...pendingBisect];
+                      const next = popNextEligibleBisectSlice(bisectSlices, eligibleCandidates);
                       if (next.candidates.length > 0) {
                         const built = await buildAndDispatchBatch({
                           github,
@@ -966,7 +1033,20 @@ jobs:
                 }
               }
 
-              if (eligibleCandidates.length >= batchMinSize) {
+              // When starting a fresh batch (outside an active bisection tree), stage unresolved suspects
+              // as singletons so they get isolated verification (and singleton certification if protected-branch
+              // fast-forward is rejected) without waiting for batchMinSize companion PRs.
+              // Note: active binary-bisection halves (e.g. 2 of 4 PRs) may still fast-forward together because
+              // fast-forwarding promotes the exact combined tree that passed staging CI, whereas protected-branch
+              // fallback strictly requires singletonCertified (verifiedPrs.length === 1).
+              const suspectCandidates = eligibleCandidates.filter(c =>
+                hasBatchSuspectMarker(c.comments, c.headSha, targetBase, trustedActors)
+              );
+              const candidatesToStage = suspectCandidates.length > 0
+                ? [suspectCandidates[0]]
+                : (eligibleCandidates.length >= batchMinSize ? eligibleCandidates : []);
+
+              if (candidatesToStage.length > 0) {
                 const observedInitialSha = stagingBranchData?.commit?.sha || null;
                 const built = await buildAndDispatchBatch({
                   github,
@@ -975,7 +1055,7 @@ jobs:
                   baseSha,
                   stagingBranch,
                   ciWorkflowFile,
-                  candidates: eligibleCandidates,
+                  candidates: candidatesToStage,
                   maxBatchSize,
                   trustedActors,
                   expectedStagingSha: observedInitialSha,
@@ -1189,7 +1269,7 @@ jobs:
               sleepImpl = (ms) => new Promise(resolve => (typeof setTimeout === 'function' ? setTimeout(resolve, ms) : resolve())),
             }) {
               const batchModule = (typeof processBorsBatch === 'function')
-                ? { processBorsBatch, checkActiveStagingWait, hasBatchFailureMarker, latestTrustedStatus }
+                ? { processBorsBatch, checkActiveStagingWait, hasBatchFailureMarker, hasBatchSuspectMarker, latestTrustedStatus }
                 : (typeof require === 'function' ? require('./batch-merge.js') : null);
               const { owner, repo } = context.repo;
               const allowedAuthors = new Set(['sachamm']);
@@ -1745,6 +1825,8 @@ jobs:
               // Bors-style pre-merge batch staging: when supported and active (or >= batchMinSize review-clean
               // PRs with passing PR CI are waiting), test their combined tree on auto-merge/staging BEFORE touching targetBase!
               let maxMergesThisRun = Infinity;
+              let certifiedFallbackPrs = null;
+              let singletonCertifiedFallback = false;
               const trustedActors = new Set(['github-actions[bot]', agentReviewer].filter(Boolean));
               if (
                 batchMerge &&
@@ -1821,10 +1903,14 @@ jobs:
                   },
                 });
                 if (batchResult?.handled) return;
-                // P2 #3: On protected-branch fast-forward rejection or oversized batch, cap ordinary fallback
+                // On protected-branch fast-forward rejection or oversized batch, cap ordinary fallback
                 // to 1 individually certified merge followed by integration CI.
                 if (batchResult?.fastForwardRejected || batchResult?.oversizedBatch) {
                   maxMergesThisRun = 1;
+                  if (batchResult?.fastForwardRejected && Array.isArray(batchResult.certifiedPrs)) {
+                    certifiedFallbackPrs = new Map(batchResult.certifiedPrs.map(p => [p.number, p.headSha]));
+                    singletonCertifiedFallback = Boolean(batchResult.singletonCertified);
+                  }
                 }
               }
 
@@ -1918,6 +2004,17 @@ jobs:
                   // another PR lands and advances targetBase.
                   if (batchModule?.hasBatchFailureMarker?.(comments, headSha, targetBase, trustedActors)) {
                     core.info(`Skipping PR #${pr.number}: isolated batch CI previously failed for ${headSha} targeting ${targetBase}.`);
+                    continue;
+                  }
+                  if (
+                    batchModule?.hasBatchSuspectMarker?.(comments, headSha, targetBase, trustedActors) &&
+                    !(singletonCertifiedFallback && certifiedFallbackPrs?.get(pr.number) === headSha)
+                  ) {
+                    core.info(`Skipping PR #${pr.number} from ordinary merge: unverified suspect from a failed batch must pass staging CI (or singleton staging on protected branches) first.`);
+                    continue;
+                  }
+                  if (certifiedFallbackPrs && certifiedFallbackPrs.get(pr.number) !== headSha) {
+                    core.info(`Skipping PR #${pr.number}: protected-branch fallback is restricted to freshly batch-certified PR head(s).`);
                     continue;
                   }
                   const reviewEval = evaluateReviewComments(comments, {
