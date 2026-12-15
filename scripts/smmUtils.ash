@@ -5026,13 +5026,40 @@ int smmMuseumFirstTarget(item it, boolean allowLookup) {
 	return smmMuseumFirstTarget(ranks);
 }
 
+// Untradeable items no recipe makes can never be replaced (Sacha, 2026-12-15):
+// keep them, in the Display Case or in reserve, until we hold first place with
+// 50% to spare, i.e. 1.5x the count that takes first place (strongest other
+// collection + 1). Only copies above that may be used. Never lower than the
+// usual #1 target, so the buffer for small collections stays.
+boolean smmMuseumScarce(item it) {
+	return it != $item[none] && !it.tradeable && count(get_ingredients(it)) == 0;
+}
+
+int smmMuseumScarceTarget(int firstTarget, int strongest) {
+	if (firstTarget < 0) return firstTarget;
+	return max(firstTarget, ceil(1.5 * (max(0, strongest) + 1)));
+}
+
+int smmMuseumStrongestOther(int [int,string] ranks) {
+	int strongest = 0;
+	foreach rank, name, amount in ranks if (!isMe(name)) strongest = max(strongest, amount);
+	return strongest;
+}
+
+// Copies kept back from spending: the #1 target, raised for scarce items.
+int smmMuseumKeepTarget(item it, boolean allowLookup) {
+	int target = smmMuseumFirstTarget(it, allowLookup);
+	if (target < 0 || !smmMuseumScarce(it)) return target;
+	return smmMuseumScarceTarget(target, smmMuseumStrongestOther(smmMuseumCachedCollection(it)));
+}
+
 // Copies the Museum still needs for #1 (all owned copies when there is no ranking).
 int smmMuseumReservedCopies(item it, boolean allowLookup) {
 	if (it == $item[none] || get_property("smm.IR.museum") == "false" || !is_displayable(it)) return 0;
 	if (get_property("smm.IR.museumSpend." + it.to_int()) == "true") return 0;
 	int owned = smmMuseumOwnedCopies(it);
 	if (owned <= 0) return 0;
-	int target = smmMuseumFirstTarget(it, allowLookup);
+	int target = smmMuseumKeepTarget(it, allowLookup);
 	if (target < 0) return owned;
 	return max(0, min(owned, target - display_amount(it)));
 }
@@ -5109,7 +5136,7 @@ boolean smmMuseumMaySpend(item it, int quantity) {
 	if (reserved <= 0) return true;
 	SmmMuseumStock stock = new SmmMuseumStock(smmMuseumOwnedCopies(it), item_amount(it));
 	if (smmMuseumEnsureSpare(it, quantity, reserved, stock)) return true;
-	print("Museum: keeping " + reserved + " " + it + " for the Display Case (#1 target), so not spending " + quantity
+	print("Museum: keeping " + reserved + " " + it + " for the Display Case (#1 target; first place plus 50% for an untradeable, uncraftable item), so not spending " + quantity
 		+ ". Set smm.IR.museumSpend." + it.to_int() + "=true to allow it.", "orange");
 	return false;
 }
