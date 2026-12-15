@@ -437,12 +437,12 @@ jobs:
 
             const ZERO_OID = '0000000000000000000000000000000000000000';
 
-            async function compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid, afterOid }) {
-              const stagingRef = `heads/${stagingBranch}`;
+            async function compareAndSwapRef({ github, owner, repo, stagingBranch, branch = stagingBranch, beforeOid, afterOid, force = true }) {
+              const targetRef = `heads/${branch}`;
               // Require atomic server-side compare-and-swap via GitHub GraphQL updateRefs(beforeOid);
               // never fall back to a racy non-atomic REST read-then-force-write.
               if (typeof github?.graphql !== 'function') {
-                throw new Error(`Cannot atomically update '${stagingBranch}': github.graphql is unavailable.`);
+                throw new Error(`Cannot atomically update '${branch}': github.graphql is unavailable.`);
               }
               const repoData = await github.graphql(
                 `query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { id } }`,
@@ -450,16 +450,16 @@ jobs:
               );
               const repoId = repoData?.repository?.id;
               if (!repoId) {
-                throw new Error(`Cannot atomically update '${stagingBranch}': could not resolve repository GraphQL ID.`);
+                throw new Error(`Cannot atomically update '${branch}': could not resolve repository GraphQL ID.`);
               }
               await github.graphql(
-                `mutation($repoId: ID!, $refName: GitRefname!, $afterOid: GitObjectID!, $beforeOid: GitObjectID!) {
+                `mutation($repoId: ID!, $refName: GitRefname!, $afterOid: GitObjectID!, $beforeOid: GitObjectID!, $force: Boolean!) {
                   updateRefs(input: {
                     repositoryId: $repoId,
-                    refUpdates: [{ name: $refName, afterOid: $afterOid, beforeOid: $beforeOid, force: true }]
+                    refUpdates: [{ name: $refName, afterOid: $afterOid, beforeOid: $beforeOid, force: $force }]
                   }) { clientMutationId }
                 }`,
-                { repoId, refName: `refs/${stagingRef}`, afterOid, beforeOid }
+                { repoId, refName: `refs/${targetRef}`, afterOid, beforeOid, force: Boolean(force) }
               );
             }
 
@@ -696,11 +696,20 @@ jobs:
               verifiedPrs,
               trustedActors = new Set(['github-actions[bot]']),
               holdLabels = new Set(['do-not-merge', 'hold', 'status:blocked']),
+              finalRevalidatePr = null,
               core,
             }) {
-              // P2 #7: Refresh ALL PR heads and blocking state in parallel immediately before promotion
-              // to minimize any TOCTOU window between validation and updateRef.
-              if (github.rest.pulls?.get) {
+              // Refresh ALL PR metadata, review comments, failure/interrupted markers, and unresolved
+              // threads in parallel immediately before promotion to close TOCTOU windows across sequential checks.
+              if (typeof finalRevalidatePr === 'function') {
+                const checks = await Promise.all(verifiedPrs.map(item => finalRevalidatePr(item)));
+                for (let i = 0; i < verifiedPrs.length; i++) {
+                  if (!checks[i]) {
+                    core?.warning?.(`PR #${verifiedPrs[i].number} failed final parallel revalidation immediately before batch promotion; aborting fast-forward.`);
+                    return { landed: false, reason: 'pr_changed_before_land' };
+                  }
+                }
+              } else if (github.rest.pulls?.get) {
                 const snapshots = await Promise.all(
                   verifiedPrs.map(item => github.rest.pulls.get({ owner, repo, pull_number: item.number }))
                 );
@@ -726,22 +735,47 @@ jobs:
               }
 
               try {
-                await github.rest.git.updateRef({
+                // Atomically fast-forward targetBase ONLY if it still points to exact baseSha
+                // (prevents a concurrent rollback to an ancestor from silently resurrecting removed commits).
+                await compareAndSwapRef({
+                  github,
                   owner,
                   repo,
-                  ref: `heads/${targetBase}`,
-                  sha: stagingSha,
+                  branch: targetBase,
+                  beforeOid: baseSha,
+                  afterOid: stagingSha,
                   force: false,
                 });
                 core?.info?.(`Fast-forwarded ${targetBase} to batch ${stagingSha} (${verifiedPrs.length} PRs landed).`);
               } catch (error) {
-                if (error.status !== 403 && error.status !== 422) throw error;
+                const status = Number(error?.status ?? error?.response?.status);
+                const code = String(error?.code || error?.cause?.code || '');
+                const headers = error?.response?.headers || {};
+                const graphqlTypes = Array.isArray(error?.errors) ? error.errors.map(e => e?.type) : [];
+                const is403RateLimit =
+                  status === 403 &&
+                  (String(headers['x-ratelimit-remaining'] ?? '') === '0' ||
+                    Boolean(headers['retry-after']) ||
+                    /rate limit|abuse detection/i.test(error?.message || ''));
+                const isTransientServerErr =
+                  status >= 500 ||
+                  status === 429 ||
+                  is403RateLimit ||
+                  ['ECONNRESET', 'ETIMEDOUT', 'EAI_AGAIN', 'ENOTFOUND', 'ECONNREFUSED', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_SOCKET'].includes(code) ||
+                  graphqlTypes.some(t => ['SERVICE_UNAVAILABLE', 'INTERNAL', 'RATE_LIMITED'].includes(t));
+                if (isTransientServerErr) throw error;
                 const { data: liveBase } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
                 if (liveBase.commit.sha !== baseSha) {
                   core?.warning?.(`Target base ${targetBase} moved concurrently (${baseSha} -> ${liveBase.commit.sha}); aborting batch landing so it rebuilds cleanly.`);
                   return { landed: false, reason: 'base_moved', liveBaseSha: liveBase.commit.sha };
                 }
-                core?.warning?.(`Fast-forward updateRef rejected on protected branch '${targetBase}' (status ${error.status}); falling back to single certified PR merge.`);
+                const isProtectedRejection =
+                  status === 403 ||
+                  status === 422 ||
+                  graphqlTypes.some(t => ['FORBIDDEN', 'UNPROCESSABLE'].includes(t)) ||
+                  /protected branch|branch protection|ref cannot be updated|cannot be updated|required status check|pull request/i.test(error?.message || '');
+                if (!isProtectedRejection) throw error;
+                core?.warning?.(`Fast-forward updateRefs rejected on protected branch '${targetBase}' (${error.message}); falling back to single certified PR merge.`);
                 if (verifiedPrs.length > 1) {
                   const ffRecorded = await recordFastForwardRejected({
                     github,
@@ -834,7 +868,7 @@ jobs:
               const latest = latestRun(runs);
               if (latest && latest.status !== 'completed') {
                 core?.info?.(`Batch CI still ${latest.status} for ${stagingBranch}@${stagingSha}; skipping full PR scan.`);
-                return { waiting: true, stagingSha };
+                return { waiting: true, stagingSha, stagedPrNumbers: manifest.prs.map(p => p.number) };
               }
               return { waiting: false };
             }
@@ -858,6 +892,7 @@ jobs:
               listRuns,
               latestRun,
               revalidateCandidate,
+              finalRevalidatePr = null,
               scheduleNextWakeup = null,
               core,
             }) {
@@ -1040,6 +1075,7 @@ jobs:
                             passingBatchRun: latest,
                             verifiedPrs,
                             trustedActors,
+                            finalRevalidatePr,
                             core,
                           });
                           if (!landing.landed) {
@@ -1683,6 +1719,10 @@ jobs:
               return pr;
             }
 
+            // Throttle non-staged review discovery during active staging schedule/coordinator polls
+            // so high-frequency (15s) polling stays within GitHub API rate limits.
+            const lastActiveStagingReviewScanByRepo = new Map();
+
             async function runAutoMerge({
               github,
               context,
@@ -2163,7 +2203,7 @@ jobs:
                       issue_number: pullNumber,
                       body: `<!-- agent-branch-update-request:v1 ${state} -->\nBranch update applied directly for ${headSha} against ${targetBase}@${baseSha}.`,
                     }) || {};
-                    if (posted && prCommentsCache.has(pullNumber)) prCommentsCache.get(pullNumber).push(posted);
+                    if (typeof posted?.body === 'string' && prCommentsCache.has(pullNumber)) prCommentsCache.get(pullNumber).push(posted);
                   } catch (error) {
                     core.warning(`Could not directly update branch for PR #${pullNumber}: ${error.message}`);
                   }
@@ -2224,11 +2264,14 @@ jobs:
                 }
               }
 
+              const requestedReviewsThisRun = new Set();
               async function requestLocalReview(pullNumber, headSha, comments, codexRefreshChannels = []) {
                 // A completed local review has satisfied its original request. Its lease
                 // must not suppress a later request to refresh newly participating Codex channels.
                 const refreshCodex = codexRefreshChannels.length > 0;
                 const markerName = refreshCodex ? 'agent-codex-refresh-request' : 'agent-review-request';
+                const dedupKey = `${pullNumber}:${headSha}:${markerName}:${codexRefreshChannels.join(',')}`;
+                if (requestedReviewsThisRun.has(dedupKey)) return;
                 // Reviews are bound to the head only, so a base that moved since the request
                 // does not call for another one.
                 if (hasActiveRequestLease(comments, markerName, headSha, codexRefreshChannels, { anyBaseSha: true })) {
@@ -2242,6 +2285,7 @@ jobs:
                       core.info(`PR #${pullNumber}: coordinator review pool deferred/deduplicated request (${res.reason || 'busy'}).`);
                       return;
                     }
+                    requestedReviewsThisRun.add(dedupKey);
                     // When the local coordinator manages worker dedup and failure cooldowns in memory,
                     // do not post an hour-long comment lease that would hide a transient worker failure.
                     if (res && res.managedExternally) {
@@ -2249,9 +2293,10 @@ jobs:
                     }
                     const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha,
                       ...(refreshCodex ? { channels: codexRefreshChannels } : {}) });
-                    await github.rest.issues.createComment({ owner, repo, issue_number: pullNumber,
+                    const { data: posted } = await github.rest.issues.createComment({ owner, repo, issue_number: pullNumber,
                       body: `<!-- ${markerName}:v1 ${state} -->\n${refreshCodex ? 'Codex refresh' : 'Local review'} started by coordinator for ${headSha} against ${targetBase}@${baseSha}.`,
-                    });
+                    }) || {};
+                    if (typeof posted?.body === 'string' && prCommentsCache.has(pullNumber)) prCommentsCache.get(pullNumber).push(posted);
                   } catch (error) {
                     core.warning(`Coordinator could not start review for PR #${pullNumber}: ${error.message}`);
                   }
@@ -2273,11 +2318,13 @@ jobs:
                     body: JSON.stringify({ event_type: 'review-pr', client_payload: { repo: `${owner}/${repo}`, pr_number: pullNumber } }),
                   });
                   if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                  requestedReviewsThisRun.add(dedupKey);
                   const state = JSON.stringify({ commit_sha: headSha, base_ref: targetBase, base_sha: baseSha,
                     ...(refreshCodex ? { channels: codexRefreshChannels } : {}) });
-                  await github.rest.issues.createComment({ owner, repo, issue_number: pullNumber,
+                  const { data: posted } = await github.rest.issues.createComment({ owner, repo, issue_number: pullNumber,
                     body: `<!-- ${markerName}:v1 ${state} -->\n${refreshCodex ? 'Codex refresh' : 'Local review'} requested for ${headSha} against ${targetBase}@${baseSha}.`,
-                  });
+                  }) || {};
+                  if (posted && prCommentsCache.has(pullNumber)) prCommentsCache.get(pullNumber).push(posted);
                 } catch (error) {
                   // Dispatch/lease failures must not prevent evaluation of other ready PRs.
                   core.warning(`Could not dispatch or record review-pr for PR #${pullNumber}: ${error.message}`);
@@ -2307,13 +2354,69 @@ jobs:
               if (!await hasPassingIntegrationCi(baseSha)) return;
               const merged = [];
 
-              // P2 #11: Fast-path check for an active authenticated staging CI run BEFORE scanning every PR
-              // so 15-second coordinator polls cost only ~2 API calls while staging CI is in flight.
+              const trustedActors = new Set(['github-actions[bot]', agentReviewer].filter(Boolean));
+              const inspectForBatch = async (pullNumber, { allowReviewDispatch = false, reviewOnly = false } = {}) => {
+                const pr = await resolvePrWithMergeability(github, { owner, repo, pullNumber, sleepImpl });
+                if (pr.state !== 'open' || pr.draft || pr.base.ref !== targetBase) return null;
+                if (pr.head.repo?.full_name !== `${owner}/${repo}` || !allowedAuthors.has(pr.user?.login)) return null;
+                const labels = pr.labels.map(l => (typeof l === 'string' ? l : l.name));
+                if (labels.some(name => holdLabels.has(name))) return null;
+                if (pr.mergeable_state === 'dirty') return null;
+                const changedFiles = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 });
+                const touchesProtected = Number(pr.changed_files) > changedFiles.length || changedFiles.some(f =>
+                  f.filename.startsWith('.github/') || (f.previous_filename || '').startsWith('.github/') ||
+                  manualMergePaths.some(p => {
+                    const prev = f.previous_filename || '';
+                    return p.endsWith('/') ? f.filename.startsWith(p) || prev.startsWith(p) : f.filename === p || prev === p;
+                  })
+                );
+                if (touchesProtected) return null;
+                // P2 #4: Require passing PR CI (ci.run) so pull_request-only checks ALWAYS run before staging!
+                const ci = await getLatestPassingCiRun(pr);
+                const comments = await listPrComments(pr.number);
+                if (batchModule?.hasBatchFailureMarker?.(comments, pr.head.sha, targetBase, trustedActors)) return null;
+                if (batchModule?.hasBatchInterruptedMarker?.(comments, pr.head.sha, targetBase, baseSha, trustedActors)) return null;
+                const pendingUpdate = currentBaseUpdateRequest(comments);
+                if (pendingUpdate && pendingUpdate.commit_sha === pr.head.sha) return null;
+                const rev = evaluateReviewComments(comments, { headSha: pr.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, core });
+                // Separate review eligibility from staging eligibility: GitHub reports mergeable_state='blocked'
+                // while required agent-review is pending, and 'behind' on strict-base repos, so dispatch missing
+                // reviews BEFORE checking blocked/unknown.
+                if (allowReviewDispatch && !rev.ok && rev.needsLocalReview && !ci.failed && ci.unmatched.length === 0) {
+                  await requestLocalReview(pr.number, pr.head.sha, comments, rev.codexRefreshChannels || []);
+                }
+                if (reviewOnly) return null;
+                if (!pr.mergeable_state || pr.mergeable_state === 'unknown' || pr.mergeable_state === 'blocked') return null;
+                if (!ci.run || ci.failed || ci.unmatched.length > 0) return null;
+                if (!rev.ok) return null;
+                if (await getUnresolvedThreadCount(pr.number) > 0) return null;
+                return { number: pr.number, title: pr.title, headSha: pr.head.sha, changedFiles, comments, matchedReviews: rev.matchedReviews };
+              };
+
+              // Fast-path check for an active authenticated staging CI run BEFORE scanning staged PRs,
+              // while still dispatching missing reviews for non-staged PRs (throttled on schedule polls
+              // so 15s coordinator loops stay well within GitHub API rate limits).
               if (batchMerge && batchModule?.checkActiveStagingWait) {
                 const activeWait = await batchModule.checkActiveStagingWait({
                   github, owner, repo, baseSha, stagingBranch, agentReviewer, isCiWorkflow, listRuns, latestRun, core,
                 });
-                if (activeWait?.waiting) return;
+                if (activeWait?.waiting) {
+                  const repoKey = `${owner}/${repo}:${targetBase}`;
+                  const nowMs = Date.now();
+                  const isSchedulePoll = context.eventName === 'schedule';
+                  const lastScanMs = lastActiveStagingReviewScanByRepo.get(repoKey) || 0;
+                  const shouldScanReviews = !isSchedulePoll || (nowMs - lastScanMs >= 120 * 1000);
+                  if (shouldScanReviews) {
+                    if (isSchedulePoll) lastActiveStagingReviewScanByRepo.set(repoKey, nowMs);
+                    const stagedSet = new Set(activeWait.stagedPrNumbers || []);
+                    for (const pullNumber of prNumbers) {
+                      if (!stagedSet.has(pullNumber)) {
+                        await inspectForBatch(pullNumber, { allowReviewDispatch: true, reviewOnly: true });
+                      }
+                    }
+                  }
+                  return;
+                }
               }
 
               // Bors-style pre-merge batch staging: when supported and active (or >= batchMinSize review-clean
@@ -2345,40 +2448,10 @@ jobs:
                 core.warning('Batch merge is enabled but required staging/comparison APIs are unavailable; restricting fallback to 1 exact-base certified merge.');
                 requireExactBaseCi = true;
               }
-              const trustedActors = new Set(['github-actions[bot]', agentReviewer].filter(Boolean));
               if (batchActive) {
-                const inspectForBatch = async (pullNumber) => {
-                  const pr = await resolvePrWithMergeability(github, { owner, repo, pullNumber, sleepImpl });
-                  if (pr.state !== 'open' || pr.draft || pr.base.ref !== targetBase) return null;
-                  if (pr.head.repo?.full_name !== `${owner}/${repo}` || !allowedAuthors.has(pr.user?.login)) return null;
-                  const labels = pr.labels.map(l => (typeof l === 'string' ? l : l.name));
-                  if (labels.some(name => holdLabels.has(name))) return null;
-                  if (!pr.mergeable_state || pr.mergeable_state === 'unknown' || pr.mergeable_state === 'dirty' || pr.mergeable_state === 'blocked') return null;
-                  const changedFiles = await github.paginate(github.rest.pulls.listFiles, { owner, repo, pull_number: pr.number, per_page: 100 });
-                  const touchesProtected = Number(pr.changed_files) > changedFiles.length || changedFiles.some(f =>
-                    f.filename.startsWith('.github/') || (f.previous_filename || '').startsWith('.github/') ||
-                    manualMergePaths.some(p => {
-                      const prev = f.previous_filename || '';
-                      return p.endsWith('/') ? f.filename.startsWith(p) || prev.startsWith(p) : f.filename === p || prev === p;
-                    })
-                  );
-                  if (touchesProtected) return null;
-                  // P2 #4: Require passing PR CI (ci.run) so pull_request-only checks ALWAYS run before staging!
-                  const ci = await getLatestPassingCiRun(pr);
-                  if (!ci.run || ci.failed || ci.unmatched.length > 0) return null;
-                  const comments = await listPrComments(pr.number);
-                  if (batchModule?.hasBatchFailureMarker?.(comments, pr.head.sha, targetBase, trustedActors)) return null;
-                  if (batchModule?.hasBatchInterruptedMarker?.(comments, pr.head.sha, targetBase, baseSha, trustedActors)) return null;
-                  const pendingUpdate = currentBaseUpdateRequest(comments);
-                  if (pendingUpdate && pendingUpdate.commit_sha === pr.head.sha) return null;
-                  const rev = evaluateReviewComments(comments, { headSha: pr.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, core });
-                  if (!rev.ok) return null;
-                  if (await getUnresolvedThreadCount(pr.number) > 0) return null;
-                  return { number: pr.number, title: pr.title, headSha: pr.head.sha, changedFiles, comments, matchedReviews: rev.matchedReviews };
-                };
                 const batchCandidates = [];
                 for (const pullNumber of prNumbers) {
-                  const cand = await inspectForBatch(pullNumber);
+                  const cand = await inspectForBatch(pullNumber, { allowReviewDispatch: true });
                   if (cand) batchCandidates.push(cand);
                 }
                 const batchResult = await batchModule.processBorsBatch({
@@ -2414,6 +2487,39 @@ jobs:
                     prCommentsCache.delete(pullNumber);
                     const cand = await inspectForBatch(pullNumber);
                     return cand && cand.headSha === expectedHeadSha ? cand : null;
+                  },
+                  finalRevalidatePr: async (item) => {
+                    const [{ data: livePr }, freshComments, unresolvedCount] = await Promise.all([
+                      github.rest.pulls.get({ owner, repo, pull_number: item.number }),
+                      github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: item.number, per_page: 100 }),
+                      getUnresolvedThreadCount(item.number),
+                    ]);
+                    const labels = (livePr.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+                    if (
+                      livePr.state !== 'open' ||
+                      livePr.draft ||
+                      livePr.base?.ref !== targetBase ||
+                      livePr.head?.sha !== item.headSha ||
+                      !livePr.mergeable_state ||
+                      livePr.mergeable_state === 'unknown' ||
+                      livePr.mergeable_state === 'dirty' ||
+                      livePr.mergeable_state === 'blocked' ||
+                      labels.some(name => holdLabels.has(name))
+                    ) {
+                      return false;
+                    }
+                    if (batchModule?.hasBatchFailureMarker?.(freshComments, item.headSha, targetBase, trustedActors)) return false;
+                    if (batchModule?.hasBatchInterruptedMarker?.(freshComments, item.headSha, targetBase, baseSha, trustedActors)) return false;
+                    const pendingUpdate = currentBaseUpdateRequest(freshComments);
+                    if (pendingUpdate && pendingUpdate.commit_sha === item.headSha) return false;
+                    const rev = evaluateReviewComments(freshComments, {
+                      headSha: item.headSha,
+                      baseRef: targetBase,
+                      agentReviewer,
+                      codexReviewer,
+                      core,
+                    });
+                    return Boolean(rev.ok && unresolvedCount === 0);
                   },
                 });
                 if (batchResult?.handled) return;
@@ -2610,11 +2716,16 @@ jobs:
                     continue;
                   }
 
-                  // On oversized fallback, protected-branch fast-forward rejection of a multi-PR batch, or
-                  // known fast-forward block on this base SHA, require cryptographically verified exact-base
-                  // PR CI against targetBase@baseSha AFTER resolving mergeability so dirty/conflicting PRs
-                  // never dispatch doomed branch updates.
-                  if (requireExactBaseCi && passingCi) {
+                  // On oversized PRs (>= 280 files, which cannot enter Bors batching), protected-branch
+                  // fast-forward rejection of a multi-PR batch, or known fast-forward block on this base SHA,
+                  // require cryptographically verified exact-base PR CI against targetBase@baseSha AFTER
+                  // resolving mergeability so dirty/conflicting PRs never dispatch doomed branch updates.
+                  const needsExactBase = requireExactBaseCi || (batchMerge && changedFiles.length >= 280);
+                  if (needsExactBase && passingCi) {
+                    if (merged.length > 0) {
+                      core.info(`Deferring PR #${pr.number} until next run: target base already moved during this run and exact-base certification is required.`);
+                      continue;
+                    }
                     if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
                       core.info(`Deferring PR #${pr.number} from fallback merge: mergeability is still unknown.`);
                       continue;
@@ -2731,7 +2842,7 @@ jobs:
                   } catch (error) {
                     core.warning(`Could not record the gate comment on PR #${pr.number}: ${error.message}`);
                   }
-                  if (merged.length >= maxMergesThisRun) break;
+                  if (needsExactBase || merged.length >= maxMergesThisRun) break;
                 }
               } catch (error) {
                 loopError = error;

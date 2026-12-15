@@ -199,7 +199,7 @@ test('Bors staging enforces failure markers on revalidation, pre-dispatch diff c
     .split(/\r?\n/).map(line => line.replace(/^ {12}/, '')).join('\n');
   const scriptWithoutCall = source.replace(/\nawait runAutoMerge\([\s\S]*$/, '\nmodule.exports = { runAutoMerge, processBorsBatch, hasBatchFailureMarker, hasBatchInterruptedMarker };');
   const mod = { exports: {} };
-  vm.runInNewContext(scriptWithoutCall, { module: mod, exports: mod.exports, process: { env: {} }, console, setTimeout, clearTimeout, Date, Math, JSON, RegExp, Set, Map, Array, Object, Error, Number, String, Boolean, Promise });
+  vm.runInNewContext(scriptWithoutCall, { module: mod, exports: mod.exports, process: { env: {} }, Date, Math, JSON, RegExp, Set, Map, Array, Object, Error, Number, String, Boolean, Promise });
   const { runAutoMerge, processBorsBatch, hasBatchInterruptedMarker } = mod.exports;
 
   const SHA_BASE = '1'.repeat(40);
@@ -251,6 +251,14 @@ test('Bors staging enforces failure markers on revalidation, pre-dispatch diff c
           createRef: async ({ ref, sha }) => { refs.set(ref.replace(/^refs\//, ''), sha); return { data: { object: { sha } } }; },
           deleteRef: async ({ ref }) => { refs.delete(ref); },
         },
+        pulls: {
+          get: async ({ pull_number }) => ({ data: {
+            number: pull_number, title: pull_number === 10 ? 'A' : 'B', state: 'open', draft: false,
+            base: { ref: base, sha: refs.get(`heads/${base}`) },
+            head: { sha: pull_number === 10 ? SHA_H1 : SHA_H2, repo: { full_name: 'sachamm/test-repo' } },
+            user: { login: 'sachamm' }, labels: [], changed_files: 1, mergeable_state: 'clean',
+          } }),
+        },
         actions: { createWorkflowDispatch: async (args) => { dispatches.push(args); } },
         issues: {
           createComment: async ({ issue_number, body }) => {
@@ -298,6 +306,17 @@ test('Bors staging enforces failure markers on revalidation, pre-dispatch diff c
     return { github, refs, runs, commentsByPr, dispatches, prA, prB, runBatch,
       setCompare: (fn) => { compareOverride = fn; }, setFailDelete: (v) => { failDelete = v; } };
   };
+
+  // 0. Successful multi-PR batch promotion refreshes live pulls.get metadata and lands via atomic updateRefs
+  const eLand = makeBatchEnv();
+  const sLand = await eLand.runBatch();
+  assert.equal(sLand.action, 'started_batch');
+  eLand.runs.push({ id: 100, path: `.github/workflows/${ciFile}`, head_sha: sLand.built.stagingSha, head_branch: 'auto-merge/staging', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', html_url: 'https://example.invalid/land' });
+  const landedMulti = await eLand.runBatch();
+  assert.equal(landedMulti.action, 'landed');
+  assert.deepEqual([...landedMulti.landedPrs], [10, 11]);
+  assert.equal(eLand.refs.get(`heads/${base}`), sLand.built.stagingSha);
+  assert.equal(eLand.refs.has('heads/auto-merge/staging'), false);
 
   // 1. Failure marker enforced during final revalidation after cleanup failure + CI rerun
   const e1 = makeBatchEnv();
@@ -422,11 +441,75 @@ test('Bors staging enforces failure markers on revalidation, pre-dispatch diff c
   const eFf = makeBatchEnv();
   const sFf = await eFf.runBatch();
   eFf.runs.push({ id: 9, path: `.github/workflows/${ciFile}`, head_sha: sFf.built.stagingSha, head_branch: 'auto-merge/staging', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', html_url: 'https://example.invalid/ff' });
-  eFf.github.rest.git.updateRef = async () => { const e = new Error('Protected'); e.status = 422; throw e; };
+  const origFfGraphql = eFf.github.graphql;
+  eFf.github.graphql = async (q, vars) => {
+    if (q.includes('updateRefs(') && vars.refName === `refs/heads/${base}`) {
+      const e = new Error('Protected branch cannot be updated'); e.status = 422; throw e;
+    }
+    return origFfGraphql(q, vars);
+  };
   assert.equal((await eFf.runBatch()).fastForwardRejected, true);
   const prNew1 = { number: 20, title: 'C', headSha: '5'.repeat(40), comments: [], matchedReviews: [], changedFiles: [{ filename: 'src/c.js' }] };
   const prNew2 = { number: 21, title: 'D', headSha: '6'.repeat(40), comments: [], matchedReviews: [], changedFiles: [{ filename: 'src/d.js' }] };
   const afterFf = await eFf.runBatch({ batchCandidates: [prNew1, prNew2], totalOpenPrCount: 2 });
   assert.equal(afterFf.handled, false);
   assert.equal(afterFf.fastForwardBlockedOnBase, true);
+
+  // 7. Tree-equivalence certification verifies exact tested merge tree, parents, and newest CI run
+  const M_SHA = 'a1'.repeat(20);
+  const T_SHA = 'b2'.repeat(20);
+  const BAD_T = 'c3'.repeat(20);
+  const NEW_M = 'd4'.repeat(20);
+  const runTreeCase = async ({ testedTree = T_SHA, testedParents = [SHA_OLD, SHA_H1], extraRuns = [] } = {}) => {
+    const mergedTree = [];
+    const tRuns = [
+      { id: 1, path: `.github/workflows/${ciFile}`, event: 'push', head_sha: SHA_BASE, head_branch: base, status: 'in_progress', conclusion: null, created_at: '2026-12-08T00:00:00Z' },
+      { id: 2, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H1, display_title: `PR #9 ${SHA_H1} -> ${base}@${SHA_OLD} merge:${M_SHA}`, status: 'completed', conclusion: 'success', created_at: '2026-12-08T00:10:00Z', html_url: 'https://example.invalid/ci9' },
+      { id: 3, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H2, display_title: `PR #10 ${SHA_H2} -> ${base}@${SHA_BASE}`, status: 'completed', conclusion: 'success', created_at: '2026-12-08T00:20:00Z', html_url: 'https://example.invalid/ci10' },
+      ...extraRuns,
+    ];
+    const tGithub = {
+      rest: {
+        repos: {
+          getBranch: async () => ({ data: { commit: { sha: SHA_BASE }, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'everyone', contexts: ['Repository CI', 'agent-review'] } } } }),
+          listCommitStatusesForRef: async () => ({ data: [{ state: 'success', context: 'auto-merge/tree-verified', description: `tree:${T_SHA} merge:${M_SHA} PR #9`, target_url: 'https://example.invalid/ci9', creator: { login: 'github-actions[bot]' } }] }),
+        },
+        git: {
+          getCommit: async ({ commit_sha }) => ({
+            data: commit_sha === M_SHA
+              ? { parents: testedParents.map(sha => ({ sha })), tree: { sha: testedTree } }
+              : { parents: [{ sha: SHA_OLD }, { sha: SHA_H1 }], tree: { sha: T_SHA } },
+          }),
+        },
+        pulls: {
+          list() {}, listFiles() {},
+          get: async () => ({ data: { number: 10, title: 'T', state: 'open', draft: false, base: { ref: base, sha: SHA_BASE }, head: { sha: SHA_H2, repo: { full_name: 'sachamm/test-repo' } }, user: { login: 'sachamm' }, labels: [], changed_files: 1, mergeable_state: 'clean' } }),
+          merge: async (args) => { mergedTree.push(args.pull_number); return { data: { merged: true, sha: '9'.repeat(40) } }; },
+        },
+        actions: { listWorkflowRunsForRepo() {}, createWorkflowDispatch: async () => {} },
+        issues: { listComments() {}, createComment: async () => ({ data: {} }) },
+      },
+      paginate: async (method, args) => {
+        if (method === tGithub.rest.pulls.list) return [{ number: 10 }];
+        if (method === tGithub.rest.pulls.listFiles) return [{ filename: 'src/ok.js' }];
+        if (method === tGithub.rest.actions.listWorkflowRunsForRepo) return tRuns.filter(r => r.head_sha === args.head_sha && (!args.event || r.event === args.event));
+        if (method === tGithub.rest.issues.listComments) return [{ id: 1, created_at: '2026-12-08T00:00:00Z', updated_at: '2026-12-08T00:00:00Z', user: { login: 'reviewer[bot]' }, html_url: 'https://example.invalid/r', body: `<!-- agent-review-state:v1 ${JSON.stringify({ commit_sha: SHA_H2, base_ref: base, base_sha: SHA_BASE, status: 'completed', has_unresolved_findings: false })} -->` }];
+        return [];
+      },
+      graphql: async () => ({ repository: { pullRequest: { reviewThreads: { nodes: [], pageInfo: { hasNextPage: false } } } } }),
+    };
+    await runAutoMerge({
+      github: tGithub,
+      context: { repo: { owner: 'sachamm', repo: 'test-repo' }, eventName: 'workflow_dispatch', payload: { inputs: {} } },
+      core: { info: () => {}, warning: () => {} },
+      targetBase: base, ciWorkflowName: 'CI', ciWorkflowFile: ciFile, agentReviewer: 'reviewer[bot]', dispatchToken: 'tok',
+      batchMerge: false,
+      fetchImpl: async () => ({ ok: true, status: 204 }),
+    });
+    return mergedTree;
+  };
+  assert.deepEqual(await runTreeCase({ testedTree: BAD_T }), []);
+  assert.deepEqual(await runTreeCase({ testedParents: ['7'.repeat(40), SHA_H1] }), []);
+  assert.deepEqual(await runTreeCase({ extraRuns: [{ id: 4, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H1, display_title: `PR #9 ${SHA_H1} -> ${base}@${SHA_OLD} merge:${NEW_M}`, status: 'completed', conclusion: 'failure', created_at: '2026-12-08T00:15:00Z', html_url: 'https://example.invalid/ci9b' }] }), []);
+  assert.deepEqual(await runTreeCase(), [10]);
 });
