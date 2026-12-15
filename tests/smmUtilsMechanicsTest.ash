@@ -1604,6 +1604,9 @@ void main() {
 	smmExternalSave(""); smmExternalFileOverride="";
 	check(isHalloweenOn("","20261031") && isHalloweenOn("Halloween","20261030") && !isHalloweenOn("","20261030") && !isHalloweenOn("","20310310"),"Halloween is the KoL day's October 31 or KoL's own holiday, and no other date");
 	testNativePropertyPoolParsing();
+	check(smmMuseumScarceTarget(111,100)==152 && smmMuseumScarceTarget(13,2)==13 && smmMuseumScarceTarget(11,0)==11 && smmMuseumScarceTarget(-1,50)==-1
+		&& smmMuseumScarceTarget(1001,1000)==1502,"an untradeable, uncraftable item is kept until first place plus 50% (never below the usual #1 target)");
+	check(smmMuseumScarce($item[Arr, M80]) && !smmMuseumScarce($item[gas can]) && !smmMuseumScarce($item[none]),"scarce means untradeable with no recipe");
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);
 }
