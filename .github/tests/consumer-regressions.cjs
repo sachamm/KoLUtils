@@ -133,7 +133,7 @@ test('consumer CI supports explicit integration dispatch', () => {
 test('every CI checkout proves it tested the immutable head snapshot', () => {
   const snapshotSteps = [...ciWorkflow.matchAll(/ {6}- name: Verify PR CI snapshot\n[\s\S]*? {10}script: \|\n([\s\S]*?)(?=\n {6}-|\n {2}\S|$)/g)];
   assert.ok(snapshotSteps.length > 0);
-  assert.equal(snapshotSteps.length, [...ciWorkflow.matchAll(/uses: actions\/checkout@/g)].length);
+  assert.equal(snapshotSteps.length, [...ciWorkflow.matchAll(/uses:\s*['"]?actions\/checkout@/g)].length);
   for (const step of snapshotSteps) {
     const source = step[1].split('\n').map(line => line.replace(/^ {12}/, '')).join('\n');
     const execute = ({ parents = ['aaaa', 'bbbb'], checkedOut = 'merge', message = 'fixture' } = {}) => vm.runInNewContext(source, {
@@ -195,7 +195,74 @@ test('branch update requests are leased and skip dirty PRs', async () => {
 
 test('authority guard blocks GitHub Actions merge job when local coordinator owns merges', () => {
   assert.match(workflow, /vars\.AGENT_MERGE_AUTHORITY != 'coordinator'/);
-  assert.match(ciWorkflow, /merge:\{4\}/);
+  assert.ok(ciWorkflow.includes("format('PR #{0} {1} -> {2}@{3} merge:{4}', github.event.pull_request.number, github.event.pull_request.head.sha, github.event.pull_request.base.ref, github.event.pull_request.base.sha, github.sha)"));
+  // Structurally inspect every step block in ciWorkflow so quoted uses, reordered with/uses,
+  // and inline flow mappings (including ${{ ... }}) cannot hide a non-default checkout ref.
+  const extractFlowRef = (line) => {
+    const start = line.search(/\bwith\s*:\s*\{/);
+    if (start < 0) return null;
+    const open = line.indexOf('{', start);
+    let depth = 0, quote = null, body = '';
+    for (let k = open; k < line.length; k++) {
+      const ch = line[k];
+      if (quote) {
+        if (ch === '\\' && quote === '"') { body += ch + (line[++k] || ''); continue; }
+        if (ch === quote) quote = null;
+      } else if (ch === '\'' || ch === '"') {
+        quote = ch;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) { body = line.slice(open + 1, k); break; }
+      }
+    }
+    const parts = [];
+    let part = '';
+    depth = 0; quote = null;
+    for (let k = 0; k < body.length; k++) {
+      const ch = body[k];
+      if (quote) {
+        if (ch === '\\' && quote === '"') { part += ch + (body[++k] || ''); continue; }
+        if (ch === quote) quote = null;
+      } else if (ch === '\'' || ch === '"') {
+        quote = ch;
+      } else if (ch === '{' || ch === '[') {
+        depth++;
+      } else if (ch === '}' || ch === ']') {
+        depth--;
+      } else if (ch === ',' && depth === 0) {
+        parts.push(part); part = ''; continue;
+      }
+      part += ch;
+    }
+    if (part.trim()) parts.push(part);
+    for (const entry of parts) {
+      const rm = entry.match(/^\s*['"]?ref['"]?\s*:\s*(.+?)\s*$/);
+      if (rm) return rm[1].replace(/\s+#.*$/, '').trim();
+    }
+    return null;
+  };
+  const ciLines = ciWorkflow.split(/\r?\n/);
+  for (let i = 0; i < ciLines.length; i++) {
+    const stepStart = ciLines[i].match(/^(\s*)-\s+/);
+    if (!stepStart) continue;
+    const stepIndent = stepStart[1].length;
+    const block = [ciLines[i]];
+    for (let j = i + 1; j < ciLines.length; j++) {
+      if (!ciLines[j].trim()) continue;
+      if (ciLines[j].match(/^(\s*)/)[1].length <= stepIndent) break;
+      block.push(ciLines[j]);
+    }
+    if (!block.some(l => /(?:^|\s)uses\s*:\s*['"]?actions\/checkout@/.test(l))) continue;
+    for (const line of block) {
+      const stripped = line.replace(/\s+#.*$/, '');
+      const flowRef = extractFlowRef(stripped);
+      const blockRef = stripped.match(/^\s*['"]?ref['"]?\s*:\s*(.+?)\s*$/)?.[1]?.trim();
+      const refVal = flowRef ?? blockRef;
+      if (refVal) assert.match(refVal, /^['"]?\$\{\{\s*github\.sha\s*\}\}['"]?$/);
+    }
+  }
 });
 
 test('tree-equivalence certification, pre-merge base movement, and pending integration CI failure abort merges', async () => {
@@ -308,14 +375,25 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
   assert.deepEqual(okCert.merged, [10, 11]);
   assert.equal(okCert.createdStatuses.length, 1);
   assert.equal(okCert.createdStatuses[0].context, 'auto-merge/tree-verified');
-  const treeMismatch = await runTreeCase({ landedTreeOverride: BAD_T });
+  const treeMismatch = await runTreeCase({ landedTreeOverride: BAD_T, prNumbers: [10, 11] });
   assert.deepEqual(treeMismatch.merged, [10]);
   assert.equal(treeMismatch.createdStatuses.length, 0);
   const parentRace = await runTreeCase({ landedParentOverride: '7'.repeat(40), prNumbers: [10, 11] });
   assert.deepEqual(parentRace.merged, [10]);
   assert.equal(parentRace.createdStatuses.length, 0);
 
-  // Parallel review dispatch while PR CI is pending: dispatches once, respects lease dedup, suppresses after CI failure
+  // Overlapping integration rerun (run_attempt: 2 in_progress) is not masked by a newer dispatch (in_progress OR completed success)
+  for (const newerStatus of [{ status: 'in_progress', conclusion: null }, { status: 'completed', conclusion: 'success' }]) {
+    const overlappingTip = await runTreeCase({
+      extraRuns: [
+        { id: 90, path: `.github/workflows/${ciFile}`, event: 'push', head_sha: SHA_BASE, head_branch: base, status: 'in_progress', conclusion: null, run_attempt: 2, created_at: '2026-12-08T00:00:00Z' },
+        { id: 91, path: `.github/workflows/${ciFile}`, event: 'workflow_dispatch', head_sha: SHA_BASE, head_branch: base, ...newerStatus, run_attempt: 1, created_at: '2026-12-08T00:05:00Z' },
+      ],
+    });
+    assert.deepEqual(overlappingTip.merged, []);
+  }
+
+  // Parallel review dispatch while PR CI is pending: dispatches once, respects lease dedup, suppresses after CI failure or unknown->dirty
   const pendingRuns = [defaultRuns()[0], { ...defaultRuns()[1], status: 'in_progress', conclusion: null }];
   const parallelFirst = await evaluateDetailed([], { runs: pendingRuns });
   assert.equal(parallelFirst.merged.length, 0);
@@ -327,6 +405,8 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
   const failedRuns = [defaultRuns()[0], { ...defaultRuns()[1], status: 'completed', conclusion: 'failure' }];
   const parallelFailed = await evaluateDetailed([], { runs: failedRuns });
   assert.equal(parallelFailed.hubDispatches.length, 0);
+  const unknownNoCi = await evaluateDetailed([], { pr: { mergeable_state: 'unknown' }, runs: [defaultRuns()[0]] });
+  assert.equal(unknownNoCi.hubDispatches.length, 0);
 
   // Existing trusted batch failure/suspect/interrupted markers remain enforced even with batchMerge: false
   for (const marker of [

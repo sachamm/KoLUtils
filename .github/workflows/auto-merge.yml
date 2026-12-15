@@ -410,8 +410,7 @@ jobs:
                       isCiWorkflow(run) && run.head_sha === ancestorSha && run.head_branch === targetBase &&
                       ['push', 'workflow_dispatch'].includes(run.event)
                     );
-                    const latestAnc = latestRun(ancRuns);
-                    if (latestAnc && latestAnc.status !== 'completed' && Number(latestAnc.run_attempt || 1) > 1) {
+                    if (ancRuns.some(run => run.status !== 'completed' && Number(run.run_attempt || 1) > 1)) {
                       core.info(`Integration CI rerun in progress on ancestor ${targetBase}@${ancestorSha}; waiting for completion.`);
                       return false;
                     }
@@ -465,13 +464,13 @@ jobs:
                   core.info(`Stopping: integration CI failed/cancelled on ${targetBase}@${sha}; a successful rerun on ${targetBase} is required.`);
                   return false;
                 }
+                if (targetRuns.some(run => run.status !== 'completed' && Number(run.run_attempt || 1) > 1)) {
+                  core.info(`Stopping: an integration CI rerun is in progress on ${targetBase}@${sha}; awaiting completion.`);
+                  return false;
+                }
                 const latestTarget = latestRun(targetRuns);
                 if (latestTarget && latestTarget.status === 'completed' && latestTarget.conclusion === 'success') {
                   return true;
-                }
-                if (latestTarget && latestTarget.status !== 'completed' && Number(latestTarget.run_attempt || 1) > 1) {
-                  core.info(`Stopping: integration CI rerun (attempt ${latestTarget.run_attempt}) is in progress on ${targetBase}@${sha}; awaiting completion.`);
-                  return false;
                 }
                 const latestStaging = latestRun(stagingRuns);
                 if (latestStaging && latestStaging.status === 'completed' && latestStaging.conclusion === 'success') {
@@ -844,7 +843,16 @@ jobs:
                 const pendingUpdate = currentBaseUpdateRequest(comments);
                 if (pendingUpdate && pendingUpdate.commit_sha === pr.head.sha) return null;
                 const rev = evaluateReviewComments(comments, { headSha: pr.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, core });
-                if (allowReviewDispatch && !rev.ok && rev.needsLocalReview && !ci.failed && ci.unmatched.length === 0) {
+                if (
+                  allowReviewDispatch &&
+                  !rev.ok &&
+                  rev.needsLocalReview &&
+                  !ci.failed &&
+                  ci.unmatched.length === 0 &&
+                  pr.mergeable_state &&
+                  pr.mergeable_state !== 'unknown' &&
+                  pr.mergeable_state !== 'dirty'
+                ) {
                   await requestLocalReview(pr.number, pr.head.sha, comments, rev.codexRefreshChannels || []);
                 }
                 if (reviewOnly) return null;
@@ -1096,9 +1104,40 @@ jobs:
                         !reviewEval.ok &&
                         reviewEval.needsLocalReview &&
                         !ciResult.failed &&
-                        pr.mergeable_state !== 'dirty' &&
                         (!pendingUpdate || pendingUpdate.commit_sha !== headSha)
                       ) {
+                        if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
+                          pr = await resolvePrWithMergeability(github, {
+                            owner,
+                            repo,
+                            pullNumber: pr.number,
+                            initialPr: pr,
+                            sleepImpl,
+                          });
+                          const resolvedLabels = (pr.labels || []).map(l => (typeof l === 'string' ? l : l.name));
+                          if (
+                            pr.state !== 'open' ||
+                            pr.draft ||
+                            pr.base?.ref !== targetBase ||
+                            pr.head?.sha !== headSha ||
+                            resolvedLabels.some(name => holdLabels.has(name))
+                          ) {
+                            continue;
+                          }
+                        }
+                        if (pr.mergeable_state === 'dirty') {
+                          core.info(`Skipping PR #${pr.number}: has merge conflicts and requires manual resolution.`);
+                          await notifyMergeConflict(pr.number, headSha, getComments);
+                          continue;
+                        }
+                        if (pr.mergeable_state === 'behind') {
+                          await requestBranchUpdate(pr.number, headSha, getComments);
+                          continue;
+                        }
+                        if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
+                          core.info(`Deferring parallel review for PR #${pr.number}: mergeability is still unknown.`);
+                          continue;
+                        }
                         await requestLocalReview(pr.number, headSha, comments, reviewEval.codexRefreshChannels || []);
                       }
                     }
@@ -1215,7 +1254,7 @@ jobs:
                     continue;
                   }
                   if (finalPr.mergeable_state === 'behind') {
-                    await requestBranchUpdate(pr.number, headSha, getComments);
+                    await requestBranchUpdate(pr.number, headSha, async () => finalComments);
                     continue;
                   }
                   const { data: finalBase } = await github.rest.repos.getBranch({ owner, repo, branch: targetBase });
@@ -1250,24 +1289,31 @@ jobs:
                       const landedParents = (landedCommit.parents || []).map(p => p.sha);
                       if (landedParents.length >= 1 && landedParents[0] === mergedOnto) {
                         landedParentVerified = true;
-                        if (
-                          testedTreeInfo &&
-                          github.rest.repos?.createCommitStatus &&
-                          landedParents.length === 2 &&
-                          landedParents[1] === headSha &&
-                          landedCommit.tree?.sha === testedTreeInfo.testedTreeSha
-                        ) {
-                          try {
-                            await github.rest.repos.createCommitStatus({
-                              owner,
-                              repo,
-                              sha: mergeSha,
-                              state: 'success',
-                              context: 'auto-merge/tree-verified',
-                              description: `tree:${testedTreeInfo.testedTreeSha} merge:${testedTreeInfo.testedMergeSha} PR #${pr.number}`,
-                              target_url: passingCi.html_url,
-                            });
-                          } catch {}
+                        if (testedTreeInfo) {
+                          if (
+                            landedParents.length === 2 &&
+                            landedParents[1] === headSha &&
+                            landedCommit.tree?.sha === testedTreeInfo.testedTreeSha
+                          ) {
+                            if (github.rest.repos?.createCommitStatus) {
+                              try {
+                                await github.rest.repos.createCommitStatus({
+                                  owner,
+                                  repo,
+                                  sha: mergeSha,
+                                  state: 'success',
+                                  context: 'auto-merge/tree-verified',
+                                  description: `tree:${testedTreeInfo.testedTreeSha} merge:${testedTreeInfo.testedMergeSha} PR #${pr.number}`,
+                                  target_url: passingCi.html_url,
+                                });
+                              } catch (statusError) {
+                                core.warning(`Could not record auto-merge/tree-verified status on ${mergeSha}: ${statusError.message}`);
+                              }
+                            }
+                          } else {
+                            landedParentVerified = false;
+                            core.warning(`PR #${pr.number} landed tree ${landedCommit.tree?.sha || 'unknown'} differed from tested merge tree ${testedTreeInfo.testedTreeSha}; stopping merge loop until integration CI validates ${mergeSha}.`);
+                          }
                         }
                       } else {
                         core.warning(`PR #${pr.number} landed onto ${landedParents[0] || 'unknown parent'} instead of expected ${mergedOnto}; stopping merge loop until integration CI validates ${mergeSha}.`);
