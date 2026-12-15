@@ -187,6 +187,10 @@ test('branch update requests are leased and skip dirty PRs', async () => {
   const dirty = await evaluateDetailed([], { pr: { mergeable_state: 'dirty' } });
   assert.equal(dirty.hubDispatches.length, 0);
   assert.equal(dirty.merged.length, 0);
+
+  const dirtyNoCi = await evaluateDetailed([], { pr: { mergeable_state: 'dirty' }, runs: [defaultRuns()[0]] });
+  assert.equal(dirtyNoCi.hubDispatches.length, 0);
+  assert.equal(dirtyNoCi.merged.length, 0);
 });
 
 test('authority guard blocks GitHub Actions merge job when local coordinator owns merges', () => {
@@ -197,10 +201,10 @@ test('authority guard blocks GitHub Actions merge job when local coordinator own
 test('Bors staging enforces failure markers on revalidation, pre-dispatch diff checks, interrupted retry limits, oversized exact-base CI, batch cap=1, and suspect review dispatch', async () => {
   const source = workflow.split(/ {10}script: \|\r?\n/)[1]
     .split(/\r?\n/).map(line => line.replace(/^ {12}/, '')).join('\n');
-  const scriptWithoutCall = source.replace(/\nawait runAutoMerge\([\s\S]*$/, '\nmodule.exports = { runAutoMerge, processBorsBatch, hasBatchFailureMarker, hasBatchInterruptedMarker };');
+  const scriptWithoutCall = source.replace(/\nawait runAutoMerge\([\s\S]*$/, '\nmodule.exports = { runAutoMerge, processBorsBatch, parseBatchManifest, hasBatchFailureMarker, hasBatchSuspectMarker, hasBatchInterruptedMarker };');
   const mod = { exports: {} };
   vm.runInNewContext(scriptWithoutCall, { module: mod, exports: mod.exports, process: { env: {} }, Date, Math, JSON, RegExp, Set, Map, Array, Object, Error, Number, String, Boolean, Promise });
-  const { runAutoMerge, processBorsBatch, hasBatchInterruptedMarker } = mod.exports;
+  const { runAutoMerge, processBorsBatch, parseBatchManifest, hasBatchFailureMarker, hasBatchSuspectMarker, hasBatchInterruptedMarker } = mod.exports;
 
   const SHA_BASE = '1'.repeat(40);
   const SHA_H1 = '2'.repeat(40);
@@ -241,9 +245,12 @@ test('Bors staging enforces failure markers on revalidation, pre-dispatch diff c
             statuses.set(sha, list);
           },
           listCommitStatusesForRef: async ({ ref }) => ({ data: statuses.get(ref) || [] }),
-          compareCommits: async (args) => compareOverride
-            ? compareOverride(args)
-            : { data: { status: 'ahead', files: [{ filename: 'src/a.js' }, { filename: 'src/b.js' }].slice(0, commits.get(args.head)?.message?.includes('"number":11') ? 2 : 1) } },
+          compareCommits: async (args) => {
+            if (compareOverride) return compareOverride(args);
+            const m = parseBatchManifest(commits.get(args.head)?.message);
+            const files = (m?.prs || []).map(p => ({ filename: p.number === 10 ? 'src/a.js' : 'src/b.js' }));
+            return { data: { status: 'ahead', files } };
+          },
         },
         git: {
           getCommit: async ({ commit_sha }) => ({ data: commits.get(commit_sha) }),
@@ -317,6 +324,27 @@ test('Bors staging enforces failure markers on revalidation, pre-dispatch diff c
   assert.deepEqual([...landedMulti.landedPrs], [10, 11]);
   assert.equal(eLand.refs.get(`heads/${base}`), sLand.built.stagingSha);
   assert.equal(eLand.refs.has('heads/auto-merge/staging'), false);
+
+  // 0b. End-to-end bisection: [10, 11] fails -> marks both suspects -> bisects to [10] -> [10] lands -> pending [11] fails and is isolated
+  const eBisect = makeBatchEnv();
+  const sb0 = await eBisect.runBatch();
+  eBisect.runs.push({ id: 101, path: `.github/workflows/${ciFile}`, head_sha: sb0.built.stagingSha, head_branch: 'auto-merge/staging', event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', html_url: 'https://example.invalid/f0' });
+  const sb1 = await eBisect.runBatch();
+  assert.equal(sb1.action, 'bisected');
+  assert.deepEqual([...sb1.built.prs.map(p => p.number)], [10]);
+  assert.equal(hasBatchSuspectMarker(eBisect.commentsByPr.get(10), SHA_H1, base, new Set(['github-actions[bot]'])), true);
+  assert.equal(hasBatchSuspectMarker(eBisect.commentsByPr.get(11), SHA_H2, base, new Set(['github-actions[bot]'])), true);
+  eBisect.runs.push({ id: 102, path: `.github/workflows/${ciFile}`, head_sha: sb1.built.stagingSha, head_branch: 'auto-merge/staging', event: 'workflow_dispatch', status: 'completed', conclusion: 'success', html_url: 'https://example.invalid/s1' });
+  const sbLand10 = await eBisect.runBatch();
+  assert.equal(sbLand10.action, 'landed');
+  assert.deepEqual([...sbLand10.landedPrs], [10]);
+  assert.equal(eBisect.refs.get(`heads/${base}`), sb1.built.stagingSha);
+  assert.ok(sbLand10.nextBatch?.stagingSha);
+  eBisect.runs.push({ id: 103, path: `.github/workflows/${ciFile}`, head_sha: sbLand10.nextBatch.stagingSha, head_branch: 'auto-merge/staging', event: 'workflow_dispatch', status: 'completed', conclusion: 'failure', html_url: 'https://example.invalid/f11' });
+  const sbIso11 = await eBisect.runBatch({ batchCandidates: [eBisect.prB()], totalOpenPrCount: 1 });
+  assert.equal(sbIso11.action, 'isolated_failure');
+  assert.equal(sbIso11.culprit, 11);
+  assert.equal(hasBatchFailureMarker(eBisect.commentsByPr.get(11), SHA_H2, base, new Set(['github-actions[bot]'])), true);
 
   // 1. Failure marker enforced during final revalidation after cleanup failure + CI rerun
   const e1 = makeBatchEnv();
