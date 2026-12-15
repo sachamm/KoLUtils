@@ -37,6 +37,7 @@ function defaultRuns() {
 
 async function evaluateDetailed(comments = [cleanComment()], options = {}) {
   const merged = [], ciDispatches = [], hubDispatches = [], createdComments = [], logs = [];
+  const landedCommits = new Map();
   let currentBase = options.baseSha || BASE;
   const repo = 'test-repo';
   const pr = { number: 1, title: 'Test PR', state: 'open', draft: false, base: { ref: base, sha: currentBase },
@@ -51,15 +52,21 @@ async function evaluateDetailed(comments = [cleanComment()], options = {}) {
           enforcement_level: options.enforcement || 'everyone', contexts: ['Repository CI', 'agent-review'],
         } },
       } }) },
+      git: {
+        getCommit: async ({ commit_sha }) => ({ data: landedCommits.get(commit_sha) || { parents: [] } }),
+      },
       pulls: {
         listFiles() {}, get: async ({ pull_number }) => ({ data: { ...pr, number: pull_number,
           ...(options.draftPrs?.includes(pull_number) ? { draft: true } : {}) } }),
         list() {},
         merge: async args => {
           assert.equal(args.sha, HEAD);
+          const prevBase = currentBase;
+          const sha = merged.length === 0 ? MERGED : `${MERGED}-${merged.length + 1}`;
           merged.push(args.pull_number);
-          currentBase = MERGED;
-          return { data: { merged: true, sha: MERGED } };
+          landedCommits.set(sha, { parents: [{ sha: prevBase }, { sha: args.sha }] });
+          currentBase = sha;
+          return { data: { merged: true, sha } };
         },
       },
       actions: {

@@ -219,15 +219,25 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
     testedTree = T_SHA,
     testedParents = [SHA_OLD, SHA_H1],
     extraRuns = [],
+    ancestorConclusion = 'success',
     failIntegrationOnCommentRead = false,
     moveBaseOnCommentRead = false,
+    landedParentOverride = null,
+    landedTreeOverride = null,
+    prNumbers = [10],
   } = {}) => {
     const mergedTree = [];
+    const createdStatuses = [];
     let currentBase = SHA_BASE;
+    const M10_SHA = 'e5'.repeat(20);
+    const T10_SHA = 'f6'.repeat(20);
+    const LAND10_SHA = '9'.repeat(40);
     const tRuns = [
+      { id: 0, path: `.github/workflows/${ciFile}`, event: 'push', head_sha: SHA_OLD, head_branch: base, status: 'completed', conclusion: ancestorConclusion, created_at: '2026-12-07T23:00:00Z' },
       { id: 1, path: `.github/workflows/${ciFile}`, event: 'push', head_sha: SHA_BASE, head_branch: base, status: 'in_progress', conclusion: null, created_at: '2026-12-08T00:00:00Z' },
       { id: 2, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H1, display_title: `PR #9 ${SHA_H1} -> ${base}@${SHA_OLD} merge:${M_SHA}`, status: 'completed', conclusion: 'success', created_at: '2026-12-08T00:10:00Z', html_url: 'https://example.invalid/ci9' },
-      { id: 3, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H2, display_title: `PR #10 ${SHA_H2} -> ${base}@${SHA_BASE}`, status: 'completed', conclusion: 'success', created_at: '2026-12-08T00:20:00Z', html_url: 'https://example.invalid/ci10' },
+      { id: 3, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H2, display_title: `PR #10 ${SHA_H2} -> ${base}@${SHA_BASE} merge:${M10_SHA}`, status: 'completed', conclusion: 'success', created_at: '2026-12-08T00:20:00Z', html_url: 'https://example.invalid/ci10' },
+      { id: 5, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H2, display_title: `PR #11 ${SHA_H2} -> ${base}@${SHA_BASE}`, status: 'completed', conclusion: 'success', created_at: '2026-12-08T00:25:00Z', html_url: 'https://example.invalid/ci11' },
       ...extraRuns,
     ];
     let commentReads = 0;
@@ -236,30 +246,37 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
         repos: {
           getBranch: async () => ({ data: { commit: { sha: currentBase }, protected: true, protection: { enabled: true, required_status_checks: { enforcement_level: 'everyone', contexts: ['Repository CI', 'agent-review'] } } } }),
           listCommitStatusesForRef: async () => ({ data: [{ state: 'success', context: 'auto-merge/tree-verified', description: `tree:${T_SHA} merge:${M_SHA} PR #9`, target_url: 'https://example.invalid/ci9', creator: { login: 'github-actions[bot]' } }] }),
+          createCommitStatus: async (args) => { createdStatuses.push(args); },
         },
         git: {
-          getCommit: async ({ commit_sha }) => ({
-            data: commit_sha === M_SHA
-              ? { parents: testedParents.map(sha => ({ sha })), tree: { sha: testedTree } }
-              : { parents: [{ sha: SHA_OLD }, { sha: SHA_H1 }], tree: { sha: T_SHA } },
-          }),
+          getCommit: async ({ commit_sha }) => {
+            if (commit_sha === M_SHA) return { data: { parents: testedParents.map(sha => ({ sha })), tree: { sha: testedTree } } };
+            if (commit_sha === M10_SHA) return { data: { parents: [{ sha: SHA_BASE }, { sha: SHA_H2 }], tree: { sha: T10_SHA } } };
+            if (commit_sha === LAND10_SHA) return { data: { parents: [{ sha: landedParentOverride || SHA_BASE }, { sha: SHA_H2 }], tree: { sha: landedTreeOverride || T10_SHA } } };
+            return { data: { parents: [{ sha: SHA_OLD }, { sha: SHA_H1 }], tree: { sha: T_SHA } } };
+          },
         },
         pulls: {
           list() {}, listFiles() {},
-          get: async () => ({ data: { number: 10, title: 'T', state: 'open', draft: false, base: { ref: base, sha: SHA_BASE }, head: { sha: SHA_H2, repo: { full_name: 'sachamm/test-repo' } }, user: { login: 'sachamm' }, labels: [], changed_files: 1, mergeable_state: 'clean' } }),
-          merge: async (args) => { mergedTree.push(args.pull_number); return { data: { merged: true, sha: '9'.repeat(40) } }; },
+          get: async ({ pull_number }) => ({ data: { number: pull_number, title: 'T', state: 'open', draft: false, base: { ref: base, sha: currentBase }, head: { sha: SHA_H2, repo: { full_name: 'sachamm/test-repo' } }, user: { login: 'sachamm' }, labels: [], changed_files: 1, mergeable_state: 'clean' } }),
+          merge: async (args) => {
+            mergedTree.push(args.pull_number);
+            const sha = args.pull_number === 10 ? LAND10_SHA : '8'.repeat(40);
+            currentBase = sha;
+            return { data: { merged: true, sha } };
+          },
         },
         actions: { listWorkflowRunsForRepo() {}, createWorkflowDispatch: async () => {} },
         issues: { listComments() {}, createComment: async () => ({ data: {} }) },
       },
       paginate: async (method, args) => {
-        if (method === tGithub.rest.pulls.list) return [{ number: 10 }];
+        if (method === tGithub.rest.pulls.list) return prNumbers.map(number => ({ number }));
         if (method === tGithub.rest.pulls.listFiles) return [{ filename: 'src/ok.js' }];
         if (method === tGithub.rest.actions.listWorkflowRunsForRepo) return tRuns.filter(r => r.head_sha === args.head_sha && (!args.event || r.event === args.event));
         if (method === tGithub.rest.issues.listComments) {
           commentReads++;
           if (commentReads >= 2 && failIntegrationOnCommentRead) {
-            tRuns[0] = { ...tRuns[0], status: 'completed', conclusion: 'failure' };
+            tRuns[1] = { ...tRuns[1], status: 'completed', conclusion: 'failure' };
           }
           if (commentReads >= 2 && moveBaseOnCommentRead) {
             currentBase = '8'.repeat(40);
@@ -278,14 +295,38 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
       batchMerge: false,
       fetchImpl: async () => ({ ok: true, status: 204 }),
     });
-    return mergedTree;
+    return { merged: mergedTree, createdStatuses };
   };
-  assert.deepEqual(await runTreeCase({ testedTree: BAD_T }), []);
-  assert.deepEqual(await runTreeCase({ testedParents: ['7'.repeat(40), SHA_H1] }), []);
-  assert.deepEqual(await runTreeCase({ extraRuns: [{ id: 4, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H1, display_title: `PR #9 ${SHA_H1} -> ${base}@${SHA_OLD} merge:${NEW_M}`, status: 'completed', conclusion: 'failure', created_at: '2026-12-08T00:15:00Z', html_url: 'https://example.invalid/ci9b' }] }), []);
-  assert.deepEqual(await runTreeCase({ failIntegrationOnCommentRead: true }), []);
-  assert.deepEqual(await runTreeCase({ moveBaseOnCommentRead: true }), []);
-  assert.deepEqual(await runTreeCase(), [10]);
+  assert.deepEqual((await runTreeCase({ testedTree: BAD_T })).merged, []);
+  assert.deepEqual((await runTreeCase({ testedParents: ['7'.repeat(40), SHA_H1] })).merged, []);
+  assert.deepEqual((await runTreeCase({ ancestorConclusion: 'failure' })).merged, []);
+  assert.deepEqual((await runTreeCase({ extraRuns: [{ id: 4, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H1, display_title: `PR #9 ${SHA_H1} -> ${base}@${SHA_OLD} merge:${NEW_M}`, status: 'completed', conclusion: 'failure', created_at: '2026-12-08T00:15:00Z', html_url: 'https://example.invalid/ci9b' }] })).merged, []);
+  assert.deepEqual((await runTreeCase({ failIntegrationOnCommentRead: true })).merged, []);
+  assert.deepEqual((await runTreeCase({ moveBaseOnCommentRead: true })).merged, []);
+  // Certificate is published when landed tree & parents match, skipped on tree mismatch, and loop stops on parent mismatch
+  const okCert = await runTreeCase({ prNumbers: [10, 11] });
+  assert.deepEqual(okCert.merged, [10, 11]);
+  assert.equal(okCert.createdStatuses.length, 1);
+  assert.equal(okCert.createdStatuses[0].context, 'auto-merge/tree-verified');
+  const treeMismatch = await runTreeCase({ landedTreeOverride: BAD_T });
+  assert.deepEqual(treeMismatch.merged, [10]);
+  assert.equal(treeMismatch.createdStatuses.length, 0);
+  const parentRace = await runTreeCase({ landedParentOverride: '7'.repeat(40), prNumbers: [10, 11] });
+  assert.deepEqual(parentRace.merged, [10]);
+  assert.equal(parentRace.createdStatuses.length, 0);
+
+  // Parallel review dispatch while PR CI is pending: dispatches once, respects lease dedup, suppresses after CI failure
+  const pendingRuns = [defaultRuns()[0], { ...defaultRuns()[1], status: 'in_progress', conclusion: null }];
+  const parallelFirst = await evaluateDetailed([], { runs: pendingRuns });
+  assert.equal(parallelFirst.merged.length, 0);
+  assert.equal(parallelFirst.hubDispatches.length, 1);
+  assert.equal(parallelFirst.hubDispatches[0].event_type, 'review-pr');
+  const parallelLease = { user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString(), body: parallelFirst.createdComments[0].body };
+  const parallelDedup = await evaluateDetailed([parallelLease], { runs: pendingRuns });
+  assert.equal(parallelDedup.hubDispatches.length, 0);
+  const failedRuns = [defaultRuns()[0], { ...defaultRuns()[1], status: 'completed', conclusion: 'failure' }];
+  const parallelFailed = await evaluateDetailed([], { runs: failedRuns });
+  assert.equal(parallelFailed.hubDispatches.length, 0);
 
   // Existing trusted batch failure/suspect/interrupted markers remain enforced even with batchMerge: false
   for (const marker of [
