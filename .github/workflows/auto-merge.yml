@@ -29,6 +29,8 @@ permissions:
 
 jobs:
   auto-merge:
+    # Authority handoff drain procedure: set repo variable AGENT_MERGE_AUTHORITY=coordinator,
+    # wait for any in-flight 'auto-merge-<repo>' workflow runs to finish, then start the local coordinator.
     if: >-
       vars.AGENT_MERGE_AUTHORITY != 'coordinator' && (
       github.event_name == 'schedule' ||
@@ -175,6 +177,91 @@ jobs:
               });
             }
 
+            function hasBatchInterruptedMarker(comments, headSha, targetBase, baseSha, trustedActors = new Set(['github-actions[bot]'])) {
+              return (comments || []).some(comment => {
+                if (!trustedActors.has(comment.user?.login)) return false;
+                const match = comment.body?.match(/<!--\s*auto-merge-batch-interrupted:v1\s+(\{[\s\S]*?\})\s*-->/);
+                if (!match) return false;
+                try {
+                  const state = JSON.parse(match[1]);
+                  return state.commit_sha === headSha &&
+                    (!state.base_ref || !targetBase || state.base_ref === targetBase) &&
+                    state.base_sha === baseSha;
+                } catch {
+                  return false;
+                }
+              });
+            }
+
+            function formatFastForwardRejectedDescription(targetBase) {
+              return `ff-rejected:${targetBase}`;
+            }
+
+            async function isFastForwardRejectedOnBase({ github, owner, repo, targetBase, baseSha, trustedActors = new Set(['github-actions[bot]']) }) {
+              if (!github?.rest?.repos?.listCommitStatusesForRef || !baseSha) return false;
+              const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: baseSha, per_page: 50 });
+              const newest = latestTrustedStatus(statuses, 'auto-merge/ff-rejected', trustedActors);
+              return Boolean(newest && newest.state === 'success' && newest.description === formatFastForwardRejectedDescription(targetBase));
+            }
+
+            async function recordFastForwardRejected({ github, owner, repo, targetBase, baseSha, core }) {
+              if (!github?.rest?.repos?.createCommitStatus || !baseSha) {
+                return { ok: false, error: 'repos.createCommitStatus unavailable' };
+              }
+              try {
+                await github.rest.repos.createCommitStatus({
+                  owner,
+                  repo,
+                  sha: baseSha,
+                  state: 'success',
+                  context: 'auto-merge/ff-rejected',
+                  description: formatFastForwardRejectedDescription(targetBase),
+                });
+                return { ok: true };
+              } catch (err) {
+                core?.warning?.(`Could not record fast-forward rejection status on ${baseSha}: ${err.message}`);
+                return { ok: false, error: err.message };
+              }
+            }
+
+            async function recordBatchInterrupted({ github, owner, repo, targetBase, baseSha, stagingSha, prs, conclusion, trustedActors, batchCandidates = [], core }) {
+              if (!github?.rest?.issues?.createComment) {
+                return { ok: false, error: 'issues.createComment unavailable' };
+              }
+              const batchKey = (prs || []).map(p => `${p.number}:${p.head_sha}`).sort().join(',');
+              for (const item of (prs || [])) {
+                if (!item || !Number.isInteger(item.number) || !item.head_sha) continue;
+                try {
+                  const cand = batchCandidates.find(c => c.number === item.number && c.headSha === item.head_sha);
+                  let existingComments = cand?.comments;
+                  if (!Array.isArray(existingComments) && github.paginate && github.rest.issues?.listComments) {
+                    existingComments = await github.paginate(github.rest.issues.listComments, { owner, repo, issue_number: item.number, per_page: 100 });
+                  }
+                  if (hasBatchInterruptedMarker(existingComments, item.head_sha, targetBase, baseSha, trustedActors)) continue;
+                  const state = JSON.stringify({
+                    commit_sha: item.head_sha,
+                    base_ref: targetBase,
+                    base_sha: baseSha,
+                    batch_key: batchKey,
+                    staging_sha: stagingSha,
+                  });
+                  const detail = conclusion === 'diff_check_rejected'
+                    ? `Staging pre-dispatch diff check rejected PR #${item.number} (\`${item.head_sha.slice(0, 10)}\`) against \`${targetBase}@${baseSha.slice(0, 7)}\`.`
+                    : `Batch CI was repeatedly interrupted (\`${conclusion}\`) for PR #${item.number} (\`${item.head_sha.slice(0, 10)}\`) against \`${targetBase}@${baseSha.slice(0, 7)}\`.`;
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: item.number,
+                    body: `<!-- auto-merge-batch-interrupted:v1 ${state} -->\n${detail} Auto-merge is paused for this head/base until a new commit is pushed or \`${targetBase}\` advances.`,
+                  });
+                } catch (err) {
+                  core?.warning?.(`Could not record batch interrupted marker on PR #${item.number}: ${err.message}`);
+                  return { ok: false, error: err.message, pullNumber: item.number };
+                }
+              }
+              return { ok: true };
+            }
+
             async function recordBatchSuspects({ github, owner, repo, targetBase, slices, excludeNumbers = new Set(), trustedActors, batchCandidates = [], core }) {
               if (!github?.rest?.issues?.createComment) {
                 return { ok: false, error: 'issues.createComment unavailable' };
@@ -278,6 +365,30 @@ jobs:
               return { candidates: [], remaining: [] };
             }
 
+            async function verifyStagedDiff({ github, owner, repo, baseSha, stagingSha, allowedFileSet, manualMergePaths = [] }) {
+              if (!(allowedFileSet instanceof Set)) {
+                return true;
+              }
+              if (!github?.rest?.repos?.compareCommits) {
+                return false;
+              }
+              const { data: cmp } = await github.rest.repos.compareCommits({
+                owner,
+                repo,
+                base: baseSha,
+                head: stagingSha,
+              });
+              if (!Array.isArray(cmp.files)) return false;
+              if (cmp.files.length >= 300) return 'oversized';
+              for (const file of cmp.files) {
+                if (!file?.filename) return false;
+                if (touchesProtectedPath(file, manualMergePaths)) return false;
+                if (!allowedFileSet.has(file.filename)) return false;
+                if (file.previous_filename && !allowedFileSet.has(file.previous_filename)) return false;
+              }
+              return true;
+            }
+
             async function verifyStagingAncestry({
               github,
               owner,
@@ -318,22 +429,8 @@ jobs:
 
               // Independently verify combined baseSha...stagingSha diff contains only reviewed PR paths
               // and zero protected (.github/ or manualMergePaths) changes when compareCommits is available.
-              if (github.rest.repos?.compareCommits && allowedFileSet instanceof Set) {
-                const { data: cmp } = await github.rest.repos.compareCommits({
-                  owner,
-                  repo,
-                  base: baseSha,
-                  head: stagingSha,
-                });
-                if (!Array.isArray(cmp.files)) return false;
-                if (cmp.files.length >= 300) return 'oversized';
-                for (const file of cmp.files) {
-                  if (!file?.filename) return false;
-                  if (touchesProtectedPath(file, manualMergePaths)) return false;
-                  if (!allowedFileSet.has(file.filename)) return false;
-                  if (file.previous_filename && !allowedFileSet.has(file.previous_filename)) return false;
-                }
-              }
+              const diffResult = await verifyStagedDiff({ github, owner, repo, baseSha, stagingSha, allowedFileSet, manualMergePaths });
+              if (diffResult !== true) return diffResult;
 
               return true;
             }
@@ -411,6 +508,7 @@ jobs:
               candidates,
               pendingBisect = [],
               maxBatchSize = DEFAULT_MAX_BATCH_SIZE,
+              manualMergePaths = [],
               trustedActors = new Set(['github-actions[bot]']),
               expectedStagingSha,
               core,
@@ -437,6 +535,7 @@ jobs:
 
               try {
                 const mergedPrs = [];
+                const allowedFileSet = new Set();
                 let stagingSha = baseSha;
                 let cumulativeFileCount = 0;
                 let skippedOversizedCount = 0;
@@ -476,6 +575,10 @@ jobs:
                       throw new Error(`Intermediate staging merge commit ${res.data.sha} has unexpected parents [${stepParents.join(', ')}] (expected [${prevStagingSha}, ${candidate.headSha}]); aborting batch build.`);
                     }
                     mergedPrs.push({ number: candidate.number, head_sha: candidate.headSha });
+                    for (const f of (candidate.changedFiles || [])) {
+                      if (f?.filename) allowedFileSet.add(f.filename);
+                      if (f?.previous_filename) allowedFileSet.add(f.previous_filename);
+                    }
                     cumulativeFileCount += candFiles;
                     stagingSha = res.data.sha;
                   } catch (error) {
@@ -502,6 +605,42 @@ jobs:
                   }
                   core?.info?.('No PRs could be merged cleanly into staging batch.');
                   return null;
+                }
+
+                // Verify exact staged diff against reviewed paths and protected-path rules BEFORE attesting,
+                // publishing stagingBranch, or dispatching staging CI (closes head-swap TOCTOU before CI runs).
+                const preDispatchDiff = await verifyStagedDiff({
+                  github,
+                  owner,
+                  repo,
+                  baseSha,
+                  stagingSha,
+                  allowedFileSet,
+                  manualMergePaths,
+                });
+                if (preDispatchDiff === 'oversized') {
+                  if (ownership.exists && ownership.existingSha === baseSha) {
+                    try {
+                      await compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid: ownership.existingSha, afterOid: ZERO_OID });
+                    } catch (err) {
+                      core?.warning?.(`Could not clear unchanged base-only staging ref ${stagingBranch}@${ownership.existingSha}: ${err.message}`);
+                      return { cleanupFailed: true };
+                    }
+                  }
+                  core?.warning?.(`Staged batch diff exceeded 300-file comparison cap before dispatch; falling back to single certified merge.`);
+                  return { oversizedOnly: true };
+                }
+                if (preDispatchDiff !== true) {
+                  if (ownership.exists && ownership.existingSha === baseSha) {
+                    try {
+                      await compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid: ownership.existingSha, afterOid: ZERO_OID });
+                    } catch (err) {
+                      core?.warning?.(`Could not clear unchanged base-only staging ref ${stagingBranch}@${ownership.existingSha}: ${err.message}`);
+                      return { cleanupFailed: true };
+                    }
+                  }
+                  core?.warning?.(`Staged batch ${stagingSha} failed pre-dispatch diff check (unreviewed or protected path detected); aborting before publishing staging or dispatching CI.`);
+                  return { diffCheckFailed: true, prs: mergedPrs };
                 }
 
                 const { data: stagingCommit } = await github.rest.git.getCommit({ owner, repo, commit_sha: stagingSha });
@@ -555,6 +694,7 @@ jobs:
               ciWorkflowFile,
               passingBatchRun,
               verifiedPrs,
+              trustedActors = new Set(['github-actions[bot]']),
               holdLabels = new Set(['do-not-merge', 'hold', 'status:blocked']),
               core,
             }) {
@@ -602,6 +742,19 @@ jobs:
                   return { landed: false, reason: 'base_moved', liveBaseSha: liveBase.commit.sha };
                 }
                 core?.warning?.(`Fast-forward updateRef rejected on protected branch '${targetBase}' (status ${error.status}); falling back to single certified PR merge.`);
+                if (verifiedPrs.length > 1) {
+                  const ffRecorded = await recordFastForwardRejected({
+                    github,
+                    owner,
+                    repo,
+                    targetBase,
+                    baseSha,
+                    core,
+                  });
+                  if (!ffRecorded.ok) {
+                    return { landed: false, reason: 'fast_forward_record_failed' };
+                  }
+                }
                 try {
                   await compareAndSwapRef({ github, owner, repo, stagingBranch, beforeOid: stagingSha, afterOid: ZERO_OID });
                 } catch (cleanupErr) {
@@ -713,6 +866,7 @@ jobs:
                 !github?.rest?.git?.getCommit ||
                 !github?.rest?.git?.updateRef ||
                 !github?.rest?.repos?.merge ||
+                !github?.rest?.repos?.compareCommits ||
                 !github?.rest?.repos?.createCommitStatus ||
                 !github?.rest?.repos?.listCommitStatusesForRef
               ) {
@@ -721,7 +875,8 @@ jobs:
 
               const trustedActors = new Set(['github-actions[bot]', agentReviewer].filter(Boolean));
               const eligibleCandidates = batchCandidates.filter(c =>
-                !hasBatchFailureMarker(c.comments, c.headSha, targetBase, trustedActors)
+                !hasBatchFailureMarker(c.comments, c.headSha, targetBase, trustedActors) &&
+                !hasBatchInterruptedMarker(c.comments, c.headSha, targetBase, baseSha, trustedActors)
               );
 
               let stagingBranchData = null;
@@ -777,12 +932,39 @@ jobs:
                     const latest = latestRun(runs);
 
                     if (!latest) {
+                      let latestDispatchAgeMs = Infinity;
+                      try {
+                        const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: stagingSha, per_page: 20 });
+                        const treeStatus = latestTrustedStatus(statuses, 'auto-merge/batch-tree', trustedActors);
+                        const dispatchStatus = latestTrustedStatus(statuses, 'auto-merge/batch-dispatch', trustedActors);
+                        const timestamps = [treeStatus?.created_at, dispatchStatus?.created_at]
+                          .filter(Boolean)
+                          .map(ts => new Date(ts).getTime())
+                          .filter(Number.isFinite);
+                        if (timestamps.length > 0) {
+                          latestDispatchAgeMs = Date.now() - Math.max(...timestamps);
+                        }
+                      } catch {}
+                      if (latestDispatchAgeMs > -60 * 1000 && latestDispatchAgeMs < 2 * 60 * 1000) {
+                        core?.info?.(`Batch CI for ${stagingBranch}@${stagingSha} not registered yet (${Math.round(latestDispatchAgeMs / 1000)}s since last dispatch); waiting for registration.`);
+                        return { handled: true, action: 'waiting_ci_registration', stagingSha };
+                      }
                       await github.rest.actions.createWorkflowDispatch({
                         owner,
                         repo,
                         workflow_id: ciWorkflowFile,
                         ref: stagingBranch,
                       });
+                      try {
+                        await github.rest.repos.createCommitStatus({
+                          owner,
+                          repo,
+                          sha: stagingSha,
+                          state: 'success',
+                          context: 'auto-merge/batch-dispatch',
+                          description: 'batch-ci-dispatched',
+                        });
+                      } catch {}
                       core?.info?.(`Re-dispatched missing batch CI for authenticated ${stagingBranch}@${stagingSha}.`);
                       return { handled: true, action: 'dispatched_missing_ci', stagingSha };
                     }
@@ -806,7 +988,11 @@ jobs:
                         let allStillValid = true;
                         for (const entry of manifest.prs) {
                           const verified = await revalidateCandidate(entry.number, entry.head_sha);
-                          if (!verified) {
+                          if (
+                            !verified ||
+                            hasBatchFailureMarker(verified.comments, verified.headSha, targetBase, trustedActors) ||
+                            hasBatchInterruptedMarker(verified.comments, verified.headSha, targetBase, baseSha, trustedActors)
+                          ) {
                             allStillValid = false;
                             break;
                           }
@@ -853,6 +1039,7 @@ jobs:
                             ciWorkflowFile,
                             passingBatchRun: latest,
                             verifiedPrs,
+                            trustedActors,
                             core,
                           });
                           if (!landing.landed) {
@@ -882,6 +1069,7 @@ jobs:
                                 candidates: next.candidates,
                                 pendingBisect: next.remaining,
                                 maxBatchSize,
+                                manualMergePaths,
                                 trustedActors,
                                 expectedStagingSha: null,
                                 core,
@@ -889,7 +1077,7 @@ jobs:
                             }
                           }
                           const remainingOpen = Math.max(0, totalOpenPrCount - landing.landedPrs.length);
-                          if (!nextBatch && remainingOpen > 0 && typeof scheduleNextWakeup === 'function') {
+                          if (!nextBatch?.stagingSha && remainingOpen > 0 && typeof scheduleNextWakeup === 'function') {
                             await scheduleNextWakeup(landing.finalTipSha);
                           }
                           return { handled: true, action: 'landed', ...landing, nextBatch };
@@ -904,17 +1092,62 @@ jobs:
                       if (isInterrupted) {
                         const interruptedCount = runs.filter(r => ['cancelled', 'timed_out', 'stale', 'startup_failure'].includes(r.conclusion)).length;
                         if (interruptedCount < 2) {
+                          let recentRetryAgeMs = Infinity;
+                          const retryTag = `batch-ci-dispatched:retry:${latest.id}`;
+                          try {
+                            const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: stagingSha, per_page: 20 });
+                            const dispatchStatus = latestTrustedStatus(statuses, 'auto-merge/batch-dispatch', trustedActors);
+                            if (dispatchStatus?.created_at && dispatchStatus.description === retryTag) {
+                              const dispatchTs = new Date(dispatchStatus.created_at).getTime();
+                              if (Number.isFinite(dispatchTs)) {
+                                recentRetryAgeMs = Date.now() - dispatchTs;
+                              }
+                            }
+                          } catch {}
+                          if (recentRetryAgeMs > -60 * 1000 && recentRetryAgeMs < 2 * 60 * 1000) {
+                            core?.info?.(`Interrupted batch CI retry for ${stagingBranch}@${stagingSha} is registering (${Math.round(recentRetryAgeMs / 1000)}s ago); waiting.`);
+                            return { handled: true, action: 'waiting_ci_registration', stagingSha };
+                          }
                           await github.rest.actions.createWorkflowDispatch({
                             owner,
                             repo,
                             workflow_id: ciWorkflowFile,
                             ref: stagingBranch,
                           });
+                          try {
+                            await github.rest.repos.createCommitStatus({
+                              owner,
+                              repo,
+                              sha: stagingSha,
+                              state: 'success',
+                              context: 'auto-merge/batch-dispatch',
+                              description: retryTag,
+                            });
+                          } catch {}
                           core?.info?.(`Batch CI ${latest.conclusion} on ${stagingBranch}@${stagingSha}; retrying once without marking PRs failed.`);
                           return { handled: true, action: 'retried_interrupted_ci', stagingSha };
                         }
-                        await deleteStagingIfUnchanged(stagingSha);
-                        core?.warning?.(`Batch CI repeatedly interrupted (${latest.conclusion}) on ${stagingBranch}@${stagingSha}; cleared staging without permanently blocking PRs.`);
+                        const persisted = await recordBatchInterrupted({
+                          github,
+                          owner,
+                          repo,
+                          targetBase,
+                          baseSha,
+                          stagingSha,
+                          prs: manifest.prs,
+                          conclusion: latest.conclusion,
+                          trustedActors,
+                          batchCandidates,
+                          core,
+                        });
+                        if (!persisted.ok) {
+                          return { handled: true, action: 'interrupted_record_failed', stagingSha };
+                        }
+                        const cleared = await deleteStagingIfUnchanged(stagingSha);
+                        if (!cleared) {
+                          return { handled: true, action: 'interrupted_cleanup_failed', stagingSha };
+                        }
+                        core?.warning?.(`Batch CI repeatedly interrupted (${latest.conclusion}) on ${stagingBranch}@${stagingSha}; paused batch for this base SHA and cleared staging.`);
                         return { handled: true, action: 'staging_interrupted', stagingSha };
                       }
 
@@ -974,12 +1207,36 @@ jobs:
                               candidates: next.candidates,
                               pendingBisect: next.remaining,
                               maxBatchSize,
+                              manualMergePaths,
                               trustedActors,
                               expectedStagingSha: stagingSha,
                               core,
                             });
                             if (built?.cleanupFailed) {
                               return { handled: true, action: 'staging_cleanup_failed', stagingSha };
+                            }
+                            if (built?.diffCheckFailed) {
+                              const paused = await recordBatchInterrupted({
+                                github,
+                                owner,
+                                repo,
+                                targetBase,
+                                baseSha,
+                                stagingSha,
+                                prs: built.prs || [],
+                                conclusion: 'diff_check_rejected',
+                                trustedActors,
+                                batchCandidates,
+                                core,
+                              });
+                              if (!paused.ok) {
+                                return { handled: true, action: 'staging_diff_record_failed', stagingSha };
+                              }
+                              const cleared = await deleteStagingIfUnchanged(stagingSha);
+                              if (!cleared) {
+                                return { handled: true, action: 'staging_cleanup_failed', stagingSha };
+                              }
+                              return { handled: true, action: 'staging_diff_rejected', stagingSha };
                             }
                             if (built && !built.oversizedOnly) {
                               return { handled: true, action: 'bisect_next', culprit: culprit.number, built };
@@ -1013,12 +1270,36 @@ jobs:
                           candidates: next.candidates,
                           pendingBisect: next.remaining,
                           maxBatchSize,
+                          manualMergePaths,
                           trustedActors,
                           expectedStagingSha: stagingSha,
                           core,
                         });
                         if (built?.cleanupFailed) {
                           return { handled: true, action: 'staging_cleanup_failed', stagingSha };
+                        }
+                        if (built?.diffCheckFailed) {
+                          const paused = await recordBatchInterrupted({
+                            github,
+                            owner,
+                            repo,
+                            targetBase,
+                            baseSha,
+                            stagingSha,
+                            prs: built.prs || [],
+                            conclusion: 'diff_check_rejected',
+                            trustedActors,
+                            batchCandidates,
+                            core,
+                          });
+                          if (!paused.ok) {
+                            return { handled: true, action: 'staging_diff_record_failed', stagingSha };
+                          }
+                          const cleared = await deleteStagingIfUnchanged(stagingSha);
+                          if (!cleared) {
+                            return { handled: true, action: 'staging_cleanup_failed', stagingSha };
+                          }
+                          return { handled: true, action: 'staging_diff_rejected', stagingSha };
                         }
                         if (built && !built.oversizedOnly) {
                           core?.info?.(`Bisected failed batch into [${next.candidates.map(c => `#${c.number}`).join(', ')}] with ${next.remaining.length} pending slice(s).`);
@@ -1069,7 +1350,7 @@ jobs:
                         statusAgeMs = Date.now() - new Date(treeStatus.created_at).getTime();
                       }
                     } catch {}
-                    if (statusAgeMs >= 0 && statusAgeMs < 5 * 60 * 1000) {
+                    if (statusAgeMs > -60 * 1000 && statusAgeMs < 5 * 60 * 1000) {
                       core?.info?.(`Stale staging branch ${stagingBranch}@${stagingSha} has no CI run registered yet (${Math.round(statusAgeMs / 1000)}s old); waiting for registration.`);
                       return { handled: true, action: 'waiting_stale_ci_registration', stagingSha };
                     }
@@ -1171,6 +1452,12 @@ jobs:
               const suspectCandidates = eligibleCandidates.filter(c =>
                 hasBatchSuspectMarker(c.comments, c.headSha, targetBase, trustedActors)
               );
+              const ffBlockedOnBase = suspectCandidates.length === 0 &&
+                await isFastForwardRejectedOnBase({ github, owner, repo, targetBase, baseSha, trustedActors });
+              if (ffBlockedOnBase) {
+                core?.info?.(`Skipping multi-PR staging on ${targetBase}@${baseSha.slice(0, 7)}: fast-forward landing was already rejected by branch protection for this base SHA.`);
+                return { handled: false, fastForwardBlockedOnBase: true };
+              }
               const candidatesToStage = suspectCandidates.length > 0
                 ? [suspectCandidates[0]]
                 : (eligibleCandidates.length >= batchMinSize ? eligibleCandidates : []);
@@ -1186,12 +1473,32 @@ jobs:
                   ciWorkflowFile,
                   candidates: candidatesToStage,
                   maxBatchSize,
+                  manualMergePaths,
                   trustedActors,
                   expectedStagingSha: observedInitialSha,
                   core,
                 });
                 if (built?.cleanupFailed) {
                   return { handled: true, action: 'staging_cleanup_failed' };
+                }
+                if (built?.diffCheckFailed) {
+                  const paused = await recordBatchInterrupted({
+                    github,
+                    owner,
+                    repo,
+                    targetBase,
+                    baseSha,
+                    stagingSha: observedInitialSha || baseSha,
+                    prs: built.prs || [],
+                    conclusion: 'diff_check_rejected',
+                    trustedActors,
+                    batchCandidates,
+                    core,
+                  });
+                  if (!paused.ok) {
+                    return { handled: true, action: 'staging_diff_record_failed' };
+                  }
+                  return { handled: true, action: 'staging_diff_rejected' };
                 }
                 if (built?.oversizedOnly) {
                   return { handled: false, oversizedBatch: true };
@@ -1398,7 +1705,15 @@ jobs:
               sleepImpl = (ms) => new Promise(resolve => (typeof setTimeout === 'function' ? setTimeout(resolve, ms) : resolve())),
             }) {
               const batchModule = (typeof processBorsBatch === 'function')
-                ? { processBorsBatch, checkActiveStagingWait, hasBatchFailureMarker, hasBatchSuspectMarker, latestTrustedStatus }
+                ? {
+                    processBorsBatch,
+                    checkActiveStagingWait,
+                    hasBatchFailureMarker,
+                    hasBatchSuspectMarker,
+                    hasBatchInterruptedMarker,
+                    isFastForwardRejectedOnBase,
+                    latestTrustedStatus,
+                  }
                 : (typeof require === 'function' ? require('./batch-merge.js') : null);
               const { owner, repo } = context.repo;
               const allowedAuthors = new Set(['sachamm']);
@@ -1456,6 +1771,39 @@ jobs:
                 core.info(`Dispatched integration CI for ${targetBase}@${sha}.`);
               }
 
+              function parseTestedMergeShaFromTitle(title, number, headSha, exactBaseSha) {
+                const escapedBase = targetBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+                const match = String(title || '').match(
+                  new RegExp(`^PR #${number} ${headSha} -> ${escapedBase}@${exactBaseSha} merge:([0-9a-f]{40})$`)
+                );
+                return match ? match[1] : null;
+              }
+
+              async function verifyExactTestedMergeCommit(ciRun, pullNumber, headSha, expectedBaseSha) {
+                if (!ciRun) return { status: 'invalid' };
+                if (!github.rest.git?.getCommit) return { status: 'unavailable', error: new Error('git.getCommit unavailable') };
+                const testedMergeSha = parseTestedMergeShaFromTitle(ciRun.display_title, pullNumber, headSha, expectedBaseSha);
+                if (!testedMergeSha) return { status: 'invalid' };
+                try {
+                  const { data: testedCommit } = await github.rest.git.getCommit({ owner, repo, commit_sha: testedMergeSha });
+                  const testedParents = (testedCommit.parents || []).map(p => p.sha);
+                  if (
+                    testedParents.length === 2 &&
+                    testedParents[0] === expectedBaseSha &&
+                    testedParents[1] === headSha &&
+                    testedCommit.tree?.sha
+                  ) {
+                    return { status: 'ok', testedMergeSha, testedTreeSha: testedCommit.tree.sha };
+                  }
+                  return { status: 'invalid' };
+                } catch (error) {
+                  if (error?.status === 404 || error?.status === 422) {
+                    return { status: 'invalid' };
+                  }
+                  return { status: 'unavailable', error };
+                }
+              }
+
               async function isTreeEquivalentCertified(sha) {
                 if (!trustEquivalentPrTree) return false;
                 if (!github.rest.git?.getCommit || !github.rest.repos?.listCommitStatusesForRef) return false;
@@ -1465,21 +1813,38 @@ jobs:
                   // Consider the NEWEST trusted status so a later failure overrides an earlier success.
                   const treeStatus = (statuses || []).find(s => s.context === 'auto-merge/tree-verified' && trustedActors.has(s.creator?.login));
                   if (!treeStatus || treeStatus.state !== 'success') return false;
+                  const descMatch = String(treeStatus.description || '').match(/^tree:([0-9a-f]{40}) merge:([0-9a-f]{40}) PR #(\d+)$/);
+                  if (!descMatch) return false;
+                  const [, recordedTreeSha, recordedMergeSha, prNumStr] = descMatch;
                   const { data: commit } = await github.rest.git.getCommit({ owner, repo, commit_sha: sha });
                   const parents = (commit.parents || []).map(p => p.sha);
-                  if (parents.length !== 2) return false;
+                  if (parents.length !== 2 || !commit.tree?.sha || commit.tree.sha !== recordedTreeSha) return false;
                   const [prevBase, prHead] = parents;
-                  const prNumMatch = String(treeStatus.description || '').match(/PR #(\d+) CI$/);
-                  if (!prNumMatch) return false;
-                  const expectedTitle = `PR #${prNumMatch[1]} ${prHead} -> ${targetBase}@${prevBase}`;
+                  const expectedBasePrefix = `PR #${prNumStr} ${prHead} -> ${targetBase}@${prevBase}`;
+                  const expectedTitle = `${expectedBasePrefix} merge:${recordedMergeSha}`;
                   const prRuns = (await listRuns(prHead, 'pull_request')).filter(run =>
                     isCiWorkflow(run) && run.head_sha === prHead && run.event === 'pull_request'
                   );
-                  const latestMatching = latestRun(prRuns.filter(run => (run.display_title || '') === expectedTitle));
-                  if (!latestMatching || latestMatching.status !== 'completed' || latestMatching.conclusion !== 'success') {
+                  // Select the NEWEST run for (PR, head, base) across ALL synthetic merge SHAs first so
+                  // a newer failed run on a regenerated merge commit cannot be hidden by an older passing one.
+                  const matchingBaseRuns = prRuns.filter(run => {
+                    const title = run.display_title || '';
+                    return title === expectedBasePrefix || title.startsWith(`${expectedBasePrefix} merge:`);
+                  });
+                  const latestMatching = latestRun(matchingBaseRuns);
+                  if (
+                    !latestMatching ||
+                    (latestMatching.display_title || '') !== expectedTitle ||
+                    latestMatching.status !== 'completed' ||
+                    latestMatching.conclusion !== 'success'
+                  ) {
                     return false;
                   }
                   if (!treeStatus.target_url || !latestMatching.html_url || treeStatus.target_url !== latestMatching.html_url) {
+                    return false;
+                  }
+                  const verifiedTested = await verifyExactTestedMergeCommit(latestMatching, Number(prNumStr), prHead, prevBase);
+                  if (verifiedTested.status !== 'ok' || verifiedTested.testedMergeSha !== recordedMergeSha || verifiedTested.testedTreeSha !== commit.tree.sha) {
                     return false;
                   }
                   core.info(`Integration CI pending for ${targetBase}@${sha}, but merge tree matches certified PR CI (${latestMatching.display_title}); continuing queue.`);
@@ -1598,7 +1963,7 @@ jobs:
               // contains '@', whatever its length or case.
               function isPrCiTitleFor(title, number, headSha) {
                 const escapedBase = targetBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                return new RegExp(`^PR #${number} ${headSha} -> ${escapedBase}@[^@\\s]+$`).test(title || '');
+                return new RegExp(`^PR #${number} ${headSha} -> ${escapedBase}@[^@\\s]+(?: merge:[0-9a-f]{40})?$`).test(title || '');
               }
 
               const trustedGateActors = new Set(['github-actions[bot]']);
@@ -1953,19 +2318,35 @@ jobs:
 
               // Bors-style pre-merge batch staging: when supported and active (or >= batchMinSize review-clean
               // PRs with passing PR CI are waiting), test their combined tree on auto-merge/staging BEFORE touching targetBase!
-              let maxMergesThisRun = Infinity;
-              let certifiedFallbackPrs = null;
-              let singletonCertifiedFallback = false;
-              const trustedActors = new Set(['github-actions[bot]', agentReviewer].filter(Boolean));
-              if (
+              const batchActive = Boolean(
                 batchMerge &&
                 batchModule?.processBorsBatch &&
+                typeof github.graphql === 'function' &&
                 github.rest.git?.getCommit &&
                 github.rest.git?.updateRef &&
                 github.rest.repos?.merge &&
+                github.rest.repos?.compareCommits &&
                 github.rest.repos?.createCommitStatus &&
                 github.rest.repos?.listCommitStatusesForRef
-              ) {
+              );
+              // Whenever batchMerge is configured, cap ordinary merging to 1 PR per invocation even if
+              // staging/diff APIs are unavailable, so missing API support never silently widens merges to Infinity.
+              let maxMergesThisRun = batchMerge ? 1 : Infinity;
+              let certifiedFallbackPrs = null;
+              let singletonCertifiedFallback = false;
+              let requireExactBaseCi = false;
+              const hasPartialBatchApi = Boolean(
+                github.rest.git?.getCommit ||
+                github.rest.git?.updateRef ||
+                github.rest.repos?.merge ||
+                github.rest.repos?.createCommitStatus
+              );
+              if (batchMerge && !batchActive && hasPartialBatchApi) {
+                core.warning('Batch merge is enabled but required staging/comparison APIs are unavailable; restricting fallback to 1 exact-base certified merge.');
+                requireExactBaseCi = true;
+              }
+              const trustedActors = new Set(['github-actions[bot]', agentReviewer].filter(Boolean));
+              if (batchActive) {
                 const inspectForBatch = async (pullNumber) => {
                   const pr = await resolvePrWithMergeability(github, { owner, repo, pullNumber, sleepImpl });
                   if (pr.state !== 'open' || pr.draft || pr.base.ref !== targetBase) return null;
@@ -1986,6 +2367,10 @@ jobs:
                   const ci = await getLatestPassingCiRun(pr);
                   if (!ci.run || ci.failed || ci.unmatched.length > 0) return null;
                   const comments = await listPrComments(pr.number);
+                  if (batchModule?.hasBatchFailureMarker?.(comments, pr.head.sha, targetBase, trustedActors)) return null;
+                  if (batchModule?.hasBatchInterruptedMarker?.(comments, pr.head.sha, targetBase, baseSha, trustedActors)) return null;
+                  const pendingUpdate = currentBaseUpdateRequest(comments);
+                  if (pendingUpdate && pendingUpdate.commit_sha === pr.head.sha) return null;
                   const rev = evaluateReviewComments(comments, { headSha: pr.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, core });
                   if (!rev.ok) return null;
                   if (await getUnresolvedThreadCount(pr.number) > 0) return null;
@@ -2032,13 +2417,20 @@ jobs:
                   },
                 });
                 if (batchResult?.handled) return;
-                // On protected-branch fast-forward rejection or oversized batch, cap ordinary fallback
-                // to 1 individually certified merge followed by integration CI.
-                if (batchResult?.fastForwardRejected || batchResult?.oversizedBatch) {
+                // On protected-branch fast-forward rejection, oversized batch, or known fast-forward block
+                // on this base SHA, cap ordinary fallback to 1 individually certified merge.
+                if (batchResult?.fastForwardRejected || batchResult?.oversizedBatch || batchResult?.fastForwardBlockedOnBase) {
                   maxMergesThisRun = 1;
                   if (batchResult?.fastForwardRejected && Array.isArray(batchResult.certifiedPrs)) {
                     certifiedFallbackPrs = new Map(batchResult.certifiedPrs.map(p => [p.number, p.headSha]));
                     singletonCertifiedFallback = Boolean(batchResult.singletonCertified);
+                  }
+                  if (
+                    batchResult?.oversizedBatch ||
+                    batchResult?.fastForwardBlockedOnBase ||
+                    (batchResult?.fastForwardRejected && !singletonCertifiedFallback)
+                  ) {
+                    requireExactBaseCi = true;
                   }
                 }
               }
@@ -2135,28 +2527,8 @@ jobs:
                     core.info(`Skipping PR #${pr.number}: isolated batch CI previously failed for ${headSha} targeting ${targetBase}.`);
                     continue;
                   }
-                  if (
-                    batchModule?.hasBatchSuspectMarker?.(comments, headSha, targetBase, trustedActors) &&
-                    !(singletonCertifiedFallback && certifiedFallbackPrs?.get(pr.number) === headSha)
-                  ) {
-                    core.info(`Skipping PR #${pr.number} from ordinary merge: unverified suspect from a failed batch must pass staging CI (or singleton staging on protected branches) first.`);
-                    continue;
-                  }
-                  if (certifiedFallbackPrs && certifiedFallbackPrs.get(pr.number) !== headSha) {
-                    core.info(`Skipping PR #${pr.number}: protected-branch fallback is restricted to freshly batch-certified PR head(s).`);
-                    continue;
-                  }
-                  // On protected-branch fast-forward rejection of a multi-PR batch (A+B passed together,
-                  // !singletonCertifiedFallback), combined CI does not certify A alone against targetBase@baseSha.
-                  // Require exact current-base PR CI before merging an individual member, otherwise refresh its branch.
-                  if (
-                    certifiedFallbackPrs &&
-                    !singletonCertifiedFallback &&
-                    passingCi &&
-                    (passingCi.display_title || '') !== `PR #${pr.number} ${headSha} -> ${targetBase}@${baseSha}`
-                  ) {
-                    core.info(`Skipping PR #${pr.number} from multi-PR protected-branch fallback: PR CI tested an older base (not ${targetBase}@${baseSha}); requesting branch update for exact-base certification.`);
-                    await requestBranchUpdate(pr.number, headSha, getComments);
+                  if (batchModule?.hasBatchInterruptedMarker?.(comments, headSha, targetBase, baseSha, trustedActors)) {
+                    core.info(`Skipping PR #${pr.number}: batch CI was repeatedly interrupted for ${headSha} against ${targetBase}@${baseSha}.`);
                     continue;
                   }
                   const reviewEval = evaluateReviewComments(comments, {
@@ -2194,6 +2566,20 @@ jobs:
                     continue;
                   }
 
+                  // Enforce batch-suspect and fallback merge restrictions AFTER review dispatch and unresolved-thread checks
+                  // so suspects needing a fresh review still get reviewed and PRs with unresolved threads do not trigger branch updates.
+                  if (
+                    batchModule?.hasBatchSuspectMarker?.(comments, headSha, targetBase, trustedActors) &&
+                    !(singletonCertifiedFallback && certifiedFallbackPrs?.get(pr.number) === headSha)
+                  ) {
+                    core.info(`Skipping PR #${pr.number} from ordinary merge: unverified suspect from a failed batch must pass staging CI (or singleton staging on protected branches) first.`);
+                    continue;
+                  }
+                  if (certifiedFallbackPrs && certifiedFallbackPrs.get(pr.number) !== headSha) {
+                    core.info(`Skipping PR #${pr.number}: protected-branch fallback is restricted to freshly batch-certified PR head(s).`);
+                    continue;
+                  }
+
                   if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
                     pr = await resolvePrWithMergeability(github, {
                       owner,
@@ -2224,6 +2610,27 @@ jobs:
                     continue;
                   }
 
+                  // On oversized fallback, protected-branch fast-forward rejection of a multi-PR batch, or
+                  // known fast-forward block on this base SHA, require cryptographically verified exact-base
+                  // PR CI against targetBase@baseSha AFTER resolving mergeability so dirty/conflicting PRs
+                  // never dispatch doomed branch updates.
+                  if (requireExactBaseCi && passingCi) {
+                    if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
+                      core.info(`Deferring PR #${pr.number} from fallback merge: mergeability is still unknown.`);
+                      continue;
+                    }
+                    const exactTested = await verifyExactTestedMergeCommit(passingCi, pr.number, headSha, baseSha);
+                    if (exactTested.status === 'unavailable') {
+                      core.warning(`Deferring PR #${pr.number}: could not verify exact-base PR CI commit (${exactTested.error?.message || 'transient error'}); will retry without requesting branch update.`);
+                      continue;
+                    }
+                    if (exactTested.status !== 'ok') {
+                      core.info(`Skipping PR #${pr.number} from fallback merge: PR CI does not prove tested merge against ${targetBase}@${baseSha}; requesting branch update for exact-base certification.`);
+                      await requestBranchUpdate(pr.number, headSha, getComments);
+                      continue;
+                    }
+                  }
+
                   // Recheck even when the initial mergeability state was already known.
                   const { data: finalPr } = await github.rest.pulls.get({ owner, repo, pull_number: pr.number });
                   const finalLabels = (finalPr.labels || []).map(l => typeof l === 'string' ? l : l.name);
@@ -2252,23 +2659,13 @@ jobs:
                     continue;
                   }
 
-                  let testedTreeSha = null;
-                  // Only certify tree equivalence when passingCi's immutable run title proves CI tested
-                  // the EXACT (pr.number, headSha, targetBase@mergedOnto) merge, never an older base!
-                  const exactTestedTitle = `PR #${pr.number} ${headSha} -> ${targetBase}@${mergedOnto}`;
-                  if (
-                    trustEquivalentPrTree &&
-                    finalPr.merge_commit_sha &&
-                    github.rest.git?.getCommit &&
-                    (passingCi.display_title || '') === exactTestedTitle
-                  ) {
-                    try {
-                      const { data: preCommit } = await github.rest.git.getCommit({ owner, repo, commit_sha: finalPr.merge_commit_sha });
-                      const preParents = (preCommit.parents || []).map(p => p.sha);
-                      if (preParents.length === 2 && preParents[0] === mergedOnto && preParents[1] === headSha && preCommit.tree?.sha) {
-                        testedTreeSha = preCommit.tree.sha;
-                      }
-                    } catch {}
+                  let testedTreeInfo = null;
+                  // Only certify tree equivalence when passingCi's immutable run title records the exact
+                  // checked-out merge commit (github.sha) AND git.getCommit confirms its parents match
+                  // [mergedOnto, headSha] and its tree matches the landed merge commit tree.
+                  if (trustEquivalentPrTree && github.rest.git?.getCommit) {
+                    const verified = await verifyExactTestedMergeCommit(passingCi, pr.number, headSha, mergedOnto);
+                    if (verified.status === 'ok') testedTreeInfo = verified;
                   }
 
                   let mergeSha;
@@ -2291,19 +2688,23 @@ jobs:
                     }
                     throw error;
                   }
-                  if (testedTreeSha && github.rest.git?.getCommit && github.rest.repos?.createCommitStatus) {
+                  if (testedTreeInfo && github.rest.git?.getCommit && github.rest.repos?.createCommitStatus) {
                     try {
                       const { data: landedCommit } = await github.rest.git.getCommit({ owner, repo, commit_sha: mergeSha });
                       const landedParents = (landedCommit.parents || []).map(p => p.sha);
-                      if (landedParents.length === 2 && landedParents[0] === mergedOnto && landedParents[1] === headSha &&
-                          landedCommit.tree?.sha === testedTreeSha) {
+                      if (
+                        landedParents.length === 2 &&
+                        landedParents[0] === mergedOnto &&
+                        landedParents[1] === headSha &&
+                        landedCommit.tree?.sha === testedTreeInfo.testedTreeSha
+                      ) {
                         await github.rest.repos.createCommitStatus({
                           owner,
                           repo,
                           sha: mergeSha,
                           state: 'success',
                           context: 'auto-merge/tree-verified',
-                          description: `Merge tree ${testedTreeSha.slice(0, 7)} matches certified PR #${pr.number} CI`,
+                          description: `tree:${testedTreeInfo.testedTreeSha} merge:${testedTreeInfo.testedMergeSha} PR #${pr.number}`,
                           target_url: passingCi.html_url,
                         });
                       }
