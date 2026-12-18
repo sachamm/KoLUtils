@@ -98,6 +98,12 @@ jobs:
             }
             const CODEX_USAGE_LIMIT_PATTERN = /usage limits? (?:have |has )?(?:been )?reached|reached your (?:codex )?usage limit|hit your usage limit/i;
             const CODEX_WAIT_MS = 90 * 60 * 1000;
+            function waivedCodexRecordLines(channels) {
+              return (channels || []).map(channel => {
+                const login = channel.slice('codex-review-state:'.length, channel.lastIndexOf(':'));
+                return `- ${channel.slice(channel.lastIndexOf(':') + 1)} review (\`codex-review-state\` by \`${login}\`): waived, no completed result for this head (Codex usage limit or timeout)`;
+              });
+            }
             function evaluateReviewComments(comments, { headSha, baseRef, agentReviewer, codexReviewer = 'chatgpt-codex-connector[bot]', staleInProgressMs = 30 * 60 * 1000, codexWaitMs = CODEX_WAIT_MS, gateActors = ['github-actions[bot]'], nowMs = Date.now(), core } = {}) {
               function isTrustedMarker(login, kind) {
                 return (kind === 'agent-review-state' && login === agentReviewer) ||
@@ -193,7 +199,7 @@ jobs:
                   if (!marker) continue;
                   let state;
                   try { state = JSON.parse(marker[1]); } catch { continue; }
-                  if (state.commit_sha !== headSha || state.base_ref !== baseRef || !Array.isArray(state.channels)) continue;
+                  if (state.commit_sha !== headSha || (baseRef && state.base_ref !== baseRef) || !Array.isArray(state.channels)) continue;
                   const at = time(comment);
                   if (!Number.isFinite(at)) continue;
                   for (const channel of state.channels) {
@@ -209,15 +215,28 @@ jobs:
                   })
                   .map(time).filter(Number.isFinite);
                 const localStartMs = localStarts.length ? Math.min(...localStarts) : Infinity;
-                const unfinished = new Set(matchedReviews
-                  .filter(r => r.kind === 'codex-review-state' && r.state.status !== 'completed')
-                  .map(r => `${r.kind}:${r.comment.user.login}:${r.channel}`));
+                const unfinishedSinceMs = new Map();
+                for (const r of matchedReviews) {
+                  if (r.kind !== 'codex-review-state' || r.state.status === 'completed') continue;
+                  const key = `${r.kind}:${r.comment.user.login}:${r.channel}`;
+                  const at = new Date(r.comment.updated_at || r.comment.created_at).getTime();
+                  const prev = unfinishedSinceMs.has(key) ? unfinishedSinceMs.get(key) : -Infinity;
+                  unfinishedSinceMs.set(key, Number.isFinite(at) ? Math.max(prev, at) : NaN);
+                  if (Number.isNaN(prev)) unfinishedSinceMs.set(key, NaN);
+                }
+                const unfinished = new Set(unfinishedSinceMs.keys());
                 const reasons = new Set();
                 for (const channel of requiredChannels) {
                   if (!channel.startsWith('codex-review-state:')) continue;
                   if (currentChannels.has(channel) && !unfinished.has(channel)) continue;
-                  const requestedAt = firstRequestMs.get(channel.slice(channel.lastIndexOf(':') + 1));
-                  const askedAt = Math.min(requestedAt ?? Infinity, localStartMs);
+                  const unfinishedAt = unfinishedSinceMs.get(channel);
+                  const isUnfinished = unfinished.has(channel);
+                  const requestMs = firstRequestMs.get(channel.slice(channel.lastIndexOf(':') + 1));
+                  const requestedAt = isUnfinished
+                    ? (Number.isFinite(unfinishedAt) ? Math.max(requestMs ?? -Infinity, unfinishedAt) : undefined)
+                    : requestMs;
+                  const askedAt = Math.max(Math.min(requestMs ?? Infinity, localStartMs),
+                    Number.isFinite(unfinishedAt) ? unfinishedAt : -Infinity);
                   if (askedAt === Infinity) continue;
                   const codexLogin = channel.slice('codex-review-state:'.length, channel.lastIndexOf(':'));
                   const outOfUsage = comments.some(comment => {
@@ -226,7 +245,7 @@ jobs:
                       body.length < 2000 && !parseReviewState(body) && CODEX_USAGE_LIMIT_PATTERN.test(body);
                   });
                   if (outOfUsage) reasons.add('Codex reported its usage limit was reached');
-                  else if (requestedAt !== undefined && nowMs - requestedAt >= codexWaitMs) reasons.add(`no Codex answer ${Math.round(codexWaitMs / 60000)} minutes after the refresh request`);
+                  else if (requestedAt !== undefined && nowMs - requestedAt >= codexWaitMs) reasons.add(`no Codex result ${Math.round(codexWaitMs / 60000)} minutes after the refresh request or its unfinished review`);
                   else continue;
                   waivedCodexChannels.push(channel);
                 }
@@ -265,7 +284,7 @@ jobs:
                   ...waivedFields,
                 };
               }
-              return { ok: true, reason: null, stickyFindings: null, matchedReviews, ...waivedFields };
+              return { ok: true, reason: null, stickyFindings: null, matchedReviews: pendingReviews, ...waivedFields };
             }
             async function resolvePrWithMergeability(github, {
               owner,
@@ -934,7 +953,7 @@ jobs:
                 if (!ci.run || ci.failed || ci.unmatched.length > 0) return null;
                 if (!rev.ok) return null;
                 if (await getUnresolvedThreadCount(pr.number) > 0) return null;
-                return { number: pr.number, title: pr.title, headSha: pr.head.sha, changedFiles, comments, matchedReviews: rev.matchedReviews };
+                return { number: pr.number, title: pr.title, headSha: pr.head.sha, changedFiles, comments, matchedReviews: rev.matchedReviews, waivedCodexChannels: rev.waivedCodexChannels || [] };
               };
               const requiredStatusChecks = [
                 ...new Set([
@@ -1435,6 +1454,7 @@ jobs:
                         `- Merge SHA: \`${mergeSha}\` (integration CI on \`${targetBase}\` checks the combined result before the next batch)`,
                         `- PR CI (\`${ciWorkflowName}\`): passed for this head (${passingCi.html_url})`,
                         ...matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
+                        ...waivedCodexRecordLines(reviewEval.waivedCodexChannels),
                         `- Unresolved review threads: 0`,
                       ].join('\n'),
                     });
