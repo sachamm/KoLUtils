@@ -288,6 +288,8 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
     extraRuns = [],
     ancestorConclusion = 'success',
     failIntegrationOnCommentRead = false,
+    failPrCiOnCommentRead = false,
+    failMidRunTipAfterFirst = false,
     moveBaseOnCommentRead = false,
     landedParentOverride = null,
     landedTreeOverride = null,
@@ -329,6 +331,9 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
           merge: async (args) => {
             mergedTree.push(args.pull_number);
             const sha = args.pull_number === 10 ? LAND10_SHA : '8'.repeat(40);
+            if (args.pull_number === 10 && failMidRunTipAfterFirst) {
+              tRuns.push({ id: 99, path: `.github/workflows/${ciFile}`, event: 'push', head_sha: sha, head_branch: base, status: 'completed', conclusion: 'failure', created_at: '2026-12-08T00:30:00Z' });
+            }
             currentBase = sha;
             return { data: { merged: true, sha } };
           },
@@ -344,6 +349,9 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
           commentReads++;
           if (commentReads >= 2 && failIntegrationOnCommentRead) {
             tRuns[1] = { ...tRuns[1], status: 'completed', conclusion: 'failure' };
+          }
+          if (commentReads >= 2 && failPrCiOnCommentRead) {
+            tRuns[3] = { ...tRuns[3], run_attempt: 2, status: 'in_progress', conclusion: null };
           }
           if (commentReads >= 2 && moveBaseOnCommentRead) {
             currentBase = '8'.repeat(40);
@@ -369,6 +377,8 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
   assert.deepEqual((await runTreeCase({ ancestorConclusion: 'failure' })).merged, []);
   assert.deepEqual((await runTreeCase({ extraRuns: [{ id: 4, path: `.github/workflows/${ciFile}`, event: 'pull_request', head_sha: SHA_H1, display_title: `PR #9 ${SHA_H1} -> ${base}@${SHA_OLD} merge:${NEW_M}`, status: 'completed', conclusion: 'failure', created_at: '2026-12-08T00:15:00Z', html_url: 'https://example.invalid/ci9b' }] })).merged, []);
   assert.deepEqual((await runTreeCase({ failIntegrationOnCommentRead: true })).merged, []);
+  assert.deepEqual((await runTreeCase({ failPrCiOnCommentRead: true })).merged, []);
+  assert.deepEqual((await runTreeCase({ failMidRunTipAfterFirst: true, prNumbers: [10, 11] })).merged, [10]);
   assert.deepEqual((await runTreeCase({ moveBaseOnCommentRead: true })).merged, []);
   // Certificate is published when landed tree & parents match, skipped on tree mismatch, and loop stops on parent mismatch
   const okCert = await runTreeCase({ prNumbers: [10, 11] });
