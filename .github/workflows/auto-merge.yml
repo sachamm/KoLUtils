@@ -225,16 +225,28 @@ jobs:
                   if (Number.isNaN(prev)) unfinishedSinceMs.set(key, NaN);
                 }
                 const unfinished = new Set(unfinishedSinceMs.keys());
+                const codexFindingsForHead = new Set();
+                for (const comment of comments) {
+                  const parsed = parseReviewState(comment.body);
+                  if (parsed?.kind !== 'codex-review-state') continue;
+                  for (const [channel, state] of [['code', parsed.review], ['security', parsed.security]]) {
+                    if (state?.commit_sha === headSha && state.status === 'completed' && state.has_unresolved_findings !== false) {
+                      codexFindingsForHead.add(`${parsed.kind}:${comment.user?.login}:${channel}`);
+                    }
+                  }
+                }
                 const reasons = new Set();
                 for (const channel of requiredChannels) {
                   if (!channel.startsWith('codex-review-state:')) continue;
                   if (currentChannels.has(channel) && !unfinished.has(channel)) continue;
+                  if (codexFindingsForHead.has(channel)) continue;
                   const unfinishedAt = unfinishedSinceMs.get(channel);
                   const isUnfinished = unfinished.has(channel);
                   const requestMs = firstRequestMs.get(channel.slice(channel.lastIndexOf(':') + 1));
                   const requestedAt = isUnfinished
                     ? (Number.isFinite(unfinishedAt) ? Math.max(requestMs ?? -Infinity, unfinishedAt) : undefined)
                     : requestMs;
+                  if (isUnfinished && !Number.isFinite(unfinishedAt)) continue;
                   const askedAt = Math.max(Math.min(requestMs ?? Infinity, localStartMs),
                     Number.isFinite(unfinishedAt) ? unfinishedAt : -Infinity);
                   if (askedAt === Infinity) continue;
@@ -1245,7 +1257,6 @@ jobs:
                     }
                     continue;
                   }
-                  const matchedReviews = reviewEval.matchedReviews;
                   const unresolvedThreads = await getUnresolvedThreadCount(pr.number);
                   if (unresolvedThreads > 0) {
                     core.info(`Skipping PR #${pr.number}: ${unresolvedThreads} unresolved review thread(s).`);
@@ -1453,8 +1464,8 @@ jobs:
                         `- Merged onto: \`${mergedOnto}\``,
                         `- Merge SHA: \`${mergeSha}\` (integration CI on \`${targetBase}\` checks the combined result before the next batch)`,
                         `- PR CI (\`${ciWorkflowName}\`): passed for this head (${passingCi.html_url})`,
-                        ...matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
-                        ...waivedCodexRecordLines(reviewEval.waivedCodexChannels),
+                        ...finalReview.matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
+                        ...waivedCodexRecordLines(finalReview.waivedCodexChannels),
                         `- Unresolved review threads: 0`,
                       ].join('\n'),
                     });
