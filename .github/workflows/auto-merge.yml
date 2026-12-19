@@ -248,8 +248,7 @@ jobs:
                     ? (Number.isFinite(unfinishedAt) ? Math.max(requestMs ?? -Infinity, unfinishedAt) : undefined)
                     : requestMs;
                   if (isUnfinished && !Number.isFinite(unfinishedAt)) continue;
-                  const askedAt = Math.max(Math.min(requestMs ?? Infinity, localStartMs),
-                    Number.isFinite(unfinishedAt) ? unfinishedAt : -Infinity);
+                  const askedAt = isUnfinished ? unfinishedAt : Math.min(requestMs ?? Infinity, localStartMs);
                   if (askedAt === Infinity) continue;
                   const codexLogin = channel.slice('codex-review-state:'.length, channel.lastIndexOf(':'));
                   const outOfUsage = comments.some(comment => {
@@ -1091,7 +1090,10 @@ jobs:
                     const rev = evaluateReviewComments(freshComments, {
                       headSha: item.headSha, baseRef: targetBase, agentReviewer, codexReviewer, gateActors: [...trustedGateActors], core,
                     });
-                    return Boolean(rev.ok && unresolvedCount === 0);
+                    if (!rev.ok || unresolvedCount !== 0) return false;
+                    item.matchedReviews = rev.matchedReviews;
+                    item.waivedCodexChannels = rev.waivedCodexChannels || [];
+                    return true;
                   },
                   verifyIntegrationCiFresh: async () => hasPassingIntegrationCi(initialBaseSha, { allowDispatch: false }),
                 });
