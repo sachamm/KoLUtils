@@ -96,7 +96,7 @@ jobs:
                 return null;
               }
             }
-            const CODEX_USAGE_LIMIT_PATTERN = /usage limits? (?:have |has )?(?:been )?reached|reached your (?:codex )?usage limit|hit your usage limit/i;
+            const CODEX_USAGE_LIMIT_PATTERN = /usage limits? (?:have |has )?(?:been )?reached|reached your (?:codex )?usage limit|hit your (?:codex )?usage limit/i;
             const CODEX_WAIT_MS = 90 * 60 * 1000;
             function waivedCodexRecordLines(channels) {
               return (channels || []).map(channel => {
@@ -229,8 +229,9 @@ jobs:
                 for (const comment of comments) {
                   const parsed = parseReviewState(comment.body);
                   if (parsed?.kind !== 'codex-review-state') continue;
+                  const shaFor = { code: parsed.review?.commit_sha, security: parsed.security?.commit_sha ?? parsed.review?.commit_sha };
                   for (const [channel, state] of [['code', parsed.review], ['security', parsed.security]]) {
-                    if (state?.commit_sha === headSha && state.status === 'completed' && state.has_unresolved_findings !== false) {
+                    if (shaFor[channel] === headSha && state?.status === 'completed' && state.has_unresolved_findings !== false) {
                       codexFindingsForHead.add(`${parsed.kind}:${comment.user?.login}:${channel}`);
                     }
                   }
