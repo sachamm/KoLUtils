@@ -53,7 +53,9 @@ jobs:
         ((github.event.comment.user.login == vars.AGENT_REVIEW_LOGIN ||
           github.event.comment.user.login == 'chatgpt-codex-connector[bot]') &&
          (contains(github.event.comment.body, 'agent-review-state:v1') ||
-          contains(github.event.comment.body, 'codex-review-state:v1'))))) ||
+          contains(github.event.comment.body, 'codex-review-state:v1'))) ||
+        (github.event.comment.user.login == 'chatgpt-codex-connector[bot]' &&
+         contains(github.event.comment.body, 'usage limit')))) ||
       (github.event_name == 'pull_request_target' &&
        github.event.pull_request.base.ref == 'main' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
@@ -94,7 +96,15 @@ jobs:
                 return null;
               }
             }
-            function evaluateReviewComments(comments, { headSha, baseRef, agentReviewer, codexReviewer = 'chatgpt-codex-connector[bot]', staleInProgressMs = 30 * 60 * 1000, nowMs = Date.now(), core } = {}) {
+            const CODEX_USAGE_LIMIT_PATTERN = /usage limits? (?:have |has )?(?:been )?reached|reached your (?:codex )?usage limit|hit your (?:codex )?usage limit/i;
+            const CODEX_WAIT_MS = 90 * 60 * 1000;
+            function waivedCodexRecordLines(channels) {
+              return (channels || []).map(channel => {
+                const login = channel.slice('codex-review-state:'.length, channel.lastIndexOf(':'));
+                return `- ${channel.slice(channel.lastIndexOf(':') + 1)} review (\`codex-review-state\` by \`${login}\`): waived, no completed result for this head (Codex usage limit or timeout)`;
+              });
+            }
+            function evaluateReviewComments(comments, { headSha, baseRef, agentReviewer, codexReviewer = 'chatgpt-codex-connector[bot]', staleInProgressMs = 30 * 60 * 1000, codexWaitMs = CODEX_WAIT_MS, gateActors = ['github-actions[bot]'], nowMs = Date.now(), core } = {}) {
               function isTrustedMarker(login, kind) {
                 return (kind === 'agent-review-state' && login === agentReviewer) ||
                   (kind === 'codex-review-state' && login === codexReviewer);
@@ -175,9 +185,93 @@ jobs:
                   matchedReviews,
                 };
               }
+              const localClean = localCodeReview.state.status === 'completed' &&
+                localCodeReview.state.has_unresolved_findings === false &&
+                localCodeReview.state.commit_sha === headSha;
+              const waivedCodexChannels = [];
+              if (localClean) {
+                const time = comment => new Date(comment.created_at).getTime();
+                const trustedGate = new Set(gateActors);
+                const firstRequestMs = new Map();
+                for (const comment of comments) {
+                  if (!trustedGate.has(comment.user?.login)) continue;
+                  const marker = String(comment.body || '').match(/<!--\s*agent-codex-refresh-request:v1\s+(\{[\s\S]*?\})\s*-->/);
+                  if (!marker) continue;
+                  let state;
+                  try { state = JSON.parse(marker[1]); } catch { continue; }
+                  if (state.commit_sha !== headSha || (baseRef && state.base_ref !== baseRef) || !Array.isArray(state.channels)) continue;
+                  const at = time(comment);
+                  if (!Number.isFinite(at)) continue;
+                  for (const channel of state.channels) {
+                    if (!firstRequestMs.has(channel) || at < firstRequestMs.get(channel)) firstRequestMs.set(channel, at);
+                  }
+                }
+                const localStarts = comments
+                  .filter(comment => {
+                    if (comment.user?.login !== agentReviewer) return false;
+                    const parsed = parseReviewState(comment.body);
+                    return parsed?.kind === 'agent-review-state' && parsed.review?.commit_sha === headSha &&
+                      (!baseRef || parsed.review.base_ref === baseRef);
+                  })
+                  .map(time).filter(Number.isFinite);
+                const localStartMs = localStarts.length ? Math.min(...localStarts) : Infinity;
+                const unfinishedSinceMs = new Map();
+                for (const r of matchedReviews) {
+                  if (r.kind !== 'codex-review-state' || r.state.status === 'completed') continue;
+                  const key = `${r.kind}:${r.comment.user.login}:${r.channel}`;
+                  const at = new Date(r.comment.updated_at || r.comment.created_at).getTime();
+                  const prev = unfinishedSinceMs.has(key) ? unfinishedSinceMs.get(key) : -Infinity;
+                  unfinishedSinceMs.set(key, Number.isFinite(at) ? Math.max(prev, at) : NaN);
+                  if (Number.isNaN(prev)) unfinishedSinceMs.set(key, NaN);
+                }
+                const unfinished = new Set(unfinishedSinceMs.keys());
+                const codexFindingsForHead = new Set();
+                for (const comment of comments) {
+                  const parsed = parseReviewState(comment.body);
+                  if (parsed?.kind !== 'codex-review-state') continue;
+                  const shaFor = { code: parsed.review?.commit_sha, security: parsed.security?.commit_sha ?? parsed.review?.commit_sha };
+                  for (const [channel, state] of [['code', parsed.review], ['security', parsed.security]]) {
+                    if (shaFor[channel] === headSha && state?.status === 'completed' && state.has_unresolved_findings !== false) {
+                      codexFindingsForHead.add(`${parsed.kind}:${comment.user?.login}:${channel}`);
+                    }
+                  }
+                }
+                const reasons = new Set();
+                for (const channel of requiredChannels) {
+                  if (!channel.startsWith('codex-review-state:')) continue;
+                  if (currentChannels.has(channel) && !unfinished.has(channel)) continue;
+                  if (codexFindingsForHead.has(channel)) continue;
+                  const unfinishedAt = unfinishedSinceMs.get(channel);
+                  const isUnfinished = unfinished.has(channel);
+                  const requestMs = firstRequestMs.get(channel.slice(channel.lastIndexOf(':') + 1));
+                  const requestedAt = isUnfinished
+                    ? (Number.isFinite(unfinishedAt) ? Math.max(requestMs ?? -Infinity, unfinishedAt) : undefined)
+                    : requestMs;
+                  if (isUnfinished && !Number.isFinite(unfinishedAt)) continue;
+                  const askedAt = isUnfinished ? unfinishedAt : Math.min(requestMs ?? Infinity, localStartMs);
+                  if (askedAt === Infinity) continue;
+                  const codexLogin = channel.slice('codex-review-state:'.length, channel.lastIndexOf(':'));
+                  const outOfUsage = comments.some(comment => {
+                    const body = String(comment.body || '');
+                    return comment.user?.login === codexLogin && time(comment) >= askedAt &&
+                      body.length < 2000 && !parseReviewState(body) && CODEX_USAGE_LIMIT_PATTERN.test(body);
+                  });
+                  if (outOfUsage) reasons.add('Codex reported its usage limit was reached');
+                  else if (requestedAt !== undefined && nowMs - requestedAt >= codexWaitMs) reasons.add(`no Codex result ${Math.round(codexWaitMs / 60000)} minutes after the refresh request or its unfinished review`);
+                  else continue;
+                  waivedCodexChannels.push(channel);
+                }
+                if (waivedCodexChannels.length && core?.info) {
+                  core.info(`Not waiting for Codex (${waivedCodexChannels.join(', ')}) on ${headSha}: ${[...reasons].join('; ')}.`);
+                }
+              }
+              const waived = new Set(waivedCodexChannels);
+              const pendingReviews = matchedReviews.filter(r => !(r.kind === 'codex-review-state' &&
+                r.state.status !== 'completed' && waived.has(`${r.kind}:${r.comment.user.login}:${r.channel}`)));
+              const waivedFields = waivedCodexChannels.length ? { waivedCodexChannels } : {};
               if (
-                [...requiredChannels].some(channel => !currentChannels.has(channel)) ||
-                matchedReviews.some(({ state }) =>
+                [...requiredChannels].some(channel => !currentChannels.has(channel) && !waived.has(channel)) ||
+                pendingReviews.some(({ state }) =>
                   state.commit_sha !== headSha || state.status !== 'completed' || state.has_unresolved_findings !== false
                 )
               ) {
@@ -185,7 +279,7 @@ jobs:
                 const localNeedsRetry = localCodeReview.state.status === 'error' ||
                   (localCodeReview.state.status === 'in_progress' && Number.isFinite(localAgeMs) && localAgeMs >= staleInProgressMs);
                 const missingCodexChannels = [...requiredChannels]
-                  .filter(channel => channel.startsWith('codex-review-state:') && !currentChannels.has(channel))
+                  .filter(channel => channel.startsWith('codex-review-state:') && !currentChannels.has(channel) && !waived.has(channel))
                   .map(channel => channel.slice(channel.lastIndexOf(':') + 1)).sort();
                 const needsCodexRefresh = localCodeReview.state.status === 'completed' &&
                   localCodeReview.state.has_unresolved_findings === false &&
@@ -199,9 +293,10 @@ jobs:
                   ...(needsCodexRefresh ? { codexRefreshChannels: missingCodexChannels } : {}),
                   stickyFindings: null,
                   matchedReviews,
+                  ...waivedFields,
                 };
               }
-              return { ok: true, reason: null, stickyFindings: null, matchedReviews };
+              return { ok: true, reason: null, stickyFindings: null, matchedReviews: pendingReviews, ...waivedFields };
             }
             async function resolvePrWithMergeability(github, {
               owner,
@@ -363,49 +458,56 @@ jobs:
                   return { status: 'unavailable', error };
                 }
               }
+              async function verifySingleTreeCert(commitSha) {
+                const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: commitSha, per_page: 50 });
+                const treeStatus = (statuses || []).find(s => s.context === 'auto-merge/tree-verified' && trustedActors.has(s.creator?.login));
+                if (!treeStatus || treeStatus.state !== 'success') return { ok: false };
+                const descMatch = String(treeStatus.description || '').match(/^tree:([0-9a-f]{40}) merge:([0-9a-f]{40}) PR #(\d+)$/);
+                if (!descMatch) return { ok: false };
+                const [, recordedTreeSha, recordedMergeSha, prNumStr] = descMatch;
+                const { data: commit } = await github.rest.git.getCommit({ owner, repo, commit_sha: commitSha });
+                const parents = (commit.parents || []).map(p => p.sha);
+                if (parents.length !== 2 || !commit.tree?.sha || commit.tree.sha !== recordedTreeSha) return { ok: false };
+                const [prevBase, prHead] = parents;
+                const expectedBasePrefix = `PR #${prNumStr} ${prHead} -> ${targetBase}@${prevBase}`;
+                const expectedTitle = `${expectedBasePrefix} merge:${recordedMergeSha}`;
+                const prRuns = (await listRuns(prHead, 'pull_request')).filter(run =>
+                  isCiWorkflow(run) && run.head_sha === prHead && run.event === 'pull_request'
+                );
+                const matchingBaseRuns = prRuns.filter(run => {
+                  const title = run.display_title || '';
+                  return title === expectedBasePrefix || title.startsWith(`${expectedBasePrefix} merge:`);
+                });
+                const latestMatching = latestRun(matchingBaseRuns);
+                if (
+                  !latestMatching ||
+                  (latestMatching.display_title || '') !== expectedTitle ||
+                  latestMatching.status !== 'completed' ||
+                  latestMatching.conclusion !== 'success'
+                ) {
+                  return { ok: false };
+                }
+                if (!treeStatus.target_url || !latestMatching.html_url || treeStatus.target_url !== latestMatching.html_url) {
+                  return { ok: false };
+                }
+                const verifiedTested = await verifyExactTestedMergeCommit(latestMatching, Number(prNumStr), prHead, prevBase);
+                if (verifiedTested.status !== 'ok' || verifiedTested.testedMergeSha !== recordedMergeSha || verifiedTested.testedTreeSha !== commit.tree.sha) {
+                  return { ok: false };
+                }
+                return { ok: true, prevBase, displayTitle: latestMatching.display_title };
+              }
               async function isTreeEquivalentCertified(sha) {
                 if (!trustEquivalentPrTree) return false;
                 if (!github.rest.git?.getCommit || !github.rest.repos?.listCommitStatusesForRef) return false;
                 try {
-                  const { data: statuses } = await github.rest.repos.listCommitStatusesForRef({ owner, repo, ref: sha, per_page: 50 });
-                  const treeStatus = (statuses || []).find(s => s.context === 'auto-merge/tree-verified' && trustedActors.has(s.creator?.login));
-                  if (!treeStatus || treeStatus.state !== 'success') return false;
-                  const descMatch = String(treeStatus.description || '').match(/^tree:([0-9a-f]{40}) merge:([0-9a-f]{40}) PR #(\d+)$/);
-                  if (!descMatch) return false;
-                  const [, recordedTreeSha, recordedMergeSha, prNumStr] = descMatch;
-                  const { data: commit } = await github.rest.git.getCommit({ owner, repo, commit_sha: sha });
-                  const parents = (commit.parents || []).map(p => p.sha);
-                  if (parents.length !== 2 || !commit.tree?.sha || commit.tree.sha !== recordedTreeSha) return false;
-                  const [prevBase, prHead] = parents;
-                  const expectedBasePrefix = `PR #${prNumStr} ${prHead} -> ${targetBase}@${prevBase}`;
-                  const expectedTitle = `${expectedBasePrefix} merge:${recordedMergeSha}`;
-                  const prRuns = (await listRuns(prHead, 'pull_request')).filter(run =>
-                    isCiWorkflow(run) && run.head_sha === prHead && run.event === 'pull_request'
-                  );
-                  const matchingBaseRuns = prRuns.filter(run => {
-                    const title = run.display_title || '';
-                    return title === expectedBasePrefix || title.startsWith(`${expectedBasePrefix} merge:`);
-                  });
-                  const latestMatching = latestRun(matchingBaseRuns);
-                  if (
-                    !latestMatching ||
-                    (latestMatching.display_title || '') !== expectedTitle ||
-                    latestMatching.status !== 'completed' ||
-                    latestMatching.conclusion !== 'success'
-                  ) {
-                    return false;
-                  }
-                  if (!treeStatus.target_url || !latestMatching.html_url || treeStatus.target_url !== latestMatching.html_url) {
-                    return false;
-                  }
-                  const verifiedTested = await verifyExactTestedMergeCommit(latestMatching, Number(prNumStr), prHead, prevBase);
-                  if (verifiedTested.status !== 'ok' || verifiedTested.testedMergeSha !== recordedMergeSha || verifiedTested.testedTreeSha !== commit.tree.sha) {
-                    return false;
-                  }
-                  let ancestorSha = prevBase;
+                  let cursor = sha;
+                  let tipTitle = null;
                   const MAX_CERTIFIED_HOPS = 8;
-                  let foundPassingAncestor = false;
-                  for (let hop = 0; hop < MAX_CERTIFIED_HOPS && ancestorSha; hop++) {
+                  for (let hop = 0; hop < MAX_CERTIFIED_HOPS && cursor; hop++) {
+                    const cert = await verifySingleTreeCert(cursor);
+                    if (!cert.ok) return false;
+                    if (hop === 0) tipTitle = cert.displayTitle;
+                    const ancestorSha = cert.prevBase;
                     const ancRuns = (await listRuns(ancestorSha)).filter(run =>
                       isCiWorkflow(run) && run.head_sha === ancestorSha && run.head_branch === targetBase &&
                       ['push', 'workflow_dispatch'].includes(run.event)
@@ -420,20 +522,13 @@ jobs:
                         core.info(`Integration CI failed/cancelled on ancestor ${targetBase}@${ancestorSha}; waiting for integration CI on ${targetBase}@${sha}.`);
                         return false;
                       }
-                      foundPassingAncestor = true;
-                      break;
+                      core.info(`Integration CI pending for ${targetBase}@${sha}, but merge tree matches certified PR CI (${tipTitle}); continuing queue.`);
+                      return true;
                     }
-                    const { data: ancCommit } = await github.rest.git.getCommit({ owner, repo, commit_sha: ancestorSha });
-                    const nextParent = (ancCommit.parents || [])[0]?.sha;
-                    if (!nextParent) break;
-                    ancestorSha = nextParent;
+                    cursor = ancestorSha;
                   }
-                  if (!foundPassingAncestor) {
-                    core.info(`No completed passing integration CI found within ${MAX_CERTIFIED_HOPS} ancestor(s) of ${targetBase}@${sha}; waiting for integration CI.`);
-                    return false;
-                  }
-                  core.info(`Integration CI pending for ${targetBase}@${sha}, but merge tree matches certified PR CI (${latestMatching.display_title}); continuing queue.`);
-                  return true;
+                  core.info(`No completed passing integration CI found within ${MAX_CERTIFIED_HOPS} certified ancestor(s) of ${targetBase}@${sha}; waiting for integration CI.`);
+                  return false;
                 } catch (error) {
                   core.warning(`Tree-equivalence check failed for ${sha}; waiting for integration CI: ${error.message}`);
                   return false;
@@ -486,6 +581,15 @@ jobs:
                 }
                 core.info(`Stopping: integration CI has not passed for ${targetBase}@${sha}.`);
                 return false;
+              }
+              async function hasBlockingIntegrationCi(sha) {
+                const targetRuns = (await listRuns(sha)).filter(run =>
+                  isCiWorkflow(run) && run.head_sha === sha && run.head_branch === targetBase &&
+                  ['push', 'workflow_dispatch'].includes(run.event)
+                );
+                if (targetRuns.some(run => run.status !== 'completed' && Number(run.run_attempt || 1) > 1)) return true;
+                const latestCompletedTarget = latestRun(targetRuns.filter(run => run.status === 'completed'));
+                return Boolean(latestCompletedTarget && latestCompletedTarget.conclusion !== 'success');
               }
               async function getUnresolvedThreadCount(pullNumber) {
                 let unresolved = 0;
@@ -637,7 +741,7 @@ jobs:
                 if (ci && ci.status === 'completed' && ci.conclusion !== 'success') return true;
                 if (!ci && request.ageMs >= BRANCH_UPDATE_SLOT_MS) return true;
                 const review = evaluateReviewComments(comments, {
-                  headSha: holder.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, core,
+                  headSha: holder.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, gateActors: [...trustedGateActors], core,
                 });
                 if (review.stickyFindings) return true;
                 if (ci?.status === 'completed' && review.ok && await getUnresolvedThreadCount(pullNumber) > 0) return true;
@@ -820,6 +924,7 @@ jobs:
               }
               if (!await hasPassingIntegrationCi(baseSha)) return;
               const merged = [];
+              const landedTipsThisRun = [];
               const inspectForBatch = async (pullNumber, { allowReviewDispatch = false, reviewOnly = false } = {}) => {
                 const pr = await resolvePrWithMergeability(github, { owner, repo, pullNumber, sleepImpl });
                 if (pr.state !== 'open' || pr.draft || pr.base.ref !== targetBase) return null;
@@ -842,7 +947,7 @@ jobs:
                 if (hasInterruptedMarker(comments, pr.head.sha, baseSha)) return null;
                 const pendingUpdate = currentBaseUpdateRequest(comments);
                 if (pendingUpdate && pendingUpdate.commit_sha === pr.head.sha) return null;
-                const rev = evaluateReviewComments(comments, { headSha: pr.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, core });
+                const rev = evaluateReviewComments(comments, { headSha: pr.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, gateActors: [...trustedGateActors], core });
                 if (
                   allowReviewDispatch &&
                   !rev.ok &&
@@ -860,7 +965,7 @@ jobs:
                 if (!ci.run || ci.failed || ci.unmatched.length > 0) return null;
                 if (!rev.ok) return null;
                 if (await getUnresolvedThreadCount(pr.number) > 0) return null;
-                return { number: pr.number, title: pr.title, headSha: pr.head.sha, changedFiles, comments, matchedReviews: rev.matchedReviews };
+                return { number: pr.number, title: pr.title, headSha: pr.head.sha, changedFiles, comments, matchedReviews: rev.matchedReviews, waivedCodexChannels: rev.waivedCodexChannels || [] };
               };
               const requiredStatusChecks = [
                 ...new Set([
@@ -983,9 +1088,12 @@ jobs:
                     const pendingUpdate = currentBaseUpdateRequest(freshComments);
                     if (pendingUpdate && pendingUpdate.commit_sha === item.headSha) return false;
                     const rev = evaluateReviewComments(freshComments, {
-                      headSha: item.headSha, baseRef: targetBase, agentReviewer, codexReviewer, core,
+                      headSha: item.headSha, baseRef: targetBase, agentReviewer, codexReviewer, gateActors: [...trustedGateActors], core,
                     });
-                    return Boolean(rev.ok && unresolvedCount === 0);
+                    if (!rev.ok || unresolvedCount !== 0) return false;
+                    item.matchedReviews = rev.matchedReviews;
+                    item.waivedCodexChannels = rev.waivedCodexChannels || [];
+                    return true;
                   },
                   verifyIntegrationCiFresh: async () => hasPassingIntegrationCi(initialBaseSha, { allowDispatch: false }),
                 });
@@ -1076,7 +1184,7 @@ jobs:
                     continue;
                   }
                   const ciResult = await getLatestPassingCiRun(pr);
-                  const passingCi = ciResult.run;
+                  let passingCi = ciResult.run;
                   const comments = await getComments();
                   if (hasFailureMarker(comments, headSha)) {
                     core.info(`Skipping PR #${pr.number}: isolated batch CI previously failed for ${headSha} targeting ${targetBase}.`);
@@ -1091,6 +1199,7 @@ jobs:
                     baseRef: targetBase,
                     agentReviewer,
                     codexReviewer,
+                    gateActors: [...trustedGateActors],
                     core,
                   });
                   if (!passingCi) {
@@ -1145,10 +1254,12 @@ jobs:
                   }
                   if (!reviewEval.ok) {
                     core.info(`Skipping PR #${pr.number}: ${reviewEval.reason}`);
-                    if (reviewEval.needsLocalReview) await requestLocalReview(pr.number, headSha, comments, reviewEval.codexRefreshChannels || []);
+                    const pendingUpdate = currentBaseUpdateRequest(comments);
+                    if (reviewEval.needsLocalReview && (!pendingUpdate || pendingUpdate.commit_sha !== headSha)) {
+                      await requestLocalReview(pr.number, headSha, comments, reviewEval.codexRefreshChannels || []);
+                    }
                     continue;
                   }
-                  const matchedReviews = reviewEval.matchedReviews;
                   const unresolvedThreads = await getUnresolvedThreadCount(pr.number);
                   if (unresolvedThreads > 0) {
                     core.info(`Skipping PR #${pr.number}: ${unresolvedThreads} unresolved review thread(s).`);
@@ -1226,7 +1337,7 @@ jobs:
                     continue;
                   }
                   const finalReview = evaluateReviewComments(finalComments, {
-                    headSha, baseRef: targetBase, agentReviewer, codexReviewer, core,
+                    headSha, baseRef: targetBase, agentReviewer, codexReviewer, gateActors: [...trustedGateActors], core,
                   });
                   if (!finalReview.ok || await getUnresolvedThreadCount(pr.number) > 0) {
                     core.info(`Skipping PR #${pr.number}: review verdict or unresolved threads changed before merge.`);
@@ -1237,6 +1348,28 @@ jobs:
                     const verified = await verifyExactTestedMergeCommit(passingCi, pr.number, headSha, baseSha);
                     if (verified.status === 'ok') testedTreeInfo = verified;
                   }
+                  let midRunTipBlocked = false;
+                  for (const tip of landedTipsThisRun) {
+                    if (await hasBlockingIntegrationCi(tip)) {
+                      core.info(`Stopping: integration CI failed/cancelled or is rerunning on mid-run tip ${targetBase}@${tip}.`);
+                      midRunTipBlocked = true;
+                      break;
+                    }
+                  }
+                  if (midRunTipBlocked) break;
+                  const refreshedCi = await getLatestPassingCiRun(pr);
+                  if (!refreshedCi.run || refreshedCi.failed) {
+                    core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' run is no longer passing before merge.`);
+                    continue;
+                  }
+                  if (
+                    testedTreeInfo &&
+                    (refreshedCi.run.id !== passingCi.id ||
+                      Number(refreshedCi.run.run_attempt || 1) !== Number(passingCi.run_attempt || 1))
+                  ) {
+                    testedTreeInfo = null;
+                  }
+                  passingCi = refreshedCi.run;
                   if (!await hasPassingIntegrationCi(initialBaseSha, { allowDispatch: false })) {
                     core.info(`Stopping: integration CI on ${targetBase}@${initialBaseSha} is no longer passing before merge.`);
                     break;
@@ -1287,14 +1420,10 @@ jobs:
                     try {
                       const { data: landedCommit } = await github.rest.git.getCommit({ owner, repo, commit_sha: mergeSha });
                       const landedParents = (landedCommit.parents || []).map(p => p.sha);
-                      if (landedParents.length >= 1 && landedParents[0] === mergedOnto) {
+                      if (landedParents.length === 2 && landedParents[0] === mergedOnto && landedParents[1] === headSha) {
                         landedParentVerified = true;
                         if (testedTreeInfo) {
-                          if (
-                            landedParents.length === 2 &&
-                            landedParents[1] === headSha &&
-                            landedCommit.tree?.sha === testedTreeInfo.testedTreeSha
-                          ) {
+                          if (landedCommit.tree?.sha === testedTreeInfo.testedTreeSha) {
                             if (github.rest.repos?.createCommitStatus) {
                               try {
                                 await github.rest.repos.createCommitStatus({
@@ -1316,7 +1445,7 @@ jobs:
                           }
                         }
                       } else {
-                        core.warning(`PR #${pr.number} landed onto ${landedParents[0] || 'unknown parent'} instead of expected ${mergedOnto}; stopping merge loop until integration CI validates ${mergeSha}.`);
+                        core.warning(`PR #${pr.number} landed with parents [${landedParents.join(', ')}] instead of expected [${mergedOnto}, ${headSha}]; stopping merge loop until integration CI validates ${mergeSha}.`);
                       }
                     } catch (error) {
                       core.warning(`Could not verify landed parent of ${mergeSha} (${error.message}); stopping merge loop until integration CI validates ${mergeSha}.`);
@@ -1325,6 +1454,7 @@ jobs:
                     core.warning(`git.getCommit unavailable to verify landed parent of ${mergeSha}; stopping merge loop until integration CI validates ${mergeSha}.`);
                   }
                   baseSha = mergeSha;
+                  landedTipsThisRun.push(mergeSha);
                   merged.push(pr.number);
                   try {
                     await github.rest.issues.createComment({
@@ -1337,7 +1467,8 @@ jobs:
                         `- Merged onto: \`${mergedOnto}\``,
                         `- Merge SHA: \`${mergeSha}\` (integration CI on \`${targetBase}\` checks the combined result before the next batch)`,
                         `- PR CI (\`${ciWorkflowName}\`): passed for this head (${passingCi.html_url})`,
-                        ...matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
+                        ...finalReview.matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
+                        ...waivedCodexRecordLines(finalReview.waivedCodexChannels),
                         `- Unresolved review threads: 0`,
                       ].join('\n'),
                     });
