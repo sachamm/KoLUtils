@@ -48,14 +48,9 @@ jobs:
        github.event.issue.pull_request != null &&
        ((github.event.comment.user.login == 'sachamm' &&
          (contains(github.event.comment.body, 'agent-review-state:v1') ||
-          contains(github.event.comment.body, 'codex-review-state:v1') ||
           contains(github.event.comment.body, '/auto-merge'))) ||
-        ((github.event.comment.user.login == vars.AGENT_REVIEW_LOGIN ||
-          github.event.comment.user.login == 'chatgpt-codex-connector[bot]') &&
-         (contains(github.event.comment.body, 'agent-review-state:v1') ||
-          contains(github.event.comment.body, 'codex-review-state:v1'))) ||
-        (github.event.comment.user.login == 'chatgpt-codex-connector[bot]' &&
-         contains(github.event.comment.body, 'usage limit')))) ||
+        (github.event.comment.user.login == vars.AGENT_REVIEW_LOGIN &&
+         contains(github.event.comment.body, 'agent-review-state:v1')))) ||
       (github.event_name == 'pull_request_target' &&
        github.event.pull_request.base.ref == 'main' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
@@ -104,10 +99,16 @@ jobs:
                 return `- ${channel.slice(channel.lastIndexOf(':') + 1)} review (\`codex-review-state\` by \`${login}\`): waived, no completed result for this head (Codex usage limit or timeout)`;
               });
             }
-            function evaluateReviewComments(comments, { headSha, baseRef, agentReviewer, codexReviewer = 'chatgpt-codex-connector[bot]', staleInProgressMs = 30 * 60 * 1000, codexWaitMs = CODEX_WAIT_MS, gateActors = ['github-actions[bot]'], nowMs = Date.now(), core } = {}) {
+            function reviewRecordLines(matchedReviews, waivedChannels) {
+              return [
+                ...(matchedReviews || []).map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
+                ...waivedCodexRecordLines(waivedChannels),
+              ];
+            }
+            function evaluateReviewComments(comments, { headSha, baseRef, agentReviewer, codexReviewer = 'chatgpt-codex-connector[bot]', requireCodexReview = false, staleInProgressMs = 30 * 60 * 1000, missingReviewGraceMs = 5 * 60 * 1000, prUpdatedAt = null, codexWaitMs = CODEX_WAIT_MS, gateActors = ['github-actions[bot]'], nowMs = Date.now(), core } = {}) {
               function isTrustedMarker(login, kind) {
                 return (kind === 'agent-review-state' && login === agentReviewer) ||
-                  (kind === 'codex-review-state' && login === codexReviewer);
+                  (requireCodexReview && kind === 'codex-review-state' && login === codexReviewer);
               }
               const reviewStreams = new Map();
               const requiredChannels = new Set();
@@ -169,10 +170,12 @@ jobs:
               }
               const localCodeReview = matchedReviews.find(result => result.kind === 'agent-review-state' && result.channel === 'code');
               if (!localCodeReview) {
+                const updatedMs = prUpdatedAt ? new Date(prUpdatedAt).getTime() : NaN;
+                const missingOverdue = Number.isFinite(updatedMs) && (nowMs - updatedMs) >= missingReviewGraceMs;
                 return {
                   ok: false,
                   reason: `awaiting the required local agent review from ${agentReviewer} for ${headSha} on ${baseRef}.`,
-                  needsLocalReview: true,
+                  ...(missingOverdue ? { needsLocalReview: true } : {}),
                   stickyFindings: null,
                   matchedReviews,
                 };
@@ -333,6 +336,7 @@ jobs:
               ciWorkflowFile,
               agentReviewer: agentReviewerInput,
               dispatchToken,
+              requireCodexReview = false,
               manualMergePaths = [],
               batchMerge = true,
               batchMinSize = 2,
@@ -741,7 +745,7 @@ jobs:
                 if (ci && ci.status === 'completed' && ci.conclusion !== 'success') return true;
                 if (!ci && request.ageMs >= BRANCH_UPDATE_SLOT_MS) return true;
                 const review = evaluateReviewComments(comments, {
-                  headSha: holder.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, gateActors: [...trustedGateActors], core,
+                  headSha: holder.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, requireCodexReview, gateActors: [...trustedGateActors], core,
                 });
                 if (review.stickyFindings) return true;
                 if (ci?.status === 'completed' && review.ok && await getUnresolvedThreadCount(pullNumber) > 0) return true;
@@ -947,7 +951,7 @@ jobs:
                 if (hasInterruptedMarker(comments, pr.head.sha, baseSha)) return null;
                 const pendingUpdate = currentBaseUpdateRequest(comments);
                 if (pendingUpdate && pendingUpdate.commit_sha === pr.head.sha) return null;
-                const rev = evaluateReviewComments(comments, { headSha: pr.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, gateActors: [...trustedGateActors], core });
+                const rev = evaluateReviewComments(comments, { headSha: pr.head.sha, baseRef: targetBase, agentReviewer, codexReviewer, requireCodexReview, prUpdatedAt: pr.updated_at, gateActors: [...trustedGateActors], core });
                 if (
                   allowReviewDispatch &&
                   !rev.ok &&
@@ -965,7 +969,8 @@ jobs:
                 if (!ci.run || ci.failed || ci.unmatched.length > 0) return null;
                 if (!rev.ok) return null;
                 if (await getUnresolvedThreadCount(pr.number) > 0) return null;
-                return { number: pr.number, title: pr.title, headSha: pr.head.sha, changedFiles, comments, matchedReviews: rev.matchedReviews, waivedCodexChannels: rev.waivedCodexChannels || [] };
+                return { number: pr.number, title: pr.title, headSha: pr.head.sha, changedFiles, comments, matchedReviews: rev.matchedReviews,
+                  reviewRecordLines: reviewRecordLines(rev.matchedReviews, rev.waivedCodexChannels) };
               };
               const requiredStatusChecks = [
                 ...new Set([
@@ -1088,11 +1093,11 @@ jobs:
                     const pendingUpdate = currentBaseUpdateRequest(freshComments);
                     if (pendingUpdate && pendingUpdate.commit_sha === item.headSha) return false;
                     const rev = evaluateReviewComments(freshComments, {
-                      headSha: item.headSha, baseRef: targetBase, agentReviewer, codexReviewer, gateActors: [...trustedGateActors], core,
+                      headSha: item.headSha, baseRef: targetBase, agentReviewer, codexReviewer, requireCodexReview, gateActors: [...trustedGateActors], core,
                     });
                     if (!rev.ok || unresolvedCount !== 0) return false;
                     item.matchedReviews = rev.matchedReviews;
-                    item.waivedCodexChannels = rev.waivedCodexChannels || [];
+                    item.reviewRecordLines = reviewRecordLines(rev.matchedReviews, rev.waivedCodexChannels);
                     return true;
                   },
                   verifyIntegrationCiFresh: async () => hasPassingIntegrationCi(initialBaseSha, { allowDispatch: false }),
@@ -1199,6 +1204,8 @@ jobs:
                     baseRef: targetBase,
                     agentReviewer,
                     codexReviewer,
+                    requireCodexReview,
+                    prUpdatedAt: pr.updated_at,
                     gateActors: [...trustedGateActors],
                     core,
                   });
@@ -1209,12 +1216,7 @@ jobs:
                     } else {
                       core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
                       const pendingUpdate = currentBaseUpdateRequest(comments);
-                      if (
-                        !reviewEval.ok &&
-                        reviewEval.needsLocalReview &&
-                        !ciResult.failed &&
-                        (!pendingUpdate || pendingUpdate.commit_sha !== headSha)
-                      ) {
+                      if (!ciResult.failed && (!pendingUpdate || pendingUpdate.commit_sha !== headSha)) {
                         if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
                           pr = await resolvePrWithMergeability(github, {
                             owner,
@@ -1244,10 +1246,12 @@ jobs:
                           continue;
                         }
                         if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
-                          core.info(`Deferring parallel review for PR #${pr.number}: mergeability is still unknown.`);
+                          core.info(`Deferring PR #${pr.number}: mergeability is still unknown.`);
                           continue;
                         }
-                        await requestLocalReview(pr.number, headSha, comments, reviewEval.codexRefreshChannels || []);
+                        if (!reviewEval.ok && reviewEval.needsLocalReview) {
+                          await requestLocalReview(pr.number, headSha, comments, reviewEval.codexRefreshChannels || []);
+                        }
                       }
                     }
                     continue;
@@ -1337,7 +1341,7 @@ jobs:
                     continue;
                   }
                   const finalReview = evaluateReviewComments(finalComments, {
-                    headSha, baseRef: targetBase, agentReviewer, codexReviewer, gateActors: [...trustedGateActors], core,
+                    headSha, baseRef: targetBase, agentReviewer, codexReviewer, requireCodexReview, gateActors: [...trustedGateActors], core,
                   });
                   if (!finalReview.ok || await getUnresolvedThreadCount(pr.number) > 0) {
                     core.info(`Skipping PR #${pr.number}: review verdict or unresolved threads changed before merge.`);
@@ -1467,8 +1471,7 @@ jobs:
                         `- Merged onto: \`${mergedOnto}\``,
                         `- Merge SHA: \`${mergeSha}\` (integration CI on \`${targetBase}\` checks the combined result before the next batch)`,
                         `- PR CI (\`${ciWorkflowName}\`): passed for this head (${passingCi.html_url})`,
-                        ...finalReview.matchedReviews.map(result => `- ${result.channel} review (\`${result.kind}\` by \`${result.comment.user.login}\`): completed with no unresolved findings (${result.comment.html_url})`),
-                        ...waivedCodexRecordLines(finalReview.waivedCodexChannels),
+                        ...reviewRecordLines(finalReview.matchedReviews, finalReview.waivedCodexChannels),
                         `- Unresolved review threads: 0`,
                       ].join('\n'),
                     });
@@ -1503,4 +1506,5 @@ jobs:
               agentReviewer: process.env.AGENT_REVIEW_LOGIN,
               dispatchToken: process.env.AGENT_OPS_DISPATCH_TOKEN,
               batchMerge: false,
+              requireCodexReview: false,
             });

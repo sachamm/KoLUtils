@@ -12,39 +12,24 @@ test('unprotected bases or unenforced checks require manual merges', async () =>
   }
 });
 
-test('late Codex refresh is independent of the completed local review request lease', async () => {
-  const requested = await evaluateDetailed([]);
-  const lease = body => ({ user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString(), body });
-  const comments = [cleanComment(), lease(requested.createdComments[0].body), {
+test('hosted Codex comments are ignored by default (requireCodexReview=false)', async () => {
+  const comments = [cleanComment(), {
     user: { login: 'chatgpt-codex-connector[bot]' }, created_at: new Date().toISOString(),
     body: `<!-- codex-review-state:v1 ${JSON.stringify({ code_review: {
       commit_sha: 'old-head', status: 'completed', has_unresolved_findings: false,
     }, security_review: { status: null } })} -->`,
   }];
-  const refresh = await evaluateDetailed(comments);
-  assert.equal(refresh.hubDispatches.length, 1);
-  assert.equal(refresh.hubDispatches[0].event_type, 'review-pr');
-  assert.match(refresh.createdComments[0].body, /agent-codex-refresh-request:v1/);
-  const repeated = await evaluateDetailed([...comments, lease(refresh.createdComments[0].body)]);
-  assert.equal(repeated.hubDispatches.length, 0);
-  assert.equal(repeated.merged.length, 0);
-  const lateSecurity = { user: { login: 'chatgpt-codex-connector[bot]' },
-    created_at: new Date(Date.now() + 1).toISOString(),
-    body: `<!-- codex-review-state:v1 ${JSON.stringify({
-      code_review: { commit_sha: HEAD, status: 'completed', has_unresolved_findings: false },
-      security_review: { commit_sha: 'old-head', status: 'completed', has_unresolved_findings: false },
-    })} -->`,
-  };
-  const security = await evaluateDetailed([...comments, lease(refresh.createdComments[0].body), lateSecurity]);
-  assert.equal(security.hubDispatches.length, 1);
-  assert.deepEqual(JSON.parse(security.createdComments[0].body.match(/\{.*\}/)[0]).channels, ['security']);
+  const result = await evaluateDetailed(comments);
+  assert.equal(result.hubDispatches.length, 0);
+  assert.equal(result.merged.length, 1);
 });
 
 test('local review is bound to the head and target base ref, not the base SHA', async () => {
   for (const fields of [{ base_ref: 'another-base' }, { base_ref: null, base_sha: null }]) {
     const result = await evaluateDetailed([cleanComment(fields)]);
     assert.equal(result.merged.length, 0);
-    assert.equal(result.hubDispatches[0].event_type, 'review-pr');
+    // Primary review dispatch is owned by dispatch-review.yml; auto-merge waits without duplicate dispatch.
+    assert.equal(result.hubDispatches.length, 0);
   }
   const moved = await evaluateDetailed([cleanComment({ base_sha: 'old-base' })]);
   assert.equal(moved.merged.length, 1);
@@ -150,27 +135,33 @@ test('every CI checkout proves it tested the immutable head snapshot', () => {
   }
 });
 
-test('queued review requests are leased to the trusted current head', async () => {
-  const first = await evaluateDetailed([]);
+test('missing reviews wait for dispatch-review.yml while errored reviews retry under a trusted lease', async () => {
+  const missing = await evaluateDetailed([]);
+  assert.equal(missing.hubDispatches.length, 0);
+  assert.equal(missing.merged.length, 0);
+
+  const errored = cleanComment({ status: 'error', has_unresolved_findings: true });
+  const first = await evaluateDetailed([errored]);
   assert.equal(first.hubDispatches.length, 1);
   const request = { user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString(),
     body: first.createdComments[0].body };
-  const repeated = await evaluateDetailed([request]);
+  const repeated = await evaluateDetailed([errored, request]);
   assert.equal(repeated.hubDispatches.length, 0);
   assert.equal(repeated.merged.length, 0);
   for (const change of [
     { user: { login: 'untrusted' } }, { created_at: new Date(Date.now() - 3600001).toISOString() },
     { body: request.body.replace(HEAD, 'old-head') },
   ]) {
-    assert.equal((await evaluateDetailed([{ ...request, ...change }])).hubDispatches.length, 1);
+    assert.equal((await evaluateDetailed([errored, { ...request, ...change }])).hubDispatches.length, 1);
   }
   // A request made before the base moved still covers the same head.
-  assert.equal((await evaluateDetailed([{ ...request, body: request.body.replace(BASE, 'old-base') }])).hubDispatches.length, 0);
+  assert.equal((await evaluateDetailed([errored, { ...request, body: request.body.replace(BASE, 'old-base') }])).hubDispatches.length, 0);
 });
 
-test('a failed review dispatch does not block another ready PR', async () => {
+test('a failed review recovery dispatch does not block another ready PR', async () => {
+  const errored = cleanComment({ status: 'error', has_unresolved_findings: true });
   const result = await evaluateDetailed(undefined, { prNumbers: [2, 1], payload: { issue: { number: 2 } },
-    commentsByPr: { 2: [] }, reviewDispatchFails: true });
+    commentsByPr: { 2: [errored] }, reviewDispatchFails: true });
   assert.deepEqual(result.merged, [1]);
   assert.ok(result.logs.some(message => message.includes('503')));
 });
@@ -403,19 +394,24 @@ test('tree-equivalence certification, pre-merge base movement, and pending integ
     assert.deepEqual(overlappingTip.merged, []);
   }
 
-  // Parallel review dispatch while PR CI is pending: dispatches once, respects lease dedup, suppresses after CI failure or unknown->dirty
+  // While PR CI is pending: missing review does NOT duplicate-dispatch (owned by dispatch-review.yml),
+  // whereas an errored review retries once under lease dedup and suppresses after CI failure or unknown->dirty.
   const pendingRuns = [defaultRuns()[0], { ...defaultRuns()[1], status: 'in_progress', conclusion: null }];
-  const parallelFirst = await evaluateDetailed([], { runs: pendingRuns });
+  const parallelMissing = await evaluateDetailed([], { runs: pendingRuns });
+  assert.equal(parallelMissing.merged.length, 0);
+  assert.equal(parallelMissing.hubDispatches.length, 0);
+  const erroredPending = cleanComment({ status: 'error', has_unresolved_findings: true });
+  const parallelFirst = await evaluateDetailed([erroredPending], { runs: pendingRuns });
   assert.equal(parallelFirst.merged.length, 0);
   assert.equal(parallelFirst.hubDispatches.length, 1);
   assert.equal(parallelFirst.hubDispatches[0].event_type, 'review-pr');
   const parallelLease = { user: { login: 'github-actions[bot]' }, created_at: new Date().toISOString(), body: parallelFirst.createdComments[0].body };
-  const parallelDedup = await evaluateDetailed([parallelLease], { runs: pendingRuns });
+  const parallelDedup = await evaluateDetailed([erroredPending, parallelLease], { runs: pendingRuns });
   assert.equal(parallelDedup.hubDispatches.length, 0);
   const failedRuns = [defaultRuns()[0], { ...defaultRuns()[1], status: 'completed', conclusion: 'failure' }];
-  const parallelFailed = await evaluateDetailed([], { runs: failedRuns });
+  const parallelFailed = await evaluateDetailed([erroredPending], { runs: failedRuns });
   assert.equal(parallelFailed.hubDispatches.length, 0);
-  const unknownNoCi = await evaluateDetailed([], { pr: { mergeable_state: 'unknown' }, runs: [defaultRuns()[0]] });
+  const unknownNoCi = await evaluateDetailed([erroredPending], { pr: { mergeable_state: 'unknown' }, runs: [defaultRuns()[0]] });
   assert.equal(unknownNoCi.hubDispatches.length, 0);
 
   // Existing trusted batch failure/suspect/interrupted markers remain enforced even with batchMerge: false
