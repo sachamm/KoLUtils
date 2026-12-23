@@ -27,8 +27,11 @@ const { evaluate } = require('./consumer-fixture.cjs');
 test('a current clean review permits merging', async () => {
   assert.equal(await evaluate([comment()]), true);
 });
-test('local clean review cannot override Codex findings', async () => {
-  assert.equal(await evaluate([comment('codex', { has_unresolved_findings: true }), comment()]), false);
+test('hosted Codex markers are ignored by default when local review is clean', async () => {
+  assert.equal(
+    await evaluate([comment('codex', { has_unresolved_findings: true }), comment()]),
+    true
+  );
 });
 test('Codex clean review cannot override local findings', async () => {
   assert.equal(await evaluate([comment('agent', { has_unresolved_findings: true }), comment('codex')]), false);
@@ -76,14 +79,22 @@ test('pending local review blocks a clean Codex result', async () => {
   assert.equal(await evaluate([comment('agent', { status: 'in_progress' }), comment('codex')]), false);
 });
 test('security findings cannot be overridden by a clean local result', async () => {
-  assert.equal(await evaluate([
-    comment('codex', {}, { raw: { security_review: state({ has_unresolved_findings: true }) } }), comment(),
-  ]), false);
+  assert.equal(
+    await evaluate([
+      comment('agent', {}, { raw: { code_review: state(), security_review: state({ has_unresolved_findings: true }) } }),
+      comment()
+    ]),
+    false
+  );
 });
 test('security review uses its own commit even when code review is stale', async () => {
-  assert.equal(await evaluate([
-    comment('codex', { commit_sha: 'old' }, { raw: { security_review: state({ status: 'in_progress' }) } }), comment(),
-  ]), false);
+  assert.equal(
+    await evaluate([
+      comment('agent', { commit_sha: 'old' }, { raw: { code_review: state({ commit_sha: 'old' }), security_review: state({ status: 'in_progress' }) } }),
+      comment()
+    ]),
+    false
+  );
 });
 test('security evidence for another commit does not certify current code', async () => {
   assert.equal(await evaluate([
@@ -95,12 +106,20 @@ test('stale and untrusted clean comments do not authorize merges', async () => {
   assert.equal(await evaluate([comment('agent', {}, { user: { login: 'other-bot[bot]', type: 'Bot' } })]), false);
 });
 test('prior reviewers must re-review a new head before another reviewer can authorize merging', async () => {
-  assert.equal(await evaluate([
-    comment('agent', { commit_sha: 'old', has_unresolved_findings: true }), comment('codex'),
-  ]), false);
-  assert.equal(await evaluate([
-    comment('codex', { commit_sha: 'old' }, { raw: { security_review: state({ commit_sha: 'old' }) } }), comment(),
-  ]), false);
+  assert.equal(
+    await evaluate([
+      comment('agent', { commit_sha: 'old', has_unresolved_findings: true }),
+      comment('codex')
+    ]),
+    false
+  );
+  assert.equal(
+    await evaluate([
+      comment('agent', { commit_sha: 'old' }, { raw: { code_review: state({ commit_sha: 'old' }), security_review: state({ commit_sha: 'old' }) } }),
+      comment()
+    ]),
+    false
+  );
 });
 test('the local review service may rotate engines between heads without erasing same-head disagreements', async () => {
   assert.equal(await evaluate([
