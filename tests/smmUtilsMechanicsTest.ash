@@ -1090,6 +1090,7 @@ void testFreeRestMPPreparation() {
  check(count(choices)==10 && (choices contains "free-rest.10") && !(choices contains "free-rest.11"),"free rests offer at most ten quantities even with more rests available");
  check(choices["free-rest.10"].costs["rest.free"]==10 && count(choices["free-rest.10"].costs)==1 && choices["free-rest.10"].gains["mp.current"]==400 && choices["free-rest.10"].opportunity==30,"each free rest spends one shared rest for its guaranteed MP at the explicit price");
  check(choices["free-rest.1"].order==8 && choices["free-rest.1"].caps["mp.current"]==1500 && choices["free-rest.1"].caps["route.mp"]==1440,"free rests occupy stage eight and cap physical and route MP");
+ check(choices["free-rest.1"].description=="1 free rest before the block" && choices["free-rest.2"].description=="2 free rests before the block","free-rest descriptions name singular and plural quantities");
  check(pools["rest.free"].remaining==12 && pools["mp.current"].remaining==100,"building the free-rest forecast leaves physical capacity unchanged");
  SmmRPAction [string] actions; actions["cast"]=smmRPNewAction("cast",1,100);
  actions["cast"].costs["mp.current"]=180;

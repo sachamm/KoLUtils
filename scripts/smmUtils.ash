@@ -11832,7 +11832,7 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
      && prices["rest.free"].opportunity>=0 && prices["rest.free"].opportunity<=1000000000.0) {
   int rests=min(10,smmRPSpendable("rest.free",owner,resources,holds));
   if (rests>0) for quantity from 1 to rests if (quantity*prices["rest.free"].opportunity<=1000000000.0)
-   result["free-rest."+quantity]=smmRPMPPreparation(quantity+" free rests before the block","rest.free",quantity,min(state.restmp,state.maxmp),8,state.maxmp,prices["rest.free"].opportunity,resources);
+   result["free-rest."+quantity]=smmRPMPPreparation(quantity+" free rest"+(quantity==1 ? "" : "s")+" before the block","rest.free",quantity,min(state.restmp,state.maxmp),8,state.maxmp,prices["rest.free"].opportunity,resources);
  }
  return result;
 }
