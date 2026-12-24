@@ -78,17 +78,28 @@ boolean smmAcquisitionRetrieve(int quantity,item it) {
 int smmAcquisitionRetrievalLimit(int configured,int cap) {
  return configured>0 && cap>0 ? min(configured,cap) : -1;
 }
+// The cap for a retrieval that follows a purchase attempt: the standing cap, or
+// the unit cost already approved for that attempt when that is lower. The mall
+// price can rise once the attempt has bought the cheap copies.
+int smmAcquisitionFallbackCap(int standingCap,int approvedCost) {
+ return approvedCost>0 ? min(standingCap,approvedCost) : standingCap;
+}
 string smmAcquisitionRetrieveHook; // offline tests replace the native retrieval
 // Retrieve without automatically buying anything priced above cap Meat; a cap
-// of 0 or less buys nothing. The configured limit returns on every exit,
-// including an abort inside the retrieval.
+// of 0 or less buys nothing. The user's buyScript is off meanwhile, because it
+// could buy on its own. Both settings return on every exit, including an abort.
 boolean smmAcquisitionRetrieveCapped(int quantity,item it,int cap) {
  string configured=smmRecoveryProperty("autoBuyPriceLimit");
+ string buyScript=smmRecoveryProperty("buyScript");
  try {
+  smmRecoverySetProperty("buyScript","");
   smmRecoverySetProperty("autoBuyPriceLimit",smmAcquisitionRetrievalLimit(configured.to_int(),cap).to_string());
   if (smmAcquisitionRetrieveHook!="") return call boolean smmAcquisitionRetrieveHook(quantity,it);
   return smmAcquisitionRetrieve(quantity,it);
- } finally { smmRecoverySetProperty("autoBuyPriceLimit",configured); }
+ } finally {
+  smmRecoverySetProperty("autoBuyPriceLimit",configured);
+  smmRecoverySetProperty("buyScript",buyScript);
+ }
 }
 
 // Museum guards, defined with smmMuseumSaleQuantity below
@@ -1464,7 +1475,7 @@ int newAcquire(item anItem, int target, int priceLimit) {
 // pulls from closet or storage
 // craft or buy (whichever is cheaper with a user confirmation for buying over mafia's preference-set limit)
 // finally uses retrieve_item (see Retrieval order in the wiki for more info)), which buys nothing above
-// smmAcquisitionStandingCap or a lower caller ceiling, and nothing at all when the price is unknown
+// smmAcquisitionStandingCap or the approved cost (5% slop included), and nothing at all when the price is unknown
 
 // attempts to determine if crafting or buying is cheaper and use the cheaper option preferentially.
 // differs from retrieve_item in that it crafts or buys depending on price
@@ -1556,10 +1567,7 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 	// try the built-in retrieve_item LAST, as this doesn't check for the cheapest way to acquire before doing it
 	// but will buy from coinmasters correctly
 	if (needed > 0) {
-		int retrievalCap = smmAcquisitionStandingCap(anItem);
-		// an explicit ceiling also binds here, at the higher cost if the user approved one above
-		if (maxAcquireCost > 0) retrievalCap = min(retrievalCap, acquireCostToUse);
-		smmAcquisitionRetrieveCapped(target, anItem, retrievalCap);
+		smmAcquisitionRetrieveCapped(target, anItem, smmAcquisitionFallbackCap(smmAcquisitionStandingCap(anItem), acquireCostToUse));
 		invAmount = item_amount(anItem);
 		needed = target - invAmount;
 	}

@@ -179,9 +179,9 @@ void testRecoveryPolicy() {
  clear(smmRecoveryTestProperties);
  smmRecoveryPolicyTestMode=false;
 }
-int retrieveCalls; int retrieveQuantity; string retrieveLimit;
+int retrieveCalls; int retrieveQuantity; string retrieveLimit; string retrieveBuyScript;
 boolean retrieveFixture(int quantity,item it) {
- retrieveCalls+=1; retrieveQuantity=quantity; retrieveLimit=smmRecoveryProperty("autoBuyPriceLimit");
+ retrieveCalls+=1; retrieveQuantity=quantity; retrieveLimit=smmRecoveryProperty("autoBuyPriceLimit"); retrieveBuyScript=smmRecoveryProperty("buyScript");
  return true;
 }
 // KoL Utils #112: purchase boundaries without a purchase adapter, and items the game keeps.
@@ -191,8 +191,10 @@ void testPurchaseFallbacks() {
  check(smmAcquisitionRetrievalLimit(20000,0)==-1 && smmAcquisitionRetrievalLimit(0,200)==-1 && smmAcquisitionRetrievalLimit(-1,200)==-1,"a refusal is -1, because KoLmafia resets a limit of 0 to 20,000");
  clear(smmRecoveryTestProperties); smmRecoveryPolicyTestMode=true; // logged out, KoLmafia stores no user preferences
  smmRecoveryTestProperties["autoBuyPriceLimit"]="20000";
+ check(smmAcquisitionFallbackCap(10000,105)==105 && smmAcquisitionFallbackCap(200,1000)==200 && smmAcquisitionFallbackCap(200,0)==200 && smmAcquisitionFallbackCap(0,105)==0,"a mall price that rose after the approved purchase cannot raise the fallback's cap, and approval cannot replace an unknown price");
+ smmRecoveryTestProperties["buyScript"]="fixture-buy"; retrieveBuyScript="unset";
  smmAcquisitionRetrieveHook="retrieveFixture";
- check(smmAcquisitionRetrieveCapped(3,$item[seal tooth],200) && retrieveCalls==1 && retrieveQuantity==3 && retrieveLimit=="200" && smmRecoveryTestProperties["autoBuyPriceLimit"]=="20000","the cap holds during the retrieval only");
+ check(smmAcquisitionRetrieveCapped(3,$item[seal tooth],200) && retrieveCalls==1 && retrieveQuantity==3 && retrieveLimit=="200" && smmRecoveryTestProperties["autoBuyPriceLimit"]=="20000" && retrieveBuyScript=="" && smmRecoveryTestProperties["buyScript"]=="fixture-buy","the cap holds during the retrieval only");
  check(smmAcquisitionRetrieveCapped(1,$item[seal tooth],0) && retrieveLimit=="-1" && smmRecoveryTestProperties["autoBuyPriceLimit"]=="20000","an unknown price retrieves without buying");
  retrieveLimit="";
  // Untradeable with no recipe and no store. acquireCost prices that at 999,999,999,999,
@@ -209,6 +211,8 @@ void testPurchaseFallbacks() {
   check(smmRestoreMP(100,ownedOnly) && recoveryNPCs=="false" && recoveryItemsSeen=="" && smmRecoveryTestProperties["autoSatisfyWithNPCs"]=="true","without an adapter MP recovery never buys from NPC stores: "+ownedOnly);
  }
  clear(smmRecoveryTestProperties); smmRecoveryPolicyTestMode=false;
+ // Outside test mode a logged-out restore_mp(20) returns true, so this fails if the native call returns.
+ check(!smmRestoreMP(20) && !smmRestoreMP(20,false),"without an adapter MP recovery never falls back to an unscoped restore_mp");
 
  foreach it in $items[meatball machine,portable steam unit]
   check(!it.reusable && smmItemKeptOnUse(it) && smmMuseumMacroToolReusable(it),"the game keeps an item KoLmafia marks single-use: "+it);

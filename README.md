@@ -266,9 +266,10 @@ costs must be strictly below their limits. The total covers only missing copies.
 Set either limit to 0 to require confirmation unless the caller supplies an
 explicit `maxAcquireCost`. Declining confirmation stops acquisition, including
 the final `retrieve_item` fallback. That fallback buys nothing priced above twice
-the mall price (or the NPC store price when the mall has none), above an explicit
-`maxAcquireCost` unless you approved a higher cost, or when the price is unknown.
-It lowers `autoBuyPriceLimit` for the retrieval and restores it on every exit.
+the mall price (or the NPC store price when the mall has none), above the higher
+of `maxAcquireCost` and the quoted cost plus 5% slop, or when the price is
+unknown. It lowers `autoBuyPriceLimit` and clears `buyScript` for the retrieval,
+and restores both on every exit.
 
 
 ### saveState / restoreState

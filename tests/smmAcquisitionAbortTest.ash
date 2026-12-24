@@ -9,12 +9,12 @@ boolean abortingRetrieval(int quantity,item it) {
 }
 void main() {
  smmRecoveryPolicyTestMode=true;
- smmRecoveryTestProperties["autoBuyPriceLimit"]="20000";
+ smmRecoveryTestProperties["autoBuyPriceLimit"]="20000"; smmRecoveryTestProperties["buyScript"]="fixture-buy";
  smmAcquisitionRetrieveHook="abortingRetrieval";
  try {
   smmAcquisitionRetrieveCapped(1,$item[seal tooth],200);
  } finally {
-  if (limitDuring=="200" && smmRecoveryTestProperties["autoBuyPriceLimit"]=="20000") print("PASS smmAcquisitionAbortTest: 1 checks");
-  else print("FAIL: an abort during a capped retrieval must restore autoBuyPriceLimit (during: "+limitDuring+", after: "+smmRecoveryTestProperties["autoBuyPriceLimit"]+")");
+  if (limitDuring=="200" && smmRecoveryTestProperties["autoBuyPriceLimit"]=="20000" && smmRecoveryTestProperties["buyScript"]=="fixture-buy") print("PASS smmAcquisitionAbortTest: 1 checks");
+  else print("FAIL: an abort during a capped retrieval must restore autoBuyPriceLimit and buyScript (limit during: "+limitDuring+", after: "+smmRecoveryTestProperties["autoBuyPriceLimit"]+")");
  }
 }
