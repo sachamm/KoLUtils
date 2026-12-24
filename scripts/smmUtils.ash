@@ -325,6 +325,12 @@ SmmMuseumMacroUse smmMuseumMacroUses(string macro) {
  return result;
 }
 
+// KoLmafia keeps reusable and combat_reusable as separate item attributes.
+// Either kind leaves its copy in inventory after a combat use (seal tooth).
+boolean smmMuseumMacroToolReusable(item it) {
+ return it!=$item[none] && (it.reusable || it.combat_reusable);
+}
+
 boolean smmMuseumMacroReady(SmmMuseumMacroUse use,int [item] physical,int [item] spare,boolean [item] reusable) {
  if (!use.valid) return false;
  foreach it, quantity in use.uses {
@@ -5073,7 +5079,7 @@ string smmMuseumGuardMacro(string macro) {
  SmmMuseumMacroUse use=smmMuseumMacroUses(macro);
  int [item] physical; int [item] spare; boolean [item] reusable;
  foreach it, quantity in use.uses {
-  physical[it]=item_amount(it); reusable[it]=it.reusable;
+  physical[it]=item_amount(it); reusable[it]=smmMuseumMacroToolReusable(it);
   int reserve=smmMuseumReservedCopies(it,false); // never ask the Museum during combat
   spare[it]=max(0,min(physical[it],smmMuseumOwnedCopies(it)-reserve));
   spare[it]=min(spare[it],max(0,physical[it]-get_property("smm.IR.museumHold."+it.to_int()).to_int()));

@@ -1147,6 +1147,16 @@ void main() {
  check(smmMuseumMacroReady(items,physical,spare,reusable),"owned reusable combat tools do not consume Museum stock");
  physical[$item[seal tooth]]=0;
  check(!smmMuseumMacroReady(items,physical,spare,reusable),"a macro cannot retrieve a missing reusable tool");
+ // KoL #445: the guard derives reusable from Mafia data, where combat_reusable is separate.
+ check(!$item[seal tooth].reusable && $item[seal tooth].combat_reusable && smmMuseumMacroToolReusable($item[seal tooth]),"a combat-reusable tool counts as reusable for the combat guard");
+ check(!$item[Louder Than Bomb].reusable && !$item[Louder Than Bomb].combat_reusable && !smmMuseumMacroToolReusable($item[Louder Than Bomb]) && !smmMuseumMacroToolReusable($item[none]),"a consumable combat item is not exempt from the Museum guard");
+ items=smmMuseumMacroUses("use seal tooth;use Louder Than Bomb;");
+ clear(physical); clear(spare); clear(reusable);
+ foreach it in items.uses reusable[it]=smmMuseumMacroToolReusable(it);
+ physical[$item[seal tooth]]=1; spare[$item[seal tooth]]=0; physical[$item[Louder Than Bomb]]=1; spare[$item[Louder Than Bomb]]=1;
+ check(smmMuseumMacroReady(items,physical,spare,reusable),"a held-back seal tooth passes the guard because the combat use keeps it");
+ spare[$item[Louder Than Bomb]]=0;
+ check(!smmMuseumMacroReady(items,physical,spare,reusable),"a held-back consumable combat item is still refused");
  check(!smmMuseumMacroUses("use;").valid,"empty item commands refuse locally");
  check(!smmMuseumCreateOwned(1,$item[seal tooth],"|2|",0),"cyclic recipe paths are rejected before state or requests");
  check(!smmMuseumCreateOwned(1,$item[seal tooth],"",21),"recipe depth is bounded");
