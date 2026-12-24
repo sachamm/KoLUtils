@@ -43,10 +43,10 @@ int craftCalls;
 boolean craftRefusal(int quantity,item product) { craftCalls+=1; return false; }
 boolean craftReentry(int quantity,item product) { craftCalls+=1; return smmAcquisitionMayCreate(quantity,product); }
 int recoveryCalls; int recoveryTarget; boolean recoveryScoped; boolean recoveryPaid; boolean recoveryPartial;
-string recoveryItemsSeen;
+string recoveryItemsSeen; string recoveryNPCs;
 boolean recoveryFixture(int target) {
  recoveryCalls+=1; recoveryTarget=target;
- recoveryItemsSeen=smmRecoveryProperty("mpAutoRecoveryItems");
+ recoveryItemsSeen=smmRecoveryProperty("mpAutoRecoveryItems"); recoveryNPCs=smmRecoveryProperty("autoSatisfyWithNPCs");
  recoveryScoped=smmRecoveryProperty("autoSatisfyWithMall")=="false" && smmRecoveryProperty("autoBuyPriceLimit")=="-1"
      && smmRecoveryProperty("buyScript")=="" && smmRecoveryProperty("recoveryScript")=="" && recoveryItemsSeen=="";
  if (smmRestoreOwnedMP(target)) recoveryScoped=false;
@@ -178,6 +178,53 @@ void testRecoveryPolicy() {
  }
  clear(smmRecoveryTestProperties);
  smmRecoveryPolicyTestMode=false;
+}
+int retrieveCalls; int retrieveQuantity; string retrieveLimit; string retrieveBuyScript;
+boolean retrieveFixture(int quantity,item it) {
+ retrieveCalls+=1; retrieveQuantity=quantity; retrieveLimit=smmRecoveryProperty("autoBuyPriceLimit"); retrieveBuyScript=smmRecoveryProperty("buyScript");
+ return true;
+}
+// KoL Utils #112: purchase boundaries without a purchase adapter, and items the game keeps.
+void testPurchaseFallbacks() {
+ check(smmAcquisitionStandingCap(100,40)==200 && smmAcquisitionStandingCap(0,40)==40 && smmAcquisitionStandingCap(0,0)==0 && smmAcquisitionStandingCap(-1,-1)==0,"the standing cap is twice the mall price, the NPC price without one, and 0 for an unknown price");
+ check(smmAcquisitionRetrievalLimit(20000,200)==200 && smmAcquisitionRetrievalLimit(150,200)==150,"a capped retrieval lowers KoLmafia's limit and never raises it");
+ check(smmAcquisitionRetrievalLimit(20000,0)==-1 && smmAcquisitionRetrievalLimit(0,200)==-1 && smmAcquisitionRetrievalLimit(-1,200)==-1,"a refusal is -1, because KoLmafia resets a limit of 0 to 20,000");
+ clear(smmRecoveryTestProperties); smmRecoveryPolicyTestMode=true; // logged out, KoLmafia stores no user preferences
+ smmRecoveryTestProperties["autoBuyPriceLimit"]="20000";
+ check(smmAcquisitionFallbackCap(10000,105)==105 && smmAcquisitionFallbackCap(200,1000)==200 && smmAcquisitionFallbackCap(200,0)==200 && smmAcquisitionFallbackCap(0,105)==0,"a mall price that rose after the approved purchase cannot raise the fallback's cap, and approval cannot replace an unknown price");
+ smmRecoveryTestProperties["buyScript"]="fixture-buy"; retrieveBuyScript="unset";
+ smmAcquisitionRetrieveHook="retrieveFixture";
+ check(smmAcquisitionRetrieveCapped(3,$item[seal tooth],200) && retrieveCalls==1 && retrieveQuantity==3 && retrieveLimit=="200" && smmRecoveryTestProperties["autoBuyPriceLimit"]=="20000" && retrieveBuyScript=="" && smmRecoveryTestProperties["buyScript"]=="fixture-buy","the cap holds during the retrieval only");
+ check(smmAcquisitionRetrieveCapped(1,$item[seal tooth],0) && retrieveLimit=="-1" && smmRecoveryTestProperties["autoBuyPriceLimit"]=="20000","an unknown price retrieves without buying");
+ retrieveLimit="";
+ // Untradeable with no recipe and no store. acquireCost prices that at 999,999,999,999,
+ // so only a higher caller ceiling gets past the confirmation to the last retrieval.
+ check(fullAcquire($item[Arr, M80],2)==0 && retrieveCalls==2,"declining an unpriced item stops before the last retrieval");
+ check(fullAcquire($item[Arr, M80],2,1000000000000)==0 && retrieveCalls==3 && retrieveQuantity==2 && retrieveLimit=="-1" && smmRecoveryTestProperties["autoBuyPriceLimit"]=="20000","fullAcquire's last retrieval cannot buy an item of unknown price, whatever the caller's ceiling");
+ smmAcquisitionBuyAdapter="acquisitionFixture"; acquisitionCalls=0;
+ check(fullAcquire($item[seal tooth],2,100)==0 && acquisitionCalls==1 && retrieveCalls==3,"with an adapter fullAcquire still never reaches the native retrieval");
+ smmAcquisitionBuyAdapter=""; smmAcquisitionRetrieveHook="";
+ smmRecoveryTestAction="recoveryFixture"; recoveryPaid=false; recoveryPartial=false;
+ smmRecoveryTestProperties["autoSatisfyWithNPCs"]="true"; smmRecoveryTestProperties["mpAutoRecoveryItems"]="magical mystery juice";
+ foreach ownedOnly in $booleans[true,false] {
+  smmRecoveryTestState=new SmmRecoveryState(10,100,1000,10,50,true); recoveryNPCs="";
+  check(smmRestoreMP(100,ownedOnly) && recoveryNPCs=="false" && recoveryItemsSeen=="" && smmRecoveryTestProperties["autoSatisfyWithNPCs"]=="true","without an adapter MP recovery never buys from NPC stores: "+ownedOnly);
+ }
+ clear(smmRecoveryTestProperties); smmRecoveryPolicyTestMode=false;
+ // Outside test mode a logged-out restore_mp(20) returns true, so this fails if the native call returns.
+ check(!smmRestoreMP(20) && !smmRestoreMP(20,false),"without an adapter MP recovery never falls back to an unscoped restore_mp");
+
+ foreach it in $items[meatball machine,portable steam unit]
+  check(!it.reusable && smmItemKeptOnUse(it) && smmMuseumMacroToolReusable(it),"the game keeps an item KoLmafia marks single-use: "+it);
+ check(smmItemKeptOnUse($item[Oscus's neverending soda]) && !smmItemKeptOnUse($item[seal tooth]) && !smmItemKeptOnUse($item[milk of magnesium]) && !smmItemKeptOnUse($item[none]),"reusable items stay kept, and combat-reusable or consumed items are not kept by an ordinary use");
+ // A kept item needs one copy on hand, however many uses are asked for.
+ smmAcquisitionBuyAdapter="acquisitionFixture"; acquisitionQuantity=0;
+ check(!museumSafeUse(2,$item[portable steam unit]) && acquisitionQuantity==1,"using a steam unit is not spending it");
+ acquisitionQuantity=0;
+ check(!consume(2,$item[portable steam unit]) && acquisitionQuantity==1,"generic consumption does not spend a steam unit either");
+ acquisitionQuantity=0;
+ check(!museumSafeUse(2,$item[milk of magnesium]) && acquisitionQuantity==2,"a consumed item still needs every copy");
+ smmAcquisitionBuyAdapter=""; acquisitionCalls=0;
 }
 void testBumperTimelineTiming() {
  SmmBTSource [string] sources;
@@ -1290,6 +1337,7 @@ void main() {
  testFreeRestMPPreparation();
  testSipSomeSweatPreparation();
  testRecoveryPolicy();
+ testPurchaseFallbacks();
  testFundedPreparations();
  testBumperTimelineTiming();
  testTimelineSuppliedCapacity();

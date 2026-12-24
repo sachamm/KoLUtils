@@ -265,7 +265,11 @@ for example), and the buying.
 costs must be strictly below their limits. The total covers only missing copies.
 Set either limit to 0 to require confirmation unless the caller supplies an
 explicit `maxAcquireCost`. Declining confirmation stops acquisition, including
-the final `retrieve_item` fallback.
+the final `retrieve_item` fallback. That fallback buys nothing priced above twice
+the mall price (or the NPC store price when the mall has none), above the higher
+of `maxAcquireCost` and the quoted cost plus 5% slop, or when the price is
+unknown. It lowers `autoBuyPriceLimit` and clears `buyScript` for the retrieval,
+and restores both on every exit.
 
 
 ### saveState / restoreState
@@ -605,13 +609,12 @@ unconstrained physical plans. Intermediate prefixes may be infeasible until a
 later setup supplies their capped resources. All stages share the search bound.
 The mechanics fixture passes 379 checks, including 25 funded/constraint cases.
 Recovery requests are absolute MP targets: `restoreAllMP` now requests maximum
-MP rather than only the missing amount. `smmRestoreMP` preserves standalone
-native behavior; with the cooperative purchase callback installed it restricts
-native recovery to configured, physically owned, wholly unreserved consumable
-potions. Reusable daily tools, organ consumption, rests and unknown services do
-not acquire an implicit spending grant. Automatic sourcing, box repair and
-purchase scripts are scoped off; only the known repository recovery hook may
-remain delegated. `smmRestoreOwnedMP` explicitly selects the same policy.
+MP rather than only the missing amount. `smmRestoreMP` never buys restorers: with
+or without the cooperative purchase callback it restricts native recovery to
+configured, physically owned, wholly unreserved consumable potions. Reusable
+daily tools, organ consumption, rests and unknown services do not acquire an
+implicit spending grant. Automatic sourcing, box repair and purchase scripts are
+scoped off; only the known repository recovery hook may remain delegated. `smmRestoreOwnedMP` is the same function under an explicit name.
 
 Success requires the requested MP and unchanged cash/turns/adventures. Scoped
 settings and the reentry guard restore on every exit. Unknown or partly protected
