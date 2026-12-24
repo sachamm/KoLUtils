@@ -310,6 +310,15 @@ void testFundedPreparations() {
  result=smmRPSolveFundedPrepared(actions,prep,pools,holds,context);
  check(result.valid && !result.optimal,"preparation and constrained downstream searches still share one bounded node allowance");
 }
+// Copies a supplied menu and repeats one choice until it holds total entries,
+// so bound checks follow kSmmRPPrepChoiceLimit rather than a literal count.
+SmmRPPreparation [string] smmTestPaddedChoices(SmmRPPreparation [string] choices,string seed,int total) {
+ SmmRPPreparation [string] result;
+ foreach id, choice in choices result[id]=choice;
+ int i=0;
+ while (count(result)<total) { result["pad"+i]=choices[seed]; i+=1; }
+ return result;
+}
 void testNativeMPPreparations() {
  check($item[Oscus's neverending soda].reusable,"the native soda metadata preserves the permanent tool during use");
  SmmRPResource [string] pools;
@@ -422,9 +431,7 @@ void testNativeMPPreparations() {
  prices["mp.chill"].known=true; pools["mp.chill"].remaining=0;
  check(!(smmRPNativePreparations(pools,prices,"farm",holds,state) contains "license-to-chill"),"a used full restore cannot fund another block");
  pools["mp.chill"].remaining=1;
- choices["extra"]=choices["license-to-chill"]; choices["extra2"]=choices["license-to-chill"];
- check(!smmRPSolvePrepared(actions,choices,pools,holds,new SmmRPContext("farm",100,false,0,10000)).valid,"a nineteenth supplied setup is still refused before starting the bounded search");
- remove choices["extra"]; remove choices["extra2"];
+ check(!smmRPSolvePrepared(actions,smmTestPaddedChoices(choices,"license-to-chill",kSmmRPPrepChoiceLimit+1),pools,holds,new SmmRPContext("farm",100,false,0,10000)).valid,"one supplied setup past the preparation bound is still refused before starting the bounded search");
  plan=smmRPSolvePrepared(actions,choices,pools,holds,new SmmRPContext("farm",100,false,0,1));
  check(plan.valid && !plan.optimal && plan.nodes<=1,"the expanded native menu retains the caller's strict total search bound");
  state.maxmp=2000000;
@@ -540,22 +547,25 @@ void testExpressCardPreparation() {
  plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
  check(plan.valid && plan.optimal && plan.allocation.quantity["cast"]==1,"the exact capped route gain remains usable");
  remove actions["cast"].costs["route.mp"];
- state=new SmmRPNativeMPState(true,2000000,true,true,true,true,true,true);
+ state=new SmmRPNativeMPState(true,2000000,true,true,true,true,true,true,true);
  pools["mp.current"].remaining=100;
  pools["bat.rest"]=new SmmRPResource("bat",11,true,""); pools["mp.nuns"]=new SmmRPResource("nuns",3,true,"");
  pools["mp.oscus"]=new SmmRPResource("soda",1,true,""); pools["mp.battery"]=new SmmRPResource("battery",1,true,""); pools["mp.chill"]=new SmmRPResource("chill",1,true,"");
+ pools["mp.latte"]=new SmmRPResource("latte",1,true,"");
  prices["bat.rest"]=new SmmRPPrepPrice(50,true); prices["mp.nuns"]=new SmmRPPrepPrice(1,true);
  prices["mp.oscus"]=new SmmRPPrepPrice(50,true); prices["mp.battery"]=new SmmRPPrepPrice(50,true); prices["mp.chill"]=new SmmRPPrepPrice(1000,true);
+ prices["mp.latte"]=new SmmRPPrepPrice(50,true);
  choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
- check(count(choices)==18 && choices["express-card"].gains["mp.current"]==1000000 && choices["express-card"].order>choices["license-to-chill"].order,"all six native sources fit eighteen choices with a bounded full restore in its own stage");
+ check(count(choices)==kSmmRPPrepChoiceLimit && choices["express-card"].gains["mp.current"]==1000000 && choices["express-card"].order>choices["license-to-chill"].order,"the complete native menu exactly fills the preparation bound with a bounded full restore in its own stage");
+ check(choices["gulp-latte"].gains["mp.current"]==1000000 && choices["gulp-latte"].order>choices["express-card"].order,"a large latte gulp shares the one-million gain bound in its own later stage");
  actions["cast"].costs["mp.current"]=1000500;
  plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
  check(plan.valid && plan.optimal && plan.economic==97 && count(plan.preparations)==2 && plan.preparations[0]=="nuns-visit.1" && plan.preparations[1]=="express-card","independent sources combine with a conservatively bounded card without double counting capacity");
- choices["extra"]=choices["express-card"];
- check(!smmRPSolvePrepared(actions,choices,pools,holds,context).valid,"nineteen choices remain outside the bounded model");
- remove choices["extra"]; context.node_limit=1;
+ check(!smmRPSolvePrepared(actions,smmTestPaddedChoices(choices,"express-card",kSmmRPPrepChoiceLimit+1),pools,holds,context).valid,"one choice past the bound remains outside the bounded model");
+ context.node_limit=1;
  plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
- check(plan.valid && !plan.optimal && plan.nodes<=1,"eighteen choices retain the caller's shared strict node cutoff");
+ check(plan.valid && !plan.optimal && plan.nodes<=1,"a full-bound native menu retains the caller's shared strict node cutoff");
+ remove pools["mp.latte"]; remove prices["mp.latte"];
  SmmRPResource daily=smmRPExpressCardResource(true,true,true,"false");
  check(daily.known && daily.remaining==1,"a known unused daily flag grants exactly one inventory-owned card charge");
  daily=smmRPExpressCardResource(true,true,true,"true");
@@ -572,6 +582,84 @@ void testExpressCardPreparation() {
  check((native contains "mp.pyec") && native["mp.pyec"].remaining==0,"native logged-out snapshots register but cannot spend the daily card pool");
  check(count(smmRPNativePreparations(pools,prices,"farm",holds))==0,"the native adapter cannot prepare a logged-out character");
  check(item_amount(card)==inventoryBefore && get_property("expressCardUsed")==originalFlag && pools["mp.pyec"].remaining==1,"forecasts perform no card use acquisition zap or native counter/inventory mutation");
+}
+void testGulpLattePreparation() {
+ item mug=$item[latte lovers member's mug]; skill gulp=$skill[Gulp Latte];
+ string originalFlag=get_property("_latteDrinkUsed"); int equippedBefore=equipped_amount(mug); int inventoryBefore=item_amount(mug);
+ SmmRPResource [string] pools;
+ pools["mp.current"]=new SmmRPResource("MP",100,true,"");
+ pools["route.mp"]=new SmmRPResource("route MP",40,true,"");
+ pools["mp.latte"]=new SmmRPResource("latte gulp",1,true,"");
+ SmmRPReservation [int] holds;
+ SmmRPPrepPrice [string] prices; prices["mp.latte"]=new SmmRPPrepPrice(2,true);
+ SmmRPNativeMPState state=new SmmRPNativeMPState(true,1501,false,false,false,false,false,false,true);
+ SmmRPPreparation [string] choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(count(choices)==1 && choices["gulp-latte"].costs["mp.latte"]==1 && choices["gulp-latte"].gains["mp.current"]==750,"an equipped unused priced latte offers its guaranteed half of max MP rounded down");
+ check(choices["gulp-latte"].caps["mp.current"]==1501 && choices["gulp-latte"].caps["route.mp"]==1441 && choices["gulp-latte"].opportunity==2 && choices["gulp-latte"].order==7,"the gulp caps physical and route MP, charges its explicit price and occupies its own stage");
+ check(smmRPSkillResource(gulp)=="mp.latte" && smmRPSkillCosts(gulp)["mp.latte"]==1,"the native Gulp Latte skill books one charge of the shared daily latte pool");
+ SmmRPAction [string] actions; actions["cast"]=smmRPNewAction("enabled cast",1,100); actions["cast"].costs["mp.current"]=850;
+ SmmRPContext context=new SmmRPContext("farm",100,false,0,10000);
+ SmmRPPreparedPlan plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.economic==98 && count(plan.preparations)==1 && plan.preparations[0]=="gulp-latte" && plan.allocation.quantity["cast"]==1,"one gulp enables a block affordable only with its guaranteed restore");
+ actions["cast"].costs["mp.current"]=851;
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.allocation.quantity["cast"]==0,"the gulp never promises more than half of max MP");
+ actions["cast"].costs["mp.current"]=425; actions["cast"].limit=3;
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.allocation.quantity["cast"]==2 && count(plan.preparations)==1,"the daily gulp cannot repeat to fund a third cast");
+ actions["cast"].limit=1; actions["cast"].costs["mp.current"]=850;
+ prices["mp.latte"].opportunity=101;
+ plan=smmRPSolvePrepared(actions,smmRPNativePreparations(pools,prices,"farm",holds,state),pools,holds,context);
+ check(plan.valid && plan.optimal && count(plan.preparations)==0 && plan.allocation.quantity["cast"]==0,"an expensive gulp is left unused");
+ prices["mp.latte"].opportunity=0;
+ check(smmRPNativePreparations(pools,prices,"farm",holds,state) contains "gulp-latte","an explicit justified zero opportunity price is accepted");
+ holds[0]=new SmmRPReservation("mp.latte","healing",1);
+ check(!(smmRPNativePreparations(pools,prices,"farm",holds,state) contains "gulp-latte") && (smmRPNativePreparations(pools,prices,"healing",holds,state) contains "gulp-latte"),"another owner's latte hold excludes the gulp while its holder keeps the forecast");
+ check(smmRPAllowedUses(1,smmRPSkillCosts(gulp),"farm",pools,holds)==0 && smmRPAllowedUses(1,smmRPSkillCosts(gulp),"healing",pools,holds)==1,"the cooperative skill gate protects the same latte charge as the forecast");
+ check(holds[0].units==1 && holds[0].owner=="healing" && pools["mp.latte"].remaining==1 && pools["mp.current"].remaining==100,"building and solving gulp forecasts leave holds and physical resources untouched");
+ clear(holds); prices["mp.latte"].opportunity=-1;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"a negative gulp price is rejected");
+ prices["mp.latte"].opportunity=1000000001;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"an out-of-model gulp price is rejected");
+ prices["mp.latte"].opportunity=2; prices["mp.latte"].known=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"an unknown gulp price is not assumed free");
+ remove prices["mp.latte"];
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"a missing gulp price is not assumed free");
+ prices["mp.latte"]=new SmmRPPrepPrice(2,true); state.active=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"logged-out or restricted state excludes the gulp");
+ state.active=true; state.latte=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"an owned but unequipped mug is not credited with an unpriced equipment switch");
+ state.latte=true; pools["mp.latte"].known=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"an unknown daily gulp charge is unavailable");
+ pools["mp.latte"].known=true; pools["mp.latte"].remaining=0;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"a used gulp has no second daily preparation");
+ remove pools["mp.latte"];
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"a missing gulp charge is unavailable");
+ pools["mp.latte"]=new SmmRPResource("latte gulp",1,true,""); pools["mp.current"].known=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"unknown current MP cannot be restored speculatively");
+ pools["mp.current"].known=true; pools["mp.current"].remaining=1501;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"full MP leaves the gulp unused");
+ pools["mp.current"].remaining=0; state.maxmp=1;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"a one-MP maximum has no positive guaranteed half to forecast");
+ state.maxmp=2;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["gulp-latte"].gains["mp.current"]==1 && smmRPSolvePrepared(actions,choices,pools,holds,context).valid,"the smallest positive half restore stays a valid preparation");
+ pools["mp.current"].remaining=1400; state.maxmp=1500;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ actions["cast"].costs["mp.current"]=1501;
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.allocation.quantity["cast"]==0 && choices["gulp-latte"].caps["route.mp"]==140,"near-full MP caps the gulp at native max and the route reserve");
+ actions["cast"].costs["mp.current"]=1500;
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.allocation.quantity["cast"]==1,"a near-full gulp can reach the exact native maximum");
+ pools["mp.current"].remaining=100; state.maxmp=4000000;
+ check(smmRPNativePreparations(pools,prices,"farm",holds,state)["gulp-latte"].gains["mp.current"]==1000000,"very large gulps promise only the one-million preparation gain bound");
+ check(smmRPPropertyResource("Latte gulp","_latteDrinkUsed",1,"boolean",true,"false").remaining==1 && smmRPPropertyResource("Latte gulp","_latteDrinkUsed",1,"boolean",true,"true").remaining==0,"the native daily flag grants one gulp only while unused");
+ check(!smmRPPropertyResource("Latte gulp","_latteDrinkUsed",1,"boolean",true,"").known && !smmRPPropertyResource("Latte gulp","_latteDrinkUsed",1,"boolean",false,"false").known,"empty or unknown gulp flags grant nothing");
+ SmmRPResource [string] native=smmRPLiveResources();
+ check((native contains "mp.latte") && native["mp.latte"].remaining==0,"native logged-out snapshots register but cannot spend the shared latte pool");
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds))==0,"the native adapter cannot prepare a logged-out character");
+ check(get_property("_latteDrinkUsed")==originalFlag && equipped_amount(mug)==equippedBefore && item_amount(mug)==inventoryBefore,"forecasts perform no gulp, refill, equipment switch or acquisition");
 }
 void testBanishAliasAllocation() {
  string native=smmRPBanishSlot($skill[Snokebomb]);
@@ -876,6 +964,7 @@ void main() {
  testOrdinarySuppliedInputs();
  testSausageCounterSnapshot();
  testExpressCardPreparation();
+ testGulpLattePreparation();
  testCinchRecovery();
  testNativeMPPreparations();
  testRecoveryPolicy();

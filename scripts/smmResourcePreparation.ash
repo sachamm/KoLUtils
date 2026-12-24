@@ -32,6 +32,10 @@ record SmmRPPreparedState {
  int collection_spent;
  boolean [string] goals;
 };
+// Bounded staged search: each native MP source raises this by its own maximum
+// choice count (bat 11, nuns 3, soda, battery, License to Chill, Express Card
+// and Gulp Latte 1 each).
+int kSmmRPPrepChoiceLimit=19;
 SmmRPPreparation [string] smmRPPrepChoices;
 SmmRPAction [string] smmRPPrepActions;
 SmmRPReservation [int] smmRPPrepReservations;
@@ -103,9 +107,9 @@ void smmRPPrepSearch(SmmRPPreparedState state) {
 SmmRPPreparedPlan smmRPSolvePreparedModel(SmmRPAction [string] actions,SmmRPPreparation [string] preparations,
  SmmRPResource [string] resources,SmmRPReservation [int] reservations,SmmRPContext context,boolean funded) {
  SmmRPPreparedPlan invalid;
- if ((!funded && (context.collection || context.collection_budget!=0)) || count(preparations)>18 || context.node_limit<1
+ if ((!funded && (context.collection || context.collection_budget!=0)) || count(preparations)>kSmmRPPrepChoiceLimit || context.node_limit<1
      || context.collection_budget<0 || !smmRPIdentifier(context.owner) || !(context.turn_value>=0 && context.turn_value<=1000000000.0)) {
-  invalid.error="Preparation forecast requires at most 18 choices and a valid funded/economic context"; return invalid;
+  invalid.error="Preparation forecast requires at most "+kSmmRPPrepChoiceLimit+" choices and a valid funded/economic context"; return invalid;
  }
  foreach i, hold in reservations if (!smmRPIdentifier(hold.resource) || !smmRPIdentifier(hold.owner) || hold.units<0 || hold.units>1000000000) {
   invalid.error="Invalid supplied preparation reservation"; return invalid;
