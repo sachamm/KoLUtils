@@ -1077,7 +1077,7 @@ void testFreeRestMPPreparation() {
  check(smmRPFreeRestMP(40,40,0,-50)==0 && smmRPFreeRestMP(40,40,-100,0)==0,"a native resting total at or below zero grants nothing");
  check(smmRPFreeRestMP(150,150,0,0)==125,"the credit never exceeds the 125 MP KoLmafia assigns a Chateau or Getaway tent rest");
  check(smmRPFreeRestMP(0,0,0,0)==0 && smmRPFreeRestMP(0,40,0,0)==0 && smmRPFreeRestMP(0.5,40,0,0)==0,"an unknown dwelling without native base MP grants nothing");
- check(smmRPFreeRestMP(40,2000000,0,0)==0 && smmRPFreeRestMP(40,40,0,2000000)==0 && smmRPFreeRestMP(-2000000,40,0,0)==0,"out-of-range native modifiers grant nothing");
+ check(smmRPFreeRestMP(40,2000000,0,0)==0 && smmRPFreeRestMP(40,40,0,2000000)==0 && smmRPFreeRestMP(40,40,2000000,0)==0 && smmRPFreeRestMP(-2000000,40,0,0)==0,"out-of-range native modifiers grant nothing");
  SmmRPResource [string] pools;
  pools["mp.current"]=new SmmRPResource("MP",100,true,"");
  pools["route.mp"]=new SmmRPResource("route MP",40,true,"");
