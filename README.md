@@ -709,3 +709,30 @@ Source contract: [KoLmafia r29508 restores](https://github.com/kolmafia/kolmafia
 and [daily-use handling](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/java/net/sourceforge/kolmafia/request/UseItemRequest.java).
 This is one bounded adapter under [#25](https://github.com/sachamm/KoLUtils/issues/25);
 remaining adapters and live acceptance retain their own scope and gates.
+
+## Magical sausage MP forecast
+
+The native setup menu includes inventory-owned **magical sausages** as the
+`magical-sausage.N` stage (order 6). Each sausage spends one unit of the shared
+`food.sausage` daily pool (`_sausagesEaten`, 23 per day) and is credited its
+guaranteed 999 MP from KoLmafia's restore data. It has zero fullness, so no
+stomach capacity is charged. Quantities stop at the smallest of the unreserved
+daily allowance, finished inventory stock and the count that reaches native
+maximum MP, so the adapter adds at most **23** choices. Each restore is capped
+at native maximum MP, the route MP reserve and the model's one-million-MP gain bound.
+
+Supply `food.sausage` in the existing price map as the explicit per-sausage
+opportunity price, including a justified zero. A missing, unknown, negative or
+out-of-model price grants nothing. So do unknown capacity or current MP, full MP,
+no inventory sausages, any challenge path (path diets can forbid the sausage),
+non-eating characters and restricted or logged-out state. A different owner's
+hold excludes those units through both the forecast and the cooperative eat
+gate; the holder keeps its own access. Casings, meat paste, Kramco grinding,
+closet, storage and Mall stock are never crafted, pulled or bought. No eating
+or reservation change occurs. With all eight native sources the menu needs at
+most **42** choices (`kSmmRPPrepChoiceLimit`). One more is refused, and the
+caller's total node limit and funded/free-only rules still apply.
+
+Source contract: [KoLmafia r29508 restores](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/restores.txt)
+and [fullness](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/fullness.txt).
+This is one bounded adapter under [#25](https://github.com/sachamm/KoLUtils/issues/25).
