@@ -1075,7 +1075,7 @@ void testFreeRestMPPreparation() {
  check(smmRPFreeRestMP(40,10039,0,0)==40,"a non-dwelling native base such as Food Coma is not credited as guaranteed MP");
  check(smmRPFreeRestMP(40,40,-50,0)==20 && smmRPFreeRestMP(40,40,0,-15)==25,"lower native resting totals reduce the credit with KoLmafia's own truncating formula");
  check(smmRPFreeRestMP(40,40,0,-50)==0 && smmRPFreeRestMP(40,40,-100,0)==0,"a native resting total at or below zero grants nothing");
- check(smmRPFreeRestMP(150,150,0,0)==125,"the credit never exceeds the 125 MP KoLmafia assigns a Chateau or Getaway tent rest");
+ check(smmRPFreeRestMP(150,150,0,0)==100 && smmRPFreeRestMP(100,100,0,0)==100,"the credit never exceeds the 100 MP a Getaway tent rest is sure to restore");
  check(smmRPFreeRestMP(0,0,0,0)==0 && smmRPFreeRestMP(0,40,0,0)==0 && smmRPFreeRestMP(0.5,40,0,0)==0,"an unknown dwelling without native base MP grants nothing");
  check(smmRPFreeRestMP(40,2000000,0,0)==0 && smmRPFreeRestMP(40,40,0,2000000)==0 && smmRPFreeRestMP(40,40,2000000,0)==0 && smmRPFreeRestMP(-2000000,40,0,0)==0,"out-of-range native modifiers grant nothing");
  SmmRPResource [string] pools;
@@ -1124,7 +1124,7 @@ void testFreeRestMPPreparation() {
  check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==10,"an explicit justified zero rest price keeps all quantities");
  state.restmp=0;
  check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"an unknown resting amount grants nothing");
- state.restmp=126;
+ state.restmp=101;
  check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"a supplied per-rest amount above the evidence cap grants nothing");
  state.restmp=40; state.rest=false;
  check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"challenge paths or limit modes without the campground rest grant nothing");
