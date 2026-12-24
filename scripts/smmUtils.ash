@@ -11735,7 +11735,7 @@ SmmBTSource smmBTNativeSource(skill sk) {
  return source;
 }
 
-record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; boolean pyec; boolean latte; };
+record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; boolean pyec; boolean latte; int sausages; };
 
 SmmRPPreparation smmRPMPPreparation(string description,string pool,int quantity,int restored,int order,int maxmp,float price,SmmRPResource [string] resources) {
  SmmRPPreparation preparation;
@@ -11793,6 +11793,17 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
   // rounds down, so the guaranteed gain never exceeds the native restore.
   // Only the capped MP is credited: no HP, refill or mug swap is modeled.
   result["gulp-latte"]=smmRPMPPreparation("Gulp the already-equipped latte in a fight before the block","mp.latte",1,min(state.maxmp/2,1000000),7,state.maxmp,prices["mp.latte"].opportunity,resources);
+ if (state.sausages>0 && (prices contains "food.sausage") && prices["food.sausage"].known
+     && prices["food.sausage"].opportunity>=0 && prices["food.sausage"].opportunity<=1000000000.0) {
+  // KoLmafia restores.txt: each zero-fullness magical sausage restores exactly
+  // 999 MP. Eat only finished inventory stock (no casings, paste or crafting),
+  // bounded by the shared 23/day allowance and the count that reaches max MP.
+  int restored=min(999,state.maxmp);
+  int needed=ceil((state.maxmp-resources["mp.current"].remaining).to_float()/restored);
+  int eats=min(min(23,needed),min(state.sausages,smmRPSpendable("food.sausage",owner,resources,holds)));
+  if (eats>0) for quantity from 1 to eats if (quantity*prices["food.sausage"].opportunity<=1000000000.0)
+   result["magical-sausage."+quantity]=smmRPMPPreparation(quantity+" inventory-owned magical sausages before the block","food.sausage",quantity,restored,6,state.maxmp,prices["food.sausage"].opportunity,resources);
+ }
  return result;
 }
 
@@ -11808,5 +11819,6 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  // Gulp Latte is a combat skill of the equipped mug; owned-but-unequipped
  // mugs would need an unpriced equipment switch, so they are not credited.
  state.latte=equipped_amount($item[latte lovers member's mug])>0 && is_unrestricted($item[latte lovers member's mug]) && have_skill($skill[Gulp Latte]);
+ state.sausages=is_unrestricted($item[magical sausage]) ? item_amount($item[magical sausage]) : 0;
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }

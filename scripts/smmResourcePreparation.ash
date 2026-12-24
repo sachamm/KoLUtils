@@ -34,8 +34,8 @@ record SmmRPPreparedState {
 };
 // Bounded staged search: each native MP source raises this by its own maximum
 // choice count (bat 11, nuns 3, soda, battery, License to Chill, Express Card
-// and Gulp Latte 1 each).
-int kSmmRPPrepChoiceLimit=19;
+// and Gulp Latte 1 each, magical sausage 23).
+int kSmmRPPrepChoiceLimit=42;
 SmmRPPreparation [string] smmRPPrepChoices;
 SmmRPAction [string] smmRPPrepActions;
 SmmRPReservation [int] smmRPPrepReservations;
