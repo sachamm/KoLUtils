@@ -1173,7 +1173,7 @@ void testOverdrunkWineglass() {
 	int cheapValue=round(overdrunkOffhandTurnValue(cheap,rates)); int dearValue=round(overdrunkOffhandTurnValue(dear,rates));
 	boolean [item] owned; owned[cheap]=true; owned[dear]=true;
 	check(cheapValue>0 && dearValue>cheapValue && overdrunkSlotCostFrom(owned,rates)==dearValue+own,"only the best off-hand is displaced, on top of the wineglass's penalty ("+dearValue+"+"+own+")");
-	check(overdrunkWineglassSlotCost("600",4500)==600 && overdrunkWineglassSlotCost("0",4500)==0 && overdrunkWineglassSlotCost("-5",4500)==0 && overdrunkWineglassSlotCost("600.6",4500)==601,"smm.WineglassSlotValue is the slot cost, 0 included, never negative");
+	check(overdrunkWineglassSlotCost("600",4500)==600 && overdrunkWineglassSlotCost("0",4500)==0 && overdrunkWineglassSlotCost("-5",4500)==0 && overdrunkWineglassSlotCost("600.6",4500)==601 && overdrunkWineglassSlotCost("1,000",4500)==1000,"smm.WineglassSlotValue is the slot cost, 0 included, never negative");
 	check(overdrunkWineglassSlotCost("",4500)==own && overdrunkWineglassSlotCost("lots",4500)==own,"unset or not a number, the slot cost comes from the off-hands owned");
 	check(overdrunkWineglassValue("","600",4500)==3900 && overdrunkWineglassValue("","600",5000)==4400,"the default is a farming turn less its off-hand, not a whole one");
 	check(overdrunkWineglassValue("","4000",4500)<1000,"a dear enough off-hand puts the Beach Comb's 1,000 first");

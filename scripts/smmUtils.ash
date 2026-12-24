@@ -9167,9 +9167,10 @@ record OverdrunkSink {
 // Drunkula's wineglass takes the off-hand, so a turn farmed with it is worth a farming turn
 // less the slot cost: the best off-hand it displaces, less the wineglass's own modifiers.
 
-// A number preference as KoL's diet.ash reads it, or `unset` when it holds none.
+// The number a preference starts with, as KoL's diet.ash reads it but with thousands commas
+// allowed ("1,000"), like the to_int() settings below; `unset` when it holds none.
 float overdrunkSetting(string setting, float unset) {
-	matcher number = create_matcher("^\\s*([-+]?(\\d+\\.?\\d*|\\.\\d+))", setting);
+	matcher number = create_matcher("^\\s*([-+]?(\\d+\\.?\\d*|\\.\\d+))", setting.replace_string(",", ""));
 	return number.find() ? number.group(1).to_float() : unset;
 }
 
