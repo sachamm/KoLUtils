@@ -30,13 +30,22 @@ boolean smmAcquisitionMayCreate(int quantity,item product) {
   return call boolean adapter(quantity,product);
  } finally { smmAcquisitionCrafting=false; }
 }
+// The standing price cap for a purchase with no explicit limit: twice the
+// current mall price, or the NPC store's price for an item the mall doesn't
+// price. 0 means the price is unknown, so nothing may be bought.
+int smmAcquisitionStandingCap(int mallPrice,int npcPrice) {
+ return mallPrice>0 ? 2*mallPrice : max(0,npcPrice);
+}
+int smmAcquisitionStandingCap(item it) {
+ int mallPrice=mall_price(it);
+ return smmAcquisitionStandingCap(mallPrice,mallPrice>0 ? 0 : npc_price(it));
+}
 int smmAcquisitionBuy(int quantity,item it,int limit) {
  if (quantity<1 || it==$item[none] || limit<0 || smmAcquisitionBuying) return 0;
  if (smmAcquisitionBuyAdapter=="") {
   // A native buy() with limit 0 has no price limit. Without an adapter, 0
-  // means the standing cap instead: twice the current mall price, or the
-  // NPC store's price for an item the mall doesn't price.
-  if (limit==0) limit=mall_price(it)>0 ? 2*mall_price(it) : npc_price(it);
+  // means the standing cap instead.
+  if (limit==0) limit=smmAcquisitionStandingCap(it);
   return limit>0 ? buy(quantity,it,limit) : 0;
  }
  int acquired;
@@ -61,6 +70,25 @@ boolean smmAcquisitionRetrieve(int quantity,item it) {
  missing=max(0,quantity-item_amount(it));
  if (missing>0 && it.tradeable) smmAcquisitionBuy(missing,it,0);
  return item_amount(it)>=quantity;
+}
+
+// KoLmafia's autoBuyPriceLimit for one capped retrieval. It never raises the
+// configured limit. A refusal is -1, not 0: during an automated purchase
+// KoLmafia takes 0 for an outdated default and resets it to 20,000.
+int smmAcquisitionRetrievalLimit(int configured,int cap) {
+ return configured>0 && cap>0 ? min(configured,cap) : -1;
+}
+string smmAcquisitionRetrieveHook; // offline tests replace the native retrieval
+// Retrieve without automatically buying anything priced above cap Meat; a cap
+// of 0 or less buys nothing. The configured limit returns on every exit,
+// including an abort inside the retrieval.
+boolean smmAcquisitionRetrieveCapped(int quantity,item it,int cap) {
+ string configured=smmRecoveryProperty("autoBuyPriceLimit");
+ try {
+  smmRecoverySetProperty("autoBuyPriceLimit",smmAcquisitionRetrievalLimit(configured.to_int(),cap).to_string());
+  if (smmAcquisitionRetrieveHook!="") return call boolean smmAcquisitionRetrieveHook(quantity,it);
+  return smmAcquisitionRetrieve(quantity,it);
+ } finally { smmRecoverySetProperty("autoBuyPriceLimit",configured); }
 }
 
 // Museum guards, defined with smmMuseumSaleQuantity below
@@ -325,10 +353,21 @@ SmmMuseumMacroUse smmMuseumMacroUses(string macro) {
  return result;
 }
 
+// True when the game keeps the item after an ordinary use. The listed items are
+// marked single-use ("usable") in KoLmafia's data/items.txt, but the game keeps
+// them and limits them to one use a day. Add an item only when both hold:
+//  - KoLmafia's own use handler (UseItemRequest) never removes it, and
+//  - session logs show repeated daily uses with no new copy in between.
+// Checked for both items (#112): the r29508 handler, and Tquilla's logs from
+// 2026-11-21 to 12-23. r29557 still marks them "usable".
+boolean smmItemKeptOnUse(item it) {
+ return it!=$item[none] && (it.reusable || $items[meatball machine,portable steam unit] contains it);
+}
+
 // KoLmafia keeps reusable and combat_reusable as separate item attributes.
 // Either kind leaves its copy in inventory after a combat use (seal tooth).
 boolean smmMuseumMacroToolReusable(item it) {
- return it!=$item[none] && (it.reusable || it.combat_reusable);
+ return it!=$item[none] && (smmItemKeptOnUse(it) || it.combat_reusable);
 }
 
 boolean smmMuseumMacroReady(SmmMuseumMacroUse use,int [item] physical,int [item] spare,boolean [item] reusable) {
@@ -1424,7 +1463,8 @@ int newAcquire(item anItem, int target, int priceLimit) {
 // folds
 // pulls from closet or storage
 // craft or buy (whichever is cheaper with a user confirmation for buying over mafia's preference-set limit)
-// finally uses retrieve_item (see Retrieval order in the wiki for more info))
+// finally uses retrieve_item (see Retrieval order in the wiki for more info)), which buys nothing above
+// smmAcquisitionStandingCap or a lower caller ceiling, and nothing at all when the price is unknown
 
 // attempts to determine if crafting or buying is cheaper and use the cheaper option preferentially.
 // differs from retrieve_item in that it crafts or buys depending on price
@@ -1501,11 +1541,12 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 	}
 
 	// CRAFT OR PURCHASE
+	int acquireCostToUse = maxAcquireCost;
 	if (needed > 0 && acquireCost > 0) {
 		boolean doit = fullAcquireWithoutConfirmation(acquireCost,needed,maxAcquireCost)
 			|| smmUtilsConfirm("Craft or purchase the " + needed + "X " + anItem + " @ " + acquireCost + ", total cost with 5% slop: " + (acquireCost * needed * kSlop) + "?", false);
 		if (!doit) return item_amount(anItem);
-		int acquireCostToUse = max(maxAcquireCost, acquireCost * kSlop); // if the actual cost is higher than maxAcquireCost, we'll get a warning, but if accepted we must use the higher meat cost to actually acquire it!
+		acquireCostToUse = max(maxAcquireCost, acquireCost * kSlop); // if the actual cost is higher than maxAcquireCost, we'll get a warning, but if accepted we must use the higher meat cost to actually acquire it!
 		if (doit)
 			newAcquire(anItem, needed, acquireCostToUse);
 		invAmount = item_amount(anItem);
@@ -1515,7 +1556,10 @@ int fullAcquire(item anItem, int target, int maxAcquireCost) {
 	// try the built-in retrieve_item LAST, as this doesn't check for the cheapest way to acquire before doing it
 	// but will buy from coinmasters correctly
 	if (needed > 0) {
-		smmAcquisitionRetrieve(target, anItem);
+		int retrievalCap = smmAcquisitionStandingCap(anItem);
+		// an explicit ceiling also binds here, at the higher cost if the user approved one above
+		if (maxAcquireCost > 0) retrievalCap = min(retrievalCap, acquireCostToUse);
+		smmAcquisitionRetrieveCapped(target, anItem, retrievalCap);
 		invAmount = item_amount(anItem);
 		needed = target - invAmount;
 	}
@@ -5182,13 +5226,14 @@ boolean museumSafeEat(int quantity, item it) { return smmConsumptionReady(quanti
 boolean museumSafeDrink(int quantity, item it) { return smmConsumptionReady(quantity,it,true) && drink(quantity, it); }
 boolean museumSafeOverdrink(int quantity, item it) { return smmConsumptionReady(quantity,it,true) && overdrink(quantity, it); }
 boolean museumSafeChew(int quantity, item it) { return smmConsumptionReady(quantity,it,true) && chew(quantity, it); }
-boolean museumSafeUse(int quantity, item it) { return smmConsumptionReady(quantity,it,!it.reusable) && use(quantity, it); }
+boolean museumSafeUse(int quantity, item it) { return smmConsumptionReady(quantity,it,!smmItemKeptOnUse(it)) && use(quantity, it); }
 boolean museumSafeUse(item it) { return museumSafeUse(1,it); }
 boolean museumSafeUse(item it,int quantity) { return museumSafeUse(quantity,it); }
 
-boolean smmRestoreMP(int target,boolean ownedOnly) {
+// Restores MP from owned sources only, with or without a purchase adapter: an
+// unscoped restore_mp() can buy NPC-store restorers.
+boolean smmRestoreMP(int target) {
  if (target<0 || smmRecoveryRunning) return false;
- if (!ownedOnly && smmAcquisitionBuyAdapter=="" && !smmRecoveryPolicyTestMode) return restore_mp(target);
  SmmRecoveryState before=smmRecoveryState();
  if (!before.active) return target==0;
  target=smmRecoveryConfiguredTarget(before.mp,before.maxmp,target,smmRecoveryProperty("mpAutoRecovery").to_float(),smmRecoveryProperty("mpAutoRecoveryTarget").to_float());
@@ -5234,8 +5279,9 @@ boolean smmRestoreMP(int target,boolean ownedOnly) {
  }
 }
 
-boolean smmRestoreMP(int target) { return smmRestoreMP(target,false); }
-boolean smmRestoreOwnedMP(int target) { return smmRestoreMP(target,true); }
+// Kept for existing callers: every restore is owned-only now.
+boolean smmRestoreMP(int target,boolean ownedOnly) { return smmRestoreMP(target); }
+boolean smmRestoreOwnedMP(int target) { return smmRestoreMP(target); }
 // Prepare an owned-input chain from the leaves upward. Never let native
 // retrieval choose a hidden recipe or spend a protected intermediate for us.
 boolean smmMuseumCreateOwned(int quantity,item product,string ancestors,int depth) {
@@ -6741,7 +6787,7 @@ boolean consume(int quantity, item itemToConsume) {
 	if (!smmConsumeFitsSpace(quantity,itemToConsume)) return false;
 	// Check finished inventory before optional milk/Ode preparation. Native
 	// consumption must not source a refused deficit behind the callback.
-	if (!smmConsumptionReady(quantity,itemToConsume,!itemToConsume.reusable)) return false;
+	if (!smmConsumptionReady(quantity,itemToConsume,!smmItemKeptOnUse(itemToConsume))) return false;
 	string epoch=smmRPEpoch();
 
 	if (itemToConsume.fullness > 0) {
@@ -6752,7 +6798,7 @@ boolean consume(int quantity, item itemToConsume) {
 	// Preparation may alter the state. Do not repeat Museum replenishment:
 	// fresh copies were already funded above, relative to the original reserve.
 	if (epoch!=smmRPEpoch() || !smmConsumeFitsSpace(quantity,itemToConsume) || !smmRPMayConsume(quantity,itemToConsume)) return false;
-	if (smmAcquisitionBuyAdapter!="" && item_amount(itemToConsume)<(itemToConsume.reusable ? 1 : quantity)) return false;
+	if (smmAcquisitionBuyAdapter!="" && item_amount(itemToConsume)<(smmItemKeptOnUse(itemToConsume) ? 1 : quantity)) return false;
 	if (itemToConsume.fullness>0) return eat(quantity,itemToConsume);
 	if (itemToConsume.inebriety>0) return drink(quantity,itemToConsume);
 	if (itemToConsume.spleen>0) return chew(quantity,itemToConsume);
