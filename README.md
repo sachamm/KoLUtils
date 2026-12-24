@@ -765,3 +765,36 @@ Source contract: [`getRestingMP`](https://github.com/kolmafia/kolmafia/blob/4838
 [rest destination order](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/java/net/sourceforge/kolmafia/textui/command/CampgroundCommand.java#L22-L42)
 and [dwelling modifiers](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/modifiers.txt).
 This is one bounded adapter under [#25](https://github.com/sachamm/KoLUtils/issues/25).
+
+## Sip Some Sweat MP forecast
+
+The native setup menu includes **Sip Some Sweat** casts from equipped designer
+sweatpants as the `sip-sweat.N` stage (order 9). Each cast spends 5 points of the
+shared `sweat.points` balance (`sweat`, 100 maximum), the same pool that
+Sweat Out Some Booze draws 25 points from, and is credited exactly 50 MP. Casts
+stop at the smallest of twenty (100 sweat), the unreserved sweat divided by five
+and the count that reaches native maximum MP. Each restore is capped at native
+maximum MP, the route MP reserve and the model's one-million-MP gain bound.
+
+KoLmafia has no restore entry, fixed sweat cost or daily limit for this skill.
+`classskills.txt` lists only `nc,heal` with a zero MP cost, `restores.txt` and
+`dailylimits.txt` omit it, and `UseSkillRequest` reads the sweat spent from the
+"You get N% less Sweaty." response. As Sacha approved on
+[#106](https://github.com/sachamm/KoLUtils/issues/106), the 50 MP and 5-sweat values
+come from the KoL wiki's skill data, corroborated by autoscend's restore logic.
+
+Supply `sweat.points` in the price map as the explicit opportunity price **per
+sweat point**, including a justified zero, so one cast costs five times that
+price. A missing, unknown, negative or out-of-model price grants nothing. So do
+unknown sweat or current MP, fewer than five sweat, full MP, unequipped
+sweatpants, a missing skill and restricted or logged-out state. A different
+owner's sweat hold excludes those points from the forecast; the holder keeps
+its own access. No skill is cast and no
+reservation changes. The preparation bound `kSmmRPPrepChoiceLimit` rises by
+twenty, from 52 to **72**. One more choice is refused.
+
+Source contract: [KoL wiki Data:Sip Some Sweat, revision 783723](https://wiki.kingdomofloathing.com/index.php?title=Data:Sip_Some_Sweat&oldid=783723)
+("Restore 50 MP", cost 5 Sweat), KoLmafia r29508 [skill data](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/classskills.txt#L1000),
+[daily limits](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/dailylimits.txt#L200)
+and [sweat cost parsing](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/java/net/sourceforge/kolmafia/request/UseSkillRequest.java#L2173-L2181).
+This is one bounded adapter under [#25](https://github.com/sachamm/KoLUtils/issues/25).

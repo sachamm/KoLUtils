@@ -11735,7 +11735,7 @@ SmmBTSource smmBTNativeSource(skill sk) {
  return source;
 }
 
-record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; boolean pyec; boolean latte; int sausages; boolean rest; int restmp; };
+record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; boolean pyec; boolean latte; int sausages; boolean rest; int restmp; boolean sweat; };
 
 // Guaranteed MP from one free rest, from KoLmafia r29508's own model.
 // RestoresDatabase.getMPMin("Free rests") is KoLCharacter.getRestingMP():
@@ -11834,6 +11834,25 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
   if (rests>0) for quantity from 1 to rests if (quantity*prices["rest.free"].opportunity<=1000000000.0)
    result["free-rest."+quantity]=smmRPMPPreparation(quantity+" free rest"+(quantity==1 ? "" : "s")+" before the block","rest.free",quantity,min(state.restmp,state.maxmp),8,state.maxmp,prices["rest.free"].opportunity,resources);
  }
+ // Sip Some Sweat (skill 7420) restores a fixed 50 MP for 5% sweat per cast.
+ // KoLmafia r29508 has no restore entry or fixed cost for it (it parses the
+ // cost from "You get N% less Sweaty."), so the amount follows the KoL wiki
+ // Data:Sip Some Sweat page (revision 783723: "Restore 50 MP", cost 5 Sweat)
+ // as approved on #106. Casts charge the shared sweat.points balance, priced
+ // per sweat point like Sweat Out Some Booze's 25-point cost. At most twenty
+ // casts (100 sweat), and no more than the casts that reach max MP.
+ if (state.sweat && (prices contains "sweat.points") && prices["sweat.points"].known
+     && prices["sweat.points"].opportunity>=0 && prices["sweat.points"].opportunity<=1000000000.0) {
+  int restored=min(50,state.maxmp);
+  int needed=ceil((state.maxmp-resources["mp.current"].remaining).to_float()/restored);
+  int sips=min(min(20,needed),smmRPSpendable("sweat.points",owner,resources,holds)/5);
+  if (sips>0) for quantity from 1 to sips if (quantity*5*prices["sweat.points"].opportunity<=1000000000.0) {
+   // Price each cast at its five sweat points, then charge those points.
+   SmmRPPreparation sip=smmRPMPPreparation(quantity+" Sip Some Sweat cast"+(quantity==1 ? "" : "s")+" from the equipped sweatpants before the block","sweat.points",quantity,restored,9,state.maxmp,5*prices["sweat.points"].opportunity,resources);
+   sip.costs["sweat.points"]=quantity*5;
+   result["sip-sweat."+quantity]=sip;
+  }
+ }
  return result;
 }
 
@@ -11857,5 +11876,7 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  state.rest=my_path()==$path[none] && (limit_mode()=="" || limit_mode()=="none");
  state.restmp=smmRPFreeRestMP(numeric_modifier(get_dwelling(),"Base Resting MP"),numeric_modifier("Base Resting MP"),
      numeric_modifier("Resting MP Percent"),numeric_modifier("Bonus Resting MP"));
+ // Sip Some Sweat is a conditional skill of equipped sweatpants only.
+ state.sweat=equipped_amount($item[designer sweatpants])>0 && is_unrestricted($item[designer sweatpants]) && have_skill($skill[Sip Some Sweat]);
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }
