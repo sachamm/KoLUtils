@@ -742,12 +742,15 @@ This is one bounded adapter under [#25](https://github.com/sachamm/KoLUtils/issu
 The native setup menu includes free rests (`rest.free`, `timesRested` against
 `total_free_rests()`) as stage 8, with up to ten quantities. Each rest credits
 a guaranteed amount: the current dwelling's own `Base Resting MP`, never above
-KoLmafia's native resting total or 125 MP. KoLmafia r29508 values a free rest
+KoLmafia's native resting total or 100 MP. KoLmafia r29508 values a free rest
 at `KoLCharacter.getRestingMP()` for the campground. That total is base resting
 MP, scaled by `Resting MP Percent` and plus `Bonus Resting MP`, with the
 dwelling's modifiers included. A rest at the Chateau or Distant Woods Getaway
-tent, which the `rest` command tries first, is valued at 125 MP. Percent, bed
-and variable bonuses are never credited. A dwelling without native base MP, an
+tent, which the `rest` command tries first, is valued at 125 MP. For the tent
+that is an average: 9,358 tent rests in session logs from 2025 and 2026 each
+restored 100–150 MP, so the forecast promises at most 100
+([#113](https://github.com/sachamm/KoLUtils/issues/113)). Percent, bed and
+variable bonuses are never credited. A dwelling without native base MP, an
 out-of-range modifier, a challenge path (several have no campground) or a
 limit mode grants nothing.
 
