@@ -11802,7 +11802,7 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
   int needed=ceil((state.maxmp-resources["mp.current"].remaining).to_float()/restored);
   int eats=min(min(23,needed),min(state.sausages,smmRPSpendable("food.sausage",owner,resources,holds)));
   if (eats>0) for quantity from 1 to eats if (quantity*prices["food.sausage"].opportunity<=1000000000.0)
-   result["magical-sausage."+quantity]=smmRPMPPreparation(quantity+" inventory-owned magical sausages before the block","food.sausage",quantity,restored,6,state.maxmp,prices["food.sausage"].opportunity,resources);
+   result["magical-sausage."+quantity]=smmRPMPPreparation(quantity+" inventory-owned magical sausage"+(quantity==1 ? "" : "s")+" before the block","food.sausage",quantity,restored,6,state.maxmp,prices["food.sausage"].opportunity,resources);
  }
  return result;
 }
@@ -11819,7 +11819,9 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  // Gulp Latte is a combat skill of the equipped mug; owned-but-unequipped
  // mugs would need an unpriced equipment switch, so they are not credited.
  state.latte=equipped_amount($item[latte lovers member's mug])>0 && is_unrestricted($item[latte lovers member's mug]) && have_skill($skill[Gulp Latte]);
- // Out-of-ronin path characters can interact yet be unable to eat any food.
- state.sausages=can_eat() && is_unrestricted($item[magical sausage]) ? item_amount($item[magical sausage]) : 0;
+ // Out-of-ronin path characters can interact yet be unable to eat any food, or
+ // be barred from this one by path diet rules (Jarlsberg, Zombie Slayer, Dark
+ // Gyffte, 11 Things). Credit sausages only outside any challenge path.
+ state.sausages=my_path()==$path[none] && can_eat() && is_unrestricted($item[magical sausage]) ? item_amount($item[magical sausage]) : 0;
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }

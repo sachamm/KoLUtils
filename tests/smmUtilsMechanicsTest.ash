@@ -333,6 +333,7 @@ void testMagicalSausagePreparation() {
  check(count(choices)==2 && (choices contains "magical-sausage.1") && (choices contains "magical-sausage.2"),"sausage quantities stop at the two needed to reach max MP from 100/1500");
  check(choices["magical-sausage.2"].costs["food.sausage"]==2 && choices["magical-sausage.2"].gains["mp.current"]==1998 && choices["magical-sausage.2"].opportunity==6,"each sausage spends one shared daily use for its exact 999 MP at the explicit per-sausage price");
  check(choices["magical-sausage.1"].order==6 && choices["magical-sausage.2"].order==6,"all sausage quantities share one independent preparation stage");
+ check(choices["magical-sausage.1"].description=="1 inventory-owned magical sausage before the block" && choices["magical-sausage.2"].description=="2 inventory-owned magical sausages before the block","sausage stage descriptions name singular and plural quantities");
  check(choices["magical-sausage.2"].caps["mp.current"]==1500 && choices["magical-sausage.2"].caps["route.mp"]==1440,"sausage MP caps at native max and the supplied route reserve");
  check(count(choices["magical-sausage.2"].costs)==1 && choices["magical-sausage.2"].cash==0 && choices["magical-sausage.2"].paid_turns==0,"no casing, meat paste, purchase or paid-turn cost is invented");
  SmmRPAction [string] actions; actions["cast"]=smmRPNewAction("large cast",1,100); actions["cast"].costs["mp.current"]=1300;
