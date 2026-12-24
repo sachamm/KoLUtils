@@ -17,10 +17,6 @@ name: Notify sachamm/KoL
     branches: [main]
   workflow_dispatch: {}
 permissions: {}
-concurrency:
-  # The KoL workflow tests main's tip, so only the newest request matters.
-  group: notify-kol
-  cancel-in-progress: true
 jobs:
   dispatch:
     # A cancelled CI run was superseded by a newer one, which notifies when it completes.
@@ -29,6 +25,11 @@ jobs:
       (github.event.workflow_run.head_repository.full_name == github.repository &&
        (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
        github.event.workflow_run.conclusion != 'cancelled')
+    # Job-level, so a skipped run never cancels a pending dispatch. The KoL workflow
+    # tests main's tip, so only the newest request matters.
+    concurrency:
+      group: notify-kol
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
