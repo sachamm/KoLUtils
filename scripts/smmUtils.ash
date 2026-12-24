@@ -11735,7 +11735,7 @@ SmmBTSource smmBTNativeSource(skill sk) {
  return source;
 }
 
-record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; boolean pyec; };
+record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; boolean pyec; boolean latte; };
 
 SmmRPPreparation smmRPMPPreparation(string description,string pool,int quantity,int restored,int order,int maxmp,float price,SmmRPResource [string] resources) {
  SmmRPPreparation preparation;
@@ -11786,6 +11786,13 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
   // Price the daily multi-benefit charge's timing, including effect extension
   // and zap reset. Only the capped MP restore is credited to this forecast.
   result["express-card"]=smmRPMPPreparation("Use the inventory-owned Express Card before the block","mp.pyec",1,min(state.maxmp,1000000),5,state.maxmp,prices["mp.pyec"].opportunity,resources);
+ if (state.latte && state.maxmp>=2 && (prices contains "mp.latte") && prices["mp.latte"].known
+     && prices["mp.latte"].opportunity>=0 && prices["mp.latte"].opportunity<=1000000000.0
+     && smmRPSpendable("mp.latte",owner,resources,holds)>0)
+  // Mafia's restores.txt gives Gulp Latte exactly [MP/2]. Integer halving
+  // rounds down, so the guaranteed gain never exceeds the native restore.
+  // Only the capped MP is credited: no HP, refill or mug swap is modeled.
+  result["gulp-latte"]=smmRPMPPreparation("Gulp the already-equipped latte in a fight before the block","mp.latte",1,min(state.maxmp/2,1000000),7,state.maxmp,prices["mp.latte"].opportunity,resources);
  return result;
 }
 
@@ -11798,5 +11805,8 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  state.chill=item_amount($item[License to Chill])>0;
  state.pyec=item_amount($item[Platinum Yendorian Express Card])>0 && is_unrestricted($item[Platinum Yendorian Express Card]);
  state.nuns=smmRPOwns("nuns","");
+ // Gulp Latte is a combat skill of the equipped mug; owned-but-unequipped
+ // mugs would need an unpriced equipment switch, so they are not credited.
+ state.latte=equipped_amount($item[latte lovers member's mug])>0 && is_unrestricted($item[latte lovers member's mug]) && have_skill($skill[Gulp Latte]);
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }

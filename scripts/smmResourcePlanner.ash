@@ -442,6 +442,7 @@ SmmRPResource [string] smmRPLiveResources() {
     smmRPPool(p,"latte.banish","Latte banish before refill","_latteBanishUsed",1,"boolean","item","latte lovers member's mug");
     smmRPPool(p,"latte.copy","Latte copy before refill","_latteCopyUsed",1,"boolean","item","latte lovers member's mug");
     smmRPPool(p,"latte.refills","Latte refills","_latteRefillsUsed",3,"used","item","latte lovers member's mug");
+    smmRPPool(p,"mp.latte","Latte gulp before refill","_latteDrinkUsed",1,"boolean","item","latte lovers member's mug");
     smmRPPool(p,"kgb.darts","Briefcase darts","_kgbTranquilizerDartUses",3,"used","item","Kremlin's Greatest Briefcase");
     smmRPPool(p,"banish.snoke","Snokebombs","_snokebombUsed",3,"used","skill","Snokebomb");
     smmRPPool(p,"banish.ring","Middle finger ring","_mafiaMiddleFingerRingUsed",1,"boolean","item","mafia middle finger ring");
@@ -857,6 +858,7 @@ string smmRPSkillResource(skill sk) {
     case "KGB tranquilizer dart": return "kgb.darts";
     case "Throw Latte on Opponent": return "latte.banish";
     case "Offer Latte to Opponent": return "latte.copy";
+    case "Gulp Latte": return "mp.latte";
     case "Show Your Boring Familiar Pictures": return "scrapbook.charges";
     case "Shattering Punch": return "shattering.kills";
     case "Gingerbread Mob Hit": return "ginger.kills";
