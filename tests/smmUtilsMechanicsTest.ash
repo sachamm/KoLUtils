@@ -1160,6 +1160,27 @@ void testFreeRestMPPreparation() {
  check(!smmRPSolvePrepared(actions,smmTestPaddedChoices(choices,"free-rest.1",kSmmRPPrepChoiceLimit+1),pools,holds,context).valid,"one choice above the raised preparation bound is refused");
 }
 
+// The wineglass sink's value and slot cost (#109). Logged out nothing is owned and no
+// preference is set, so the off-hands and settings are passed in.
+void testOverdrunkWineglass() {
+	item wine=$item[Drunkula's wineglass];
+	float [string] rates=overdrunkSlotRates(4500);
+	check(count(rates)==3 && rates["Item Drop"]==9.0 && rates["Meat Drop"]==4.5 && rates["Familiar Weight"]==22.5,"the off-hand rates are the diet's fractions of a farming turn");
+	boolean [item] none;
+	int own=overdrunkSlotCostFrom(none,rates);
+	check(own==round(-overdrunkOffhandTurnValue(wine,rates)) && own>0,"with no other off-hand the slot costs the wineglass's own penalty ("+own+")");
+	item cheap=$item[silver cow creamer]; item dear=$item[pumpkin spice candle];
+	int cheapValue=round(overdrunkOffhandTurnValue(cheap,rates)); int dearValue=round(overdrunkOffhandTurnValue(dear,rates));
+	boolean [item] owned; owned[cheap]=true; owned[dear]=true;
+	check(cheapValue>0 && dearValue>cheapValue && overdrunkSlotCostFrom(owned,rates)==dearValue+own,"only the best off-hand is displaced, on top of the wineglass's penalty ("+dearValue+"+"+own+")");
+	check(overdrunkWineglassSlotCost("600",4500)==600 && overdrunkWineglassSlotCost("0",4500)==0 && overdrunkWineglassSlotCost("-5",4500)==0 && overdrunkWineglassSlotCost("600.6",4500)==601,"smm.WineglassSlotValue is the slot cost, 0 included, never negative");
+	check(overdrunkWineglassSlotCost("",4500)==own && overdrunkWineglassSlotCost("lots",4500)==own,"unset or not a number, the slot cost comes from the off-hands owned");
+	check(overdrunkWineglassValue("","600",4500)==3900 && overdrunkWineglassValue("","600",5000)==4400,"the default is a farming turn less its off-hand, not a whole one");
+	check(overdrunkWineglassValue("","4000",4500)<1000,"a dear enough off-hand puts the Beach Comb's 1,000 first");
+	check(overdrunkWineglassValue("","9000",4500)==0,"the default never goes below 0");
+	check(overdrunkWineglassValue("4500","600",5000)==4500 && overdrunkWineglassValue("0","600",5000)==0,"smm.WineglassTurnValue is already net: nothing is taken off it");
+}
+
 void testSipSomeSweatPreparation() {
  SmmRPResource [string] pools;
  pools["mp.current"]=new SmmRPResource("MP",100,true,"");
@@ -2004,6 +2025,7 @@ void main() {
 	smmExternalSave(""); smmExternalFileOverride="";
 	check(isHalloweenOn("","20261031") && isHalloweenOn("Halloween","20261030") && !isHalloweenOn("","20261030") && !isHalloweenOn("","20310310"),"Halloween is the KoL day's October 31 or KoL's own holiday, and no other date");
 	testNativePropertyPoolParsing();
+	testOverdrunkWineglass();
 	check(smmMuseumScarceTarget(111,100)==152 && smmMuseumScarceTarget(13,2)==13 && smmMuseumScarceTarget(11,0)==11 && smmMuseumScarceTarget(-1,50)==-1
 		&& smmMuseumScarceTarget(1001,1000)==1502,"an untradeable, uncraftable item is kept until first place plus 50% (never below the usual #1 target)");
 	check(smmMuseumScarce($item[Arr, M80]) && !smmMuseumScarce($item[gas can]) && !smmMuseumScarce($item[none]),"scarce means untradeable with no recipe");
