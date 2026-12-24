@@ -11819,6 +11819,7 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  // Gulp Latte is a combat skill of the equipped mug; owned-but-unequipped
  // mugs would need an unpriced equipment switch, so they are not credited.
  state.latte=equipped_amount($item[latte lovers member's mug])>0 && is_unrestricted($item[latte lovers member's mug]) && have_skill($skill[Gulp Latte]);
- state.sausages=is_unrestricted($item[magical sausage]) ? item_amount($item[magical sausage]) : 0;
+ // Out-of-ronin path characters can interact yet be unable to eat any food.
+ state.sausages=can_eat() && is_unrestricted($item[magical sausage]) ? item_amount($item[magical sausage]) : 0;
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }

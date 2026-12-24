@@ -407,10 +407,16 @@ void testMagicalSausagePreparation() {
  pools["food.sausage"].remaining=23; state.maxmp=5000; state.nuns=true;
  pools["mp.nuns"]=new SmmRPResource("nuns",3,true,""); prices["mp.nuns"]=new SmmRPPrepPrice(1,true); prices["food.sausage"].opportunity=2;
  choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
- check(count(choices)==8 && choices["magical-sausage.1"].order>choices["nuns-visit.3"].order,"sausages stage after other native sources with five quantities reaching 5000 MP");
+ check(count(choices)==8 && choices["magical-sausage.1"].order>choices["nuns-visit.3"].order,"sausages stage after nuns visits with five quantities reaching 5000 MP");
  actions["cast"].costs["mp.current"]=3500;
  plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
  check(plan.valid && plan.optimal && plan.economic==95 && count(plan.preparations)==2 && plan.preparations[0]=="nuns-visit.3" && plan.preparations[1]=="magical-sausage.1","independent nuns visits and one sausage combine at the lowest opportunity cost");
+ state=new SmmRPNativeMPState(true,2000000,false,false,false,false,false,true,false,100);
+ pools["mp.pyec"]=new SmmRPResource("card",1,true,""); prices["mp.pyec"]=new SmmRPPrepPrice(1,true);
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ actions["cast"].costs["mp.current"]=1000500;
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(count(choices)==24 && plan.valid && plan.optimal && plan.economic==97 && count(plan.preparations)==2 && plan.preparations[0]=="express-card" && plan.preparations[1]=="magical-sausage.1","a one-million-capped card and one sausage combine in separate stages for a very large cast");
  state=new SmmRPNativeMPState(true,2000000,true,true,true,true,true,true,true,100);
  pools["bat.rest"]=new SmmRPResource("bat",11,true,""); pools["mp.oscus"]=new SmmRPResource("soda",1,true,"");
  pools["mp.battery"]=new SmmRPResource("battery",1,true,""); pools["mp.chill"]=new SmmRPResource("chill",1,true,""); pools["mp.pyec"]=new SmmRPResource("card",1,true,"");
@@ -419,6 +425,9 @@ void testMagicalSausagePreparation() {
  pools["mp.latte"]=new SmmRPResource("latte",1,true,""); prices["mp.latte"]=new SmmRPPrepPrice(50,true);
  choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
  check(count(choices)==42 && count(choices)<=kSmmRPPrepChoiceLimit,"all eight native sources, including 23 sausage quantities, fit the preparation choice bound");
+ boolean [int] stages;
+ foreach id in $strings[bat-rest.1,nuns-visit.1,oscus-soda,eternal-battery,license-to-chill,express-card,magical-sausage.1,gulp-latte] stages[choices[id].order]=true;
+ check(count(stages)==8 && choices["express-card"].order<choices["magical-sausage.1"].order && choices["magical-sausage.1"].order<choices["gulp-latte"].order,"each of the eight native sources occupies its own preparation stage");
  context.node_limit=1;
  plan=smmRPSolvePrepared(actions,smmTestPaddedChoices(choices,"magical-sausage.1",kSmmRPPrepChoiceLimit),pools,holds,context);
  check(plan.valid && !plan.optimal && plan.nodes<=1,"a menu exactly at the choice bound is searched within the caller's strict node cutoff");

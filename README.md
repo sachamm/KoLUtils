@@ -724,10 +724,11 @@ at native maximum MP, the route MP reserve and the model's one-million-MP gain b
 Supply `food.sausage` in the existing price map as the explicit per-sausage
 opportunity price, including a justified zero. A missing, unknown, negative or
 out-of-model price grants nothing. So do unknown capacity or current MP, full MP,
-no inventory sausages and restricted or logged-out state. A different owner's
-hold excludes those units through both the forecast and the cooperative eat
-gate; the holder keeps its own access. Casings, meat paste, Kramco grinding,
-closet, storage and Mall stock are never crafted, pulled or bought. No eating
+no inventory sausages, paths that cannot eat and restricted or logged-out
+state. A different owner's hold excludes those units through both the forecast
+and the cooperative eat gate; the holder keeps its own access. Casings, meat
+paste, Kramco grinding, closet, storage and Mall stock are never crafted,
+pulled or bought. No eating
 or reservation change occurs. With all eight native sources the menu needs at
 most **42** choices (`kSmmRPPrepChoiceLimit`). One more is refused, and the
 caller's total node limit and funded/free-only rules still apply.
