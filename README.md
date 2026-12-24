@@ -736,3 +736,32 @@ caller's total node limit and funded/free-only rules still apply.
 Source contract: [KoLmafia r29508 restores](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/restores.txt)
 and [fullness](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/fullness.txt).
 This is one bounded adapter under [#25](https://github.com/sachamm/KoLUtils/issues/25).
+
+## Free rest MP forecast
+
+The native setup menu includes free rests (`rest.free`, `timesRested` against
+`total_free_rests()`) as stage 8, with up to ten quantities. Each rest credits
+a guaranteed amount: the current dwelling's own `Base Resting MP`, never above
+KoLmafia's native resting total or 125 MP. KoLmafia r29508 values a free rest
+at `KoLCharacter.getRestingMP()` for the campground. That total is base resting
+MP, scaled by `Resting MP Percent` and plus `Bonus Resting MP`, with the
+dwelling's modifiers included. A rest at the Chateau or Distant Woods Getaway
+tent, which the `rest` command tries first, is valued at 125 MP. Percent, bed
+and variable bonuses are never credited. A dwelling without native base MP, an
+out-of-range modifier, a challenge path (several have no campground) or a
+limit mode grants nothing.
+
+Supply `rest.free` in the price map explicitly, including a justified zero.
+The free-rest pool is shared with the `readyCinch` refill guard, so a Cinch hold
+on rests excludes them from another owner's setup; the holder keeps its access.
+Bat-wing rests keep their own `bat.rest` stage. The forecast caps physical and
+route MP and the one-million-MP gain bound. It never rests, acquires or changes
+reservations. Free-rest Cinch conversion is out of scope. The preparation bound
+`kSmmRPPrepChoiceLimit` rises by ten, from 42 to **52**. One more choice is refused.
+
+Source contract: [`getRestingMP`](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/java/net/sourceforge/kolmafia/KoLCharacter.java#L2468-L2476),
+[free-rest minimum](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/java/net/sourceforge/kolmafia/persistence/RestoresDatabase.java#L171-L186),
+[125-MP Chateau/tent value](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/java/net/sourceforge/kolmafia/moods/MPRestoreItemList.java#L147-L158),
+[rest destination order](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/java/net/sourceforge/kolmafia/textui/command/CampgroundCommand.java#L22-L42)
+and [dwelling modifiers](https://github.com/kolmafia/kolmafia/blob/4838933632865fa6c467b69533848db656035ec0/src/main/resources/data/modifiers.txt).
+This is one bounded adapter under [#25](https://github.com/sachamm/KoLUtils/issues/25).
