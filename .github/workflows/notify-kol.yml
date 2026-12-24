@@ -1,0 +1,49 @@
+# Ask sachamm/KoL's "KoLUtils tip" workflow (kolutils-tip.yml) to run its offline
+# suite against KoLUtils main after each merge here (sachamm/KoL#462, #100).
+#
+# Triggered by integration CI on main, not by `push`: the Auto-merge PRs workflow
+# merges with GITHUB_TOKEN, whose pushes start no workflows, and dispatches CI on
+# main instead. Manual merges start CI by push. Either way one CI run follows.
+#
+# Needs the KOL_DISPATCH_TOKEN secret: a fine-grained token with Contents: read and
+# write on sachamm/KoL only. Without it, or if the dispatch fails, the job notes
+# that and still succeeds; run the KoL workflow by hand instead:
+#   gh workflow run kolutils-tip.yml -R sachamm/KoL
+name: Notify sachamm/KoL
+"on":
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch: {}
+permissions: {}
+jobs:
+  dispatch:
+    # A cancelled CI run was superseded by a newer one, which notifies when it completes.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.head_repository.full_name == github.repository &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.event == 'workflow_dispatch') &&
+       github.event.workflow_run.conclusion != 'cancelled')
+    # Job-level, so a skipped run never cancels a pending dispatch. The KoL workflow
+    # tests main's tip, so only the newest request matters.
+    concurrency:
+      group: notify-kol
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ask sachamm/KoL to test against KoLUtils main
+        env:
+          GH_TOKEN: ${{ secrets.KOL_DISPATCH_TOKEN }}
+        run: |
+          manual='Run it by hand: gh workflow run kolutils-tip.yml -R sachamm/KoL'
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice title=KoL dispatch skipped::KOL_DISPATCH_TOKEN is not set. $manual"
+            exit 0
+          fi
+          if gh api --method POST repos/sachamm/KoL/dispatches -f event_type=kolutils-merged; then
+            echo 'Sent kolutils-merged to sachamm/KoL.'
+          else
+            echo "::warning title=KoL dispatch failed::sachamm/KoL did not accept the kolutils-merged dispatch. $manual"
+          fi
