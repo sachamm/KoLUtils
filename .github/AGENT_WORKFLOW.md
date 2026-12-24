@@ -124,3 +124,13 @@ is ready. If integration/manual verification or parent scope remains, use
 the merged commit/results and close the resolved issue. Keep broader tracking
 issues open until all their remaining scope is satisfied. Retain any required
 manual, source-conformance and live-acceptance gates explicitly.
+
+## Notify sachamm/KoL after merges
+
+The `Notify sachamm/KoL` workflow runs after each integration CI run on `main`.
+It sends a `kolutils-merged` dispatch to sachamm/KoL, which starts that repository's
+non-gating `KoLUtils tip` workflow against KoLUtils `main`. It needs the
+`KOL_DISPATCH_TOKEN` repository secret: a fine-grained token with Contents: read
+and write on sachamm/KoL only. Only Sacha adds or rotates the secret. When the
+secret is missing or the dispatch fails, the job notes it and still succeeds; run
+`gh workflow run kolutils-tip.yml -R sachamm/KoL` by hand instead.
