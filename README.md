@@ -459,6 +459,10 @@ copies, repeated consumables with protected stock need a bounded worker, and
 owned reusable tools remain usable. No Museum request or acquisition occurs in
 the combat gate. This does not intercept native or external macro submissions.
 Seven new parser/allocation cases bring the utility fixture to 233 checks.
+Tools are exempt when Mafia marks them `reusable` or `combat reusable`
+(`smmMuseumMacroToolReusable`), so a held-back seal tooth stays usable while a
+held-back consumable such as a Louder Than Bomb is still refused
+([#99](https://github.com/sachamm/KoLUtils/issues/99)).
 
 The banish planner now compares complete explicit horizons. `SmmRPBanishNeed`
 provides a named monster, horizon and valued benefit; `SmmRPBanishSource`
