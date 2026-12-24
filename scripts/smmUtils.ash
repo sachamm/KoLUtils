@@ -11846,9 +11846,11 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
   int restored=min(50,state.maxmp);
   int needed=ceil((state.maxmp-resources["mp.current"].remaining).to_float()/restored);
   int sips=min(min(20,needed),smmRPSpendable("sweat.points",owner,resources,holds)/5);
-  if (sips>0) for quantity from 1 to sips if (quantity*5*prices["sweat.points"].opportunity<=1000000000.0) {
-   // Price each cast at its five sweat points, then charge those points.
-   SmmRPPreparation sip=smmRPMPPreparation(quantity+" Sip Some Sweat cast"+(quantity==1 ? "" : "s")+" from the equipped sweatpants before the block","sweat.points",quantity,restored,9,state.maxmp,5*prices["sweat.points"].opportunity,resources);
+  // Price each cast at its five sweat points, then charge those points. The
+  // bound check uses the same product the preparation stores as opportunity.
+  float castPrice=5*prices["sweat.points"].opportunity;
+  if (sips>0) for quantity from 1 to sips if (quantity*castPrice<=1000000000.0) {
+   SmmRPPreparation sip=smmRPMPPreparation(quantity+" Sip Some Sweat cast"+(quantity==1 ? "" : "s")+" from the equipped sweatpants before the block","sweat.points",quantity,restored,9,state.maxmp,castPrice,resources);
    sip.costs["sweat.points"]=quantity*5;
    result["sip-sweat."+quantity]=sip;
   }
@@ -11876,7 +11878,8 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  state.rest=my_path()==$path[none] && (limit_mode()=="" || limit_mode()=="none");
  state.restmp=smmRPFreeRestMP(numeric_modifier(get_dwelling(),"Base Resting MP"),numeric_modifier("Base Resting MP"),
      numeric_modifier("Resting MP Percent"),numeric_modifier("Bonus Resting MP"));
- // Sip Some Sweat is a conditional skill of equipped sweatpants only.
- state.sweat=equipped_amount($item[designer sweatpants])>0 && is_unrestricted($item[designer sweatpants]) && have_skill($skill[Sip Some Sweat]);
+ // Sip Some Sweat is a conditional skill of equipped sweatpants only. Limit
+ // modes (Spelunky, Batfellow and others) replace the usual skills.
+ state.sweat=(limit_mode()=="" || limit_mode()=="none") && equipped_amount($item[designer sweatpants])>0 && is_unrestricted($item[designer sweatpants]) && have_skill($skill[Sip Some Sweat]);
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }

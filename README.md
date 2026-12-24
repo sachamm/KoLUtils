@@ -786,7 +786,7 @@ come from the KoL wiki's skill data, corroborated by autoscend's restore logic.
 Supply `sweat.points` in the price map as the explicit opportunity price **per
 sweat point**, including a justified zero, so one cast costs five times that
 price. A missing, unknown, negative or out-of-model price grants nothing. So do
-unknown sweat or current MP, fewer than five sweat, full MP, unequipped
+unknown sweat or current MP, fewer than five sweat, full MP, a limit mode, unequipped
 sweatpants, a missing skill and restricted or logged-out state. A different
 owner's sweat hold excludes those points from the forecast; the holder keeps
 its own access. No skill is cast and no
