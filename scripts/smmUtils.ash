@@ -11735,7 +11735,28 @@ SmmBTSource smmBTNativeSource(skill sk) {
  return source;
 }
 
-record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; boolean pyec; boolean latte; int sausages; };
+record SmmRPNativeMPState { boolean active; int maxmp; boolean bat; boolean oscus; boolean nuns; boolean battery; boolean chill; boolean pyec; boolean latte; int sausages; boolean rest; int restmp; };
+
+// Guaranteed MP from one free rest, from KoLmafia r29508's own model.
+// RestoresDatabase.getMPMin("Free rests") is KoLCharacter.getRestingMP():
+// int(Base Resting MP), scaled by (100+Resting MP Percent)/100 when nonzero,
+// plus int(Bonus Resting MP). The current dwelling's modifiers are part of
+// that total. The rest command prefers the Chateau and then the Distant Woods
+// Getaway tent, which MPRestoreItemList.updateManaRestored credits at 125 MP.
+// Credit no more than the dwelling's own Base Resting MP (modifiers.txt), the
+// native total and 125, so whichever destination rests meets the promise.
+// Variable bonuses, beds and percent boosts are never credited. A dwelling
+// without base MP, or out-of-range inputs, grant nothing.
+int smmRPFreeRestMP(float dwellingBase,float totalBase,float percent,float bonus) {
+ if (!(dwellingBase>=-1000000.0 && dwellingBase<=1000000.0) || !(totalBase>=-1000000.0 && totalBase<=1000000.0)
+     || !(percent>=-1000000.0 && percent<=1000000.0) || !(bonus>=-1000000.0 && bonus<=1000000.0)) return 0;
+ int dwelling=truncate(dwellingBase);
+ if (dwelling<1) return 0;
+ int native=truncate(totalBase);
+ if (percent!=0) native=truncate(native*(percent+100.0)/100.0);
+ native+=truncate(bonus);
+ return max(0,min(125,min(dwelling,native)));
+}
 
 SmmRPPreparation smmRPMPPreparation(string description,string pool,int quantity,int restored,int order,int maxmp,float price,SmmRPResource [string] resources) {
  SmmRPPreparation preparation;
@@ -11804,6 +11825,15 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
   if (eats>0) for quantity from 1 to eats if (quantity*prices["food.sausage"].opportunity<=1000000000.0)
    result["magical-sausage."+quantity]=smmRPMPPreparation(quantity+" inventory-owned magical sausage"+(quantity==1 ? "" : "s")+" before the block","food.sausage",quantity,restored,6,state.maxmp,prices["food.sausage"].opportunity,resources);
  }
+ // Free rests share the rest.free pool with the Cinch refill guard, so its
+ // holds apply here. Bat-wing rests keep their own bat.rest stage above.
+ // At most ten quantities keep the staged model's choice bound small.
+ if (state.rest && state.restmp>=1 && state.restmp<=125 && (prices contains "rest.free") && prices["rest.free"].known
+     && prices["rest.free"].opportunity>=0 && prices["rest.free"].opportunity<=1000000000.0) {
+  int rests=min(10,smmRPSpendable("rest.free",owner,resources,holds));
+  if (rests>0) for quantity from 1 to rests if (quantity*prices["rest.free"].opportunity<=1000000000.0)
+   result["free-rest."+quantity]=smmRPMPPreparation(quantity+" free rest"+(quantity==1 ? "" : "s")+" before the block","rest.free",quantity,min(state.restmp,state.maxmp),8,state.maxmp,prices["rest.free"].opportunity,resources);
+ }
  return result;
 }
 
@@ -11823,5 +11853,9 @@ SmmRPPreparation [string] smmRPNativePreparations(SmmRPResource [string] resourc
  // be barred from this one by path diet rules (Jarlsberg, Zombie Slayer, Dark
  // Gyffte, 11 Things). Credit sausages only outside any challenge path.
  state.sausages=my_path()==$path[none] && can_eat() && is_unrestricted($item[magical sausage]) ? item_amount($item[magical sausage]) : 0;
+ // Challenge paths without a campground rest elsewhere or at unknown amounts.
+ state.rest=my_path()==$path[none] && (limit_mode()=="" || limit_mode()=="none");
+ state.restmp=smmRPFreeRestMP(numeric_modifier(get_dwelling(),"Base Resting MP"),numeric_modifier("Base Resting MP"),
+     numeric_modifier("Resting MP Percent"),numeric_modifier("Bonus Resting MP"));
  return smmRPNativePreparations(resources,prices,owner,holds,state);
 }

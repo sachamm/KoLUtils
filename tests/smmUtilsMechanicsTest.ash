@@ -1066,6 +1066,100 @@ void testNativeMPPreparationPrices() {
  check(pools["bat.rest"].remaining==3 && pools["mp.nuns"].remaining==3 && pools["mp.current"].remaining==100,"filtering price bounds leaves physical capacities unchanged");
 }
 
+void testFreeRestMPPreparation() {
+ // KoLmafia's dwelling data supplies the only credited base resting MP.
+ check(numeric_modifier(to_item("Frobozz Real-Estate Company Instant House (TM)"),"Base Resting MP")==40 && numeric_modifier($item[big rock],"Base Resting MP")==5,"native dwelling data supplies each dwelling's base resting MP");
+ check(numeric_modifier($item[pagoda plans],"Base Resting MP")==0 && numeric_modifier($item[beanbag chair],"Base Resting MP")==0,"percent and bonus resting furniture adds no native base resting MP");
+ check(smmRPFreeRestMP(40,40,0,0)==40 && smmRPFreeRestMP(5,5,0,0)==5,"a free rest credits the current dwelling's native base resting MP");
+ check(smmRPFreeRestMP(40,40,100,30)==40,"percent, bed and bonus resting boosts are never credited above the dwelling base");
+ check(smmRPFreeRestMP(40,10039,0,0)==40,"a non-dwelling native base such as Food Coma is not credited as guaranteed MP");
+ check(smmRPFreeRestMP(40,40,-50,0)==20 && smmRPFreeRestMP(40,40,0,-15)==25,"lower native resting totals reduce the credit with KoLmafia's own truncating formula");
+ check(smmRPFreeRestMP(40,40,0,-50)==0 && smmRPFreeRestMP(40,40,-100,0)==0,"a native resting total at or below zero grants nothing");
+ check(smmRPFreeRestMP(150,150,0,0)==125,"the credit never exceeds the 125 MP KoLmafia assigns a Chateau or Getaway tent rest");
+ check(smmRPFreeRestMP(0,0,0,0)==0 && smmRPFreeRestMP(0,40,0,0)==0 && smmRPFreeRestMP(0.5,40,0,0)==0,"an unknown dwelling without native base MP grants nothing");
+ check(smmRPFreeRestMP(40,2000000,0,0)==0 && smmRPFreeRestMP(40,40,0,2000000)==0 && smmRPFreeRestMP(40,40,2000000,0)==0 && smmRPFreeRestMP(-2000000,40,0,0)==0,"out-of-range native modifiers grant nothing");
+ SmmRPResource [string] pools;
+ pools["mp.current"]=new SmmRPResource("MP",100,true,"");
+ pools["route.mp"]=new SmmRPResource("route MP",40,true,"");
+ pools["rest.free"]=new SmmRPResource("free rests",12,true,"");
+ SmmRPPrepPrice [string] prices; prices["rest.free"]=new SmmRPPrepPrice(3,true);
+ SmmRPReservation [int] holds;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds))==0,"the logged-out native wrapper forecasts no free rests");
+ SmmRPNativeMPState state=new SmmRPNativeMPState(true,1500,false,false,false,false,false,false,false,0,true,40);
+ SmmRPPreparation [string] choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(count(choices)==10 && (choices contains "free-rest.10") && !(choices contains "free-rest.11"),"free rests offer at most ten quantities even with more rests available");
+ check(choices["free-rest.10"].costs["rest.free"]==10 && count(choices["free-rest.10"].costs)==1 && choices["free-rest.10"].gains["mp.current"]==400 && choices["free-rest.10"].opportunity==30,"each free rest spends one shared rest for its guaranteed MP at the explicit price");
+ check(choices["free-rest.1"].order==8 && choices["free-rest.1"].caps["mp.current"]==1500 && choices["free-rest.1"].caps["route.mp"]==1440,"free rests occupy stage eight and cap physical and route MP");
+ check(choices["free-rest.1"].description=="1 free rest before the block" && choices["free-rest.2"].description=="2 free rests before the block","free-rest descriptions name singular and plural quantities");
+ check(pools["rest.free"].remaining==12 && pools["mp.current"].remaining==100,"building the free-rest forecast leaves physical capacity unchanged");
+ SmmRPAction [string] actions; actions["cast"]=smmRPNewAction("cast",1,100);
+ actions["cast"].costs["mp.current"]=180;
+ SmmRPContext context=new SmmRPContext("farm",100,false,0,10000);
+ SmmRPPreparedPlan plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.economic==94 && count(plan.preparations)==1 && plan.preparations[0]=="free-rest.2" && plan.allocation.quantity["cast"]==1,"the solver buys only the guaranteed free rests a cast needs");
+ actions["cast"].costs["mp.current"]=501;
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && plan.optimal && plan.allocation.quantity["cast"]==0,"ten guaranteed rests cannot fund MP beyond their credited total");
+ holds[0]=new SmmRPReservation("rest.free","cincho",9);
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check((choices contains "free-rest.3") && !(choices contains "free-rest.4"),"a Cinch refill hold on free rests leaves only unreserved rests for MP setup");
+ check(count(smmRPNativePreparations(pools,prices,"cincho",holds,state))==10,"the holding owner keeps access to its reserved free rests");
+ int [string] restCost; restCost["rest.free"]=1;
+ check(smmRPAllowedUses(12,restCost,"farm",pools,holds)==3 && smmRPAllowedUses(12,restCost,"cincho",pools,holds)==12,"the cooperative rest gate protects the same rests as the forecast");
+ clear(holds);
+ state.bat=true; pools["bat.rest"]=new SmmRPResource("bat rests",2,true,""); prices["bat.rest"]=new SmmRPPrepPrice(5,true);
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(count(choices)==12 && !(choices["bat-rest.2"].costs contains "rest.free") && !(choices["free-rest.2"].costs contains "bat.rest") && choices["bat-rest.1"].order<choices["free-rest.1"].order,"bat-wing rests keep their own pool and stage apart from free rests");
+ state.bat=false;
+ prices["rest.free"].known=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"unpriced free rests are not assumed free");
+ remove prices["rest.free"];
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"a missing free-rest price is not assumed free");
+ prices["rest.free"]=new SmmRPPrepPrice(-1,true);
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"negative free-rest prices cannot manufacture profit");
+ prices["rest.free"].opportunity=1000000000;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(count(choices)==1 && (choices contains "free-rest.1"),"rest batches above the total opportunity bound are excluded");
+ prices["rest.free"].opportunity=0;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==10,"an explicit justified zero rest price keeps all quantities");
+ state.restmp=0;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"an unknown resting amount grants nothing");
+ state.restmp=126;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"a supplied per-rest amount above the evidence cap grants nothing");
+ state.restmp=40; state.rest=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"challenge paths or limit modes without the campground rest grant nothing");
+ state.rest=true; state.active=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"inactive or restricted state grants nothing");
+ state.active=true; pools["rest.free"].known=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"unknown free-rest capacity grants nothing");
+ pools["rest.free"].known=true; pools["rest.free"].remaining=0;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"used free rests grant nothing");
+ pools["rest.free"].remaining=12; pools["mp.current"].known=false;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"unknown current MP cannot support a rest forecast");
+ pools["mp.current"].known=true; pools["mp.current"].remaining=1500;
+ check(count(smmRPNativePreparations(pools,prices,"farm",holds,state))==0,"full MP does not consume free rests");
+ state.maxmp=30; pools["mp.current"].remaining=10;
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(choices["free-rest.1"].gains["mp.current"]==30 && choices["free-rest.1"].caps["mp.current"]==30,"a per-rest credit never exceeds native max MP");
+ state=new SmmRPNativeMPState(true,2000000,true,true,true,true,true,true,true,100,true,40);
+ pools["mp.current"].remaining=100;
+ pools["bat.rest"]=new SmmRPResource("bat",11,true,""); pools["mp.nuns"]=new SmmRPResource("nuns",3,true,"");
+ pools["mp.oscus"]=new SmmRPResource("soda",1,true,""); pools["mp.battery"]=new SmmRPResource("battery",1,true,"");
+ pools["mp.chill"]=new SmmRPResource("chill",1,true,""); pools["mp.pyec"]=new SmmRPResource("card",1,true,"");
+ foreach pool in $strings[bat.rest,mp.nuns,mp.oscus,mp.battery,mp.chill,mp.pyec] prices[pool]=new SmmRPPrepPrice(50,true);
+ pools["mp.latte"]=new SmmRPResource("latte",1,true,""); prices["mp.latte"]=new SmmRPPrepPrice(50,true);
+ pools["food.sausage"]=new SmmRPResource("sausages",23,true,""); prices["food.sausage"]=new SmmRPPrepPrice(50,true);
+ prices["rest.free"]=new SmmRPPrepPrice(1,true);
+ choices=smmRPNativePreparations(pools,prices,"farm",holds,state);
+ check(count(choices)==kSmmRPPrepChoiceLimit && count(choices)==52,"all nine native sources with ten free-rest quantities fill the raised preparation bound exactly");
+ check(choices["free-rest.1"].order>choices["gulp-latte"].order && choices["gulp-latte"].order>choices["magical-sausage.1"].order && choices["magical-sausage.1"].order>choices["express-card"].order,"free rests occupy their own stage after the sausage and latte stages");
+ actions["cast"].costs["mp.current"]=500;
+ context.node_limit=1;
+ plan=smmRPSolvePrepared(actions,choices,pools,holds,context);
+ check(plan.valid && !plan.optimal && plan.nodes<=1,"the full native menu at the bound keeps the caller's strict node cutoff");
+ check(!smmRPSolvePrepared(actions,smmTestPaddedChoices(choices,"free-rest.1",kSmmRPPrepChoiceLimit+1),pools,holds,context).valid,"one choice above the raised preparation bound is refused");
+}
+
 void main() {
  check(is_headless(), "confirmation tests require a headless JVM");
  if (is_headless()) {
@@ -1083,6 +1177,7 @@ void main() {
  testMagicalSausagePreparation();
  testCinchRecovery();
  testNativeMPPreparations();
+ testFreeRestMPPreparation();
  testRecoveryPolicy();
  testFundedPreparations();
  testBumperTimelineTiming();
