@@ -9160,11 +9160,67 @@ boolean isHalloween() {
 // the cap, instead of trimming it, when that is worth more than leaving the consumable out.
 record OverdrunkSink {
 	string name;
-	int value;   // meat per adventure
+	int value;   // meat per adventure, net of any equipment slot the sink takes
 	string how;  // gCLI command, with %d for the number of adventures
 };
 
+// Drunkula's wineglass takes the off-hand, so a turn farmed with it is worth a farming turn
+// less the slot cost: the best off-hand it displaces, less the wineglass's own modifiers.
+
+// The number a preference starts with, as KoL's diet.ash reads it but with thousands commas
+// allowed ("1,000"), like the to_int() settings below; `unset` when it holds none.
+float overdrunkSetting(string setting, float unset) {
+	matcher number = create_matcher("^\\s*([-+]?(\\d+\\.?\\d*|\\.\\d+))", setting.replace_string(",", ""));
+	return number.find() ? number.group(1).to_float() : unset;
+}
+
+// Meat a turn per point of the modifiers that matter for the slot cost, by default a fraction
+// of the farming turn. The fractions and preferences are those of KoL's diet.ash
+// (smmDietEffectModifiers); its many smaller modifiers do not move the cost enough to reorder
+// the sinks at their default values.
+float [string] overdrunkSlotRates(int farmingTurn) {
+	float [string] fractions = { "Item Drop": 0.002, "Meat Drop": 0.001, "Familiar Weight": 0.005 };
+	float [string] rates;
+	foreach name, fraction in fractions
+		rates[name] = overdrunkSetting(get_property("smm." + name.replace_string(" ", "") + "Value"), fraction * farmingTurn);
+	return rates;
+}
+
+float overdrunkOffhandTurnValue(item it, float [string] rates) {
+	float value = 0;
+	foreach name, rate in rates value += numeric_modifier(it, name) * rate;
+	return value;
+}
+
+// The slot cost with these off-hands to choose from, never below 0.
+int overdrunkSlotCostFrom(boolean [item] offhands, float [string] rates) {
+	float best = 0;
+	foreach it in offhands best = max(best, overdrunkOffhandTurnValue(it, rates));
+	return max(0, round(best - overdrunkOffhandTurnValue($item[Drunkula's wineglass], rates)));
+}
+
+// The slot cost: slotSetting (smm.WineglassSlotValue) when it is a number, else from the
+// off-hands owned. Set the preference for an off-hand worth more than its modifiers (the
+// Kramco Sausage-o-Matic's goblins).
+int overdrunkWineglassSlotCost(string slotSetting, int farmingTurn) {
+	boolean [item] owned;
+	foreach it in $items[]
+		if (it.to_slot() == $slot[off-hand] && it != $item[Drunkula's wineglass] && available_amount(it) > 0 && can_equip(it))
+			owned[it] = true;
+	return max(0, round(overdrunkSetting(slotSetting, overdrunkSlotCostFrom(owned, overdrunkSlotRates(farmingTurn)))));
+}
+
+// What a wineglass turn is worth, net of the off-hand. netSetting (smm.WineglassTurnValue) is
+// your own net figure, taken as it is: nothing comes off it. Unset, it is a farming turn less
+// the slot cost.
+int overdrunkWineglassValue(string netSetting, string slotSetting, int farmingTurn) {
+	if (netSetting != "") return netSetting.to_int();
+	return max(0, farmingTurn - overdrunkWineglassSlotCost(slotSetting, farmingTurn));
+}
+
 // Available sinks, best first. Values come from these preferences, else the defaults noted.
+// Each value is net of what the sink gives up: callers must not take the wineglass's off-hand
+// off again.
 OverdrunkSink [int] overdrunkSinks() {
 	OverdrunkSink [int] sinks;
 	// Hallowe'en: trick-or-treat blocks (about 5 adventures each) -- default: an adventure
@@ -9173,12 +9229,13 @@ OverdrunkSink [int] overdrunkSinks() {
 			get_property("smm.TrickOrTreatTurnValue") == "" ? kTurnValue : get_property("smm.TrickOrTreatTurnValue").to_int(),
 			"call smmHallo.ash %d");
 	// Drunkula's wineglass: garbo farms Barf Mountain overdrunk with it in the off-hand.
-	// Default: garbo's own valueOfAdventure, else 90% of an adventure (the off-hand is lost)
+	// smm.WineglassTurnValue is net of the off-hand; the default is garbo's own valueOfAdventure,
+	// else smm.TurnValue, less smm.WineglassSlotValue or the best off-hand owned (above)
 	if (available_amount($item[Drunkula's wineglass]) > 0 && can_equip($item[Drunkula's wineglass])) {
-		int wine = get_property("smm.WineglassTurnValue").to_int();
-		if (get_property("smm.WineglassTurnValue") == "")
-			wine = get_property("valueOfAdventure").to_int() > 0 ? get_property("valueOfAdventure").to_int() : kTurnValue * 9 / 10;
-		sinks[count(sinks)] = new OverdrunkSink("Drunkula's wineglass (garbo)", wine, "garbo nodiet turns=%d");
+		int farmingTurn = get_property("valueOfAdventure").to_int() > 0 ? get_property("valueOfAdventure").to_int() : kTurnValue;
+		sinks[count(sinks)] = new OverdrunkSink("Drunkula's wineglass (garbo)",
+			overdrunkWineglassValue(get_property("smm.WineglassTurnValue"), get_property("smm.WineglassSlotValue"), farmingTurn),
+			"garbo nodiet turns=%d");
 	}
 	// Beach Comb: combs past the 11 free ones cost an adventure each. Default 1,000: combing
 	// finds mostly cheap beach items (set smm.BeachCombTurnValue to your own figure)

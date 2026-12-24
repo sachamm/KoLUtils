@@ -115,6 +115,24 @@ prepares only the selected source; the no-argument form selects one first.
 slot on an owned inactive familiar, without switching the active familiar.
 `isToteSwitchSafe` protects remaining tree, shirt and champagne charges.
 
+## Overdrunk adventure sinks
+
+`overdrunkSinks()` lists the ways to spend adventures while overdrunk, best
+first. Every value is Meat per adventure, net of what the sink gives up, so a
+caller must not subtract the wineglass's off-hand again.
+
+- `smm.WineglassTurnValue`: your own value for a turn farmed with Drunkula's
+  wineglass, **net** of the off-hand it displaces. It is used as it is.
+- `smm.WineglassSlotValue`: what the displaced off-hand is worth a turn. It is
+  taken off the default only: a farming turn at `valueOfAdventure`, else at
+  `smm.TurnValue`. Unset, the cost is the best owned off-hand's Item Drop, Meat
+  Drop and Familiar Weight less the wineglass's own, at `smm.ItemDropValue`,
+  `smm.MeatDropValue` and `smm.FamiliarWeightValue` or the defaults KoL's
+  `diet.ash` uses. Set it when the off-hand is worth more than those modifiers,
+  as the Kramco Sausage-o-Matic is.
+- `smm.BeachCombTurnValue` (default 1,000) and `smm.TrickOrTreatTurnValue`
+  (default `smm.TurnValue`): the other sinks' values.
+
 ## Scoped state restoration
 
 `saveState()` / `restoreState()` form a nested stack within one ASH interpreter.
