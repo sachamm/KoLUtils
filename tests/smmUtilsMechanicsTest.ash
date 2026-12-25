@@ -330,6 +330,9 @@ void testBanishImmuneTargets() {
  SmmRPBanishNeed [string] needs;
  needs["tourist"]=new SmmRPBanishNeed(tourist,20,100,true);
  needs["rift"]=new SmmRPBanishNeed(rift,20,100,true);
+ SmmRPBanishNeed [string] phases;
+ phases["ed1"]=new SmmRPBanishNeed($monster[Ed the Undying (1)],20,100,true); phases["ed2"]=new SmmRPBanishNeed($monster[Ed the Undying (2)],20,100,true);
+ check(count(smmRPBanishCandidates(phases,sources))==2,"refused monsters that share an ID are each named");
  string [monster] refusals=smmRPBanishRefusals(needs);
  check(count(refusals)==2 && refusals[tourist]=="NOBANISH" && refusals[rift]=="Shadow Rift","the refused targets are listed by monster with their reasons");
  SmmRPAction [string] actions=smmRPBanishCandidates(needs,sources);
@@ -362,13 +365,27 @@ void testBanishImmuneTargets() {
  plan=smmRPSolve(actions,slots,none,context);
  check(count(actions)==3 && plan.quantity["plain:one"]==1 && plan.economic_value==100,"an ordinary target is still planned beside refused ones");
  int [string] demand; demand["banish.slot.one"]=1;
- check(!smmRPRefusalBlocksReserve(actions,demand,none,"banish.immune") && !smmRPRefusalBlocksReserve(actions,demand,holds,"banish.immune"),"a partly refused plan may reserve the rest when it keeps the owner's holds");
+ check(!smmRPRefusalBlocksReserve(actions,plan.quantity,demand,none,"banish.immune") && !smmRPRefusalBlocksReserve(actions,plan.quantity,demand,holds,"banish.immune"),"a partly refused plan may reserve the rest when it keeps the owner's holds");
  holds[2]=new SmmRPReservation("banish.slot.two","banish.immune",1);
- check(smmRPRefusalBlocksReserve(actions,demand,holds,"banish.immune"),"a partly refused plan may not drop one of the owner's holds");
+ check(smmRPRefusalBlocksReserve(actions,plan.quantity,demand,holds,"banish.immune"),"a partly refused plan may not drop one of the owner's holds");
+ remove holds[2]; holds[0].units=2;
+ check(smmRPRefusalBlocksReserve(actions,plan.quantity,demand,holds,"banish.immune"),"a partly refused plan may not reduce one of the owner's holds");
  int [string] nothingWanted;
- check(smmRPRefusalBlocksReserve(actions,nothingWanted,none,"banish.immune"),"a plan emptied beside a refusal is not reserved even without holds");
+ check(smmRPRefusalBlocksReserve(actions,nothingWanted,nothingWanted,none,"banish.immune"),"a plan emptied beside a refusal is not reserved even without holds");
+ // End to end: an ordinary action that charges no ledger pool is still a plan.
+ actions["plain:one"].costs=nothingWanted;
+ smmRPLedgerTestMode=true;
+ try {
+  plan=smmRPSolve(actions,pools,smmRPReservations(),context);
+  check(plan.quantity["plain:one"]==1 && smmRPReservePlan(plan,actions,pools,context),"a partly refused plan whose selected action charges no pool is still reserved");
+  smmRPSaveReservations(holds);
+  plan=smmRPSolve(actions,pools,smmRPReservations(),context);
+  check(plan.quantity["plain:one"]==1 && !smmRPReservePlan(plan,actions,pools,context) && count(smmRPReservations())==2 && smmRPReservations()[0].units==2,"but it fails, with every hold in place, when it would release one");
+ } finally {
+  smmRPLedgerTestMode=false; smmRPLedgerTestText="";
+ }
  remove needs["tourist"]; remove needs["rift"];
- check(!smmRPRefusalBlocksReserve(smmRPBanishCandidates(needs,sources),demand,holds,"banish.immune") && count(smmRPBanishRefusals(needs))==0,"a plan without refusals replaces its owner's holds as before");
+ check(!smmRPRefusalBlocksReserve(smmRPBanishCandidates(needs,sources),plan.quantity,demand,holds,"banish.immune") && count(smmRPBanishRefusals(needs))==0,"a plan without refusals replaces its owner's holds as before");
 
  SmmBTSource [string] timed; timed["one"]=new SmmBTSource(3,1,false,"banish.slot.one",true,true);
  SmmBTReward [monster] rewards;

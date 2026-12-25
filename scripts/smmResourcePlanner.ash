@@ -684,15 +684,17 @@ boolean smmRPPlanIsCurrent(SmmRPPlan plan, SmmRPAction [string] actions, SmmRPRe
 // A refused target must never cost its owner a hold: with one in the model, a
 // reservation may only add to or keep what the owner already has, and an
 // emptied plan is not written at all. A model without refusals is unaffected,
-// so an empty plan still releases the owner's holds on purpose.
-boolean smmRPRefusalBlocksReserve(SmmRPAction [string] actions,int [string] demand,SmmRPReservation [int] entries,string owner) {
+// so an empty plan still releases the owner's holds on purpose. "Emptied" means
+// nothing was selected: a selected action may charge no ledger pool.
+boolean smmRPRefusalBlocksReserve(SmmRPAction [string] actions,int [string] quantity,int [string] demand,
+                                  SmmRPReservation [int] entries,string owner) {
     boolean refused;
     foreach id, action in actions if (action.refused != "") refused=true;
     if (!refused) return false;
     int [string] held;
     foreach i, e in entries if (e.owner == owner && e.units > 0) held[smmRPResourceKey(e.resource)] += e.units;
     foreach pool, units in held if (demand[pool] < units) return true;
-    foreach pool, units in demand if (units > 0) return false;
+    foreach id, q in quantity if (q > 0) return false;
     return true;
 }
 
@@ -717,7 +719,7 @@ boolean smmRPReservePlan(SmmRPPlan plan, SmmRPAction [string] actions,
         if (pool == "carrier.free" || pool == "budget.collection") continue;
         demand[smmRPResourceKey(pool)] += q*cost;
     }
-    if (smmRPRefusalBlocksReserve(actions,demand,entries,context.owner)) return false;
+    if (smmRPRefusalBlocksReserve(actions,plan.quantity,demand,entries,context.owner)) return false;
     SmmRPReservation [int] updated;
     foreach i, e in entries if (e.owner != context.owner) updated[count(updated)]=e;
     foreach pool, units in demand {
@@ -1080,7 +1082,8 @@ string smmRPBanishImmunity(monster foe) {
     return "";
 }
 
-// The requested targets no banish can hold on, each with its reason.
+// The requested targets no banish can hold on, each with its reason. A target
+// is listed even when its need has no value or an unusable ID.
 string [monster] smmRPBanishRefusals(SmmRPBanishNeed [string] needs) {
     string [monster] refused;
     foreach id, need in needs {
@@ -1106,7 +1109,8 @@ SmmRPAction [string] smmRPBanishCandidates(SmmRPBanishNeed [string] needs,SmmRPB
         action.eligible=false;
         action.refused="refused target: "+foe+" ("+why+")";
         action.unavailable_reason=action.refused;
-        actions["banish.refused."+(count(actions)+1)]=action;
+        // Keyed by name: some monsters (Ed's phases) share an ID.
+        actions["banish.refused."+create_matcher("[^a-zA-Z0-9]+",foe.to_string()).replace_all("_")]=action;
     }
     foreach id, need in needs {
         if (!smmRPIdentifier(id) || !need.valued || need.target==$monster[none] || refused contains need.target || need.value<0 || need.value>1000000000.0) continue;
