@@ -5,7 +5,7 @@ record SmmBTReward { float weight; float value; boolean known; };
 record SmmBTEntry { string source; monster target; phylum family; int expires; int order; float retained; boolean known; };
 record SmmBTEvent { int offset; string source; monster target; float input; boolean valued; int [string] costs; float carrier_value; };
 record SmmBTState { SmmBTEntry [int] entries; int [string] spent; boolean [string] chosen; float score; string [int] sequence; };
-record SmmBTPlan { boolean valid; boolean optimal; string error; float value; boolean [string] chosen; int nodes; string [int] sequence; };
+record SmmBTPlan { boolean valid; boolean optimal; string error; float value; boolean [string] chosen; int nodes; string [int] sequence; string [monster] refused; };
 
 SmmBTSource [string] smmBTSources;
 SmmBTReward [monster] smmBTRewards;
@@ -27,7 +27,7 @@ SmmBTState smmBTCopy(SmmBTState source) {
 }
 
 boolean smmBTBlocked(monster foe,int offset,SmmBTEntry [int] entries) {
- if (foe.boss || foe.attributes.contains_text("NOBANISH")) return false;
+ if (smmRPBanishImmunity(foe)!="") return false;
  foreach i, entry in entries if (entry.expires>offset && (entry.target==foe || (entry.family!=$phylum[none] && entry.family==foe.phylum))) return true;
  return false;
 }
@@ -133,7 +133,12 @@ SmmBTPlan smmBTSolve(SmmBTSource [string] sources,SmmBTReward [monster] rewards,
   if (initialCounts[entry.source]>sources[entry.source].queue) { invalid.error="Initial FIFO exceeds native queue size"; return invalid; }
  }
  foreach id, event in events {
-  if (!smmRPIdentifier(id) || !(sources contains event.source) || !(rewards contains event.target) || event.target.boss || event.target.attributes.contains_text("NOBANISH")
+  string why=smmRPBanishImmunity(event.target);
+  if (why!="") invalid.refused[event.target]=why;
+ }
+ if (count(invalid.refused)>0) { invalid.error="Refused banish targets: "+smmRPBanishRefusalText(invalid.refused); return invalid; }
+ foreach id, event in events {
+  if (!smmRPIdentifier(id) || !(sources contains event.source) || !(rewards contains event.target)
       || !event.valued || event.input<0 || event.input>1000000000.0
       || event.carrier_value<0 || event.carrier_value>1000000000.0 || event.offset<0 || event.offset>=horizon
       || event.costs["turns.paid"]!=(sources[event.source].free ? 0 : 1) || (sources[event.source].phylum && event.target.phylum==$phylum[none])) {

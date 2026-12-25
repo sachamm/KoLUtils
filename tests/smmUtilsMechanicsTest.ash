@@ -315,6 +315,77 @@ void testPurchaseFallbacks() {
  check(!museumSafeUse(2,$item[milk of magnesium]) && acquisitionQuantity==2,"a consumed item still needs every copy");
  smmAcquisitionBuyAdapter=""; acquisitionCalls=0;
 }
+void testBanishImmuneTargets() {
+ monster tourist=$monster[angry tourist]; monster rift=$monster[shadow slab]; monster plain=$monster[fluffy bunny];
+ check(smmRPBanishImmunity(tourist)=="NOBANISH" && smmRPBanishImmunity(rift)=="Shadow Rift" && smmRPBanishImmunity($monster[Boss Bat])=="boss"
+     && smmRPBanishImmunity(plain)=="" && smmRPBanishImmunity($monster[none])=="","a Barf Mountain tourist, a Rift monster and a boss are immune; an ordinary monster is not");
+ int rifts;
+ foreach foe in $monsters[shadow bat,shadow cow,shadow devil,shadow guy,shadow hexagon,shadow orb,shadow prism,shadow slab,shadow snake,shadow spider,shadow stalk,shadow tree]
+  if (!foe.attributes.contains_text("NOBANISH") && smmRPBanishImmunity(foe)=="Shadow Rift") rifts+=1;
+ check(rifts==12 && smmRPBanishImmunity($monster[shadow of Black Bubbles])=="","KoLmafia's location data names all twelve ordinary Rift monsters and no other shadow");
+
+ SmmRPBanishSource [string] sources;
+ sources["one"].cast=$skill[Snokebomb]; sources["one"].duration=20; sources["one"].casts=1; sources["one"].available=true;
+ sources["one"].costs["banish.slot.one"]=1;
+ SmmRPBanishNeed [string] needs;
+ needs["tourist"]=new SmmRPBanishNeed(tourist,20,100,true);
+ needs["rift"]=new SmmRPBanishNeed(rift,20,100,true);
+ string [monster] refusals=smmRPBanishRefusals(needs);
+ check(count(refusals)==2 && refusals[tourist]=="NOBANISH" && refusals[rift]=="Shadow Rift","the refused targets are listed by monster with their reasons");
+ SmmRPAction [string] actions=smmRPBanishCandidates(needs,sources);
+ SmmRPContext context=new SmmRPContext("banish.immune",0,false,0,10000);
+ SmmRPResource [string] pools=smmRPLiveResources();
+ SmmRPPlan plan=smmRPSolve(actions,pools,smmRPReservations(),context);
+ string reasons; int chosen;
+ foreach id in actions { reasons+=plan.reason[id]; chosen+=plan.quantity[id]; }
+ check(count(actions)==2 && plan.valid && chosen==0 && reasons.contains_text("angry tourist (NOBANISH)") && reasons.contains_text("shadow slab (Shadow Rift)"),"the plan names each refused target and selects neither");
+
+ SmmRPReservation [int] holds;
+ holds[0]=new SmmRPReservation("banish.slot.one","banish.immune",1);
+ holds[1]=new SmmRPReservation("banish.slot.one","another.task",1);
+ smmRPLedgerTestMode=true;
+ try {
+  smmRPSaveReservations(holds);
+  plan=smmRPSolve(actions,pools,smmRPReservations(),context);
+  check(plan.valid && !smmRPReservePlan(plan,actions,pools,context) && count(smmRPReservations())==2,"reserving a request emptied by refusals fails and leaves every hold in place");
+  SmmRPAction [string] nothing;
+  plan=smmRPSolve(nothing,pools,smmRPReservations(),context);
+  check(smmRPReservePlan(plan,nothing,pools,context) && count(smmRPReservations())==1 && smmRPReservations()[0].owner=="another.task","an empty plan without refusals still releases only its own owner's holds");
+ } finally {
+  smmRPLedgerTestMode=false; smmRPLedgerTestText="";
+ }
+
+ needs["plain"]=new SmmRPBanishNeed(plain,20,100,true);
+ actions=smmRPBanishCandidates(needs,sources);
+ SmmRPResource [string] slots; slots["banish.slot.one"]=new SmmRPResource("source",1,true,"");
+ SmmRPReservation [int] none;
+ plan=smmRPSolve(actions,slots,none,context);
+ check(count(actions)==3 && plan.quantity["plain:one"]==1 && plan.economic_value==100,"an ordinary target is still planned beside refused ones");
+ int [string] demand; demand["banish.slot.one"]=1;
+ check(!smmRPRefusalBlocksReserve(actions,demand,none,"banish.immune") && !smmRPRefusalBlocksReserve(actions,demand,holds,"banish.immune"),"a partly refused plan may reserve the rest when it keeps the owner's holds");
+ holds[2]=new SmmRPReservation("banish.slot.two","banish.immune",1);
+ check(smmRPRefusalBlocksReserve(actions,demand,holds,"banish.immune"),"a partly refused plan may not drop one of the owner's holds");
+ int [string] nothingWanted;
+ check(smmRPRefusalBlocksReserve(actions,nothingWanted,none,"banish.immune"),"a plan emptied beside a refusal is not reserved even without holds");
+ remove needs["tourist"]; remove needs["rift"];
+ check(!smmRPRefusalBlocksReserve(smmRPBanishCandidates(needs,sources),demand,holds,"banish.immune") && count(smmRPBanishRefusals(needs))==0,"a plan without refusals replaces its owner's holds as before");
+
+ SmmBTSource [string] timed; timed["one"]=new SmmBTSource(3,1,false,"banish.slot.one",true,true);
+ SmmBTReward [monster] rewards;
+ rewards[plain]=new SmmBTReward(1,0,true); rewards[tourist]=new SmmBTReward(1,0,true); rewards[rift]=new SmmBTReward(1,60,true);
+ SmmBTEntry [int] initial; SmmBTEvent [string] events;
+ events["plain"]=new SmmBTEvent(0,"one",plain,0,true);
+ slots["turns.paid"]=new SmmRPResource("paid horizon",3,true,"");
+ SmmBTPlan timeline=smmBTSolve(timed,rewards,initial,events,3,slots,none,context);
+ check(timeline.valid && timeline.chosen["plain"] && count(timeline.refused)==0,"the timeline still banishes an ordinary monster in a table with immune ones");
+ events["tourist"]=new SmmBTEvent(0,"one",tourist,0,true); events["rift"]=new SmmBTEvent(1,"one",rift,0,true);
+ timeline=smmBTSolve(timed,rewards,initial,events,3,slots,none,context);
+ check(!timeline.valid && count(timeline.refused)==2 && timeline.refused[tourist]=="NOBANISH" && timeline.refused[rift]=="Shadow Rift"
+     && timeline.error.contains_text("angry tourist (NOBANISH)") && timeline.error.contains_text("shadow slab (Shadow Rift)") && !timeline.error.contains_text("fluffy bunny"),"the timeline stops and names every refused target, not the ordinary one");
+ SmmBTEntry [int] recorded;
+ recorded[0]=new SmmBTEntry("one",rift,$phylum[none],10,-1,0,true); recorded[1]=new SmmBTEntry("one",plain,$phylum[none],10,-2,0,true);
+ check(!smmBTBlocked(rift,0,recorded) && smmBTBlocked(plain,0,recorded),"a banish recorded on a Rift monster does not remove it from the encounter table");
+}
 void testBumperTimelineTiming() {
  SmmBTSource [string] sources;
  sources["bumper"]=smmBTNativeSource($skill[Asdon Martin: Spring-Loaded Front Bumper]);
@@ -2166,6 +2237,7 @@ void main() {
 	testHeldSneaks();
 	testNativePropertyPoolParsing();
 	testOverdrunkWineglass();
+	testBanishImmuneTargets();
 	check(smmMuseumScarceTarget(111,100)==152 && smmMuseumScarceTarget(13,2)==13 && smmMuseumScarceTarget(11,0)==11 && smmMuseumScarceTarget(-1,50)==-1
 		&& smmMuseumScarceTarget(1001,1000)==1502,"an untradeable, uncraftable item is kept until first place plus 50% (never below the usual #1 target)");
 	check(smmMuseumScarce($item[Arr, M80]) && !smmMuseumScarce($item[gas can]) && !smmMuseumScarce($item[none]),"scarce means untradeable with no recipe");
