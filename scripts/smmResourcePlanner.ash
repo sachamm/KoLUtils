@@ -844,6 +844,7 @@ string smmRPSkillResource(skill sk) {
     case "Rest upside down": return "bat.rest";
     case "Summon Cauldron of Bats": return "bat.cauldron";
     case "Macrometeorite": return "meteor.replacements";
+    case "Back-Up to your Last Enemy": return "camera.copies";
     case "CHEAT CODE: Replace Enemy":
     case "CHEAT CODE: Invisible Avatar":
     case "CHEAT CODE: Triple Size":
