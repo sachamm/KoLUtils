@@ -554,6 +554,14 @@ garbo. Asdon fueling now retains the purchased item's identity through the
 request, protects Museum stock and stops on no fuel progress. The mechanics
 fixture passes 244 offline checks.
 
+While the preference `smm.workshed.scheduledVisitor` holds the item id of the
+installed workshed (set by sachamm/KoL's workshed visit scheduler, #123), the
+automatic Asdon refuels and drives and the automatic cabinet consult leave it
+alone: `ensureAsdonMartinFuel` returns false without buying, fuelling or
+aborting, the drive helpers drive nothing, the bumper and missile are not
+offered and `canConsultColdMedicineCabinet` is false. An empty preference or
+one naming a workshed that is not installed changes nothing.
+
 `smmBanishTimeline.ash` adds a bounded pure forecast for explicit timed banish
 opportunities, native FIFO queues, expiring records and overlapping phyla.
 It compares normalized encounter returns, models free and paid cast timing,

@@ -1556,6 +1556,31 @@ void testSipSomeSweatPreparation() {
  check(!smmRPSolvePrepared(actions,smmTestPaddedChoices(choices,"sip-sweat.1",kSmmRPPrepChoiceLimit+1),pools,holds,context).valid,"one choice above the raised preparation bound is refused");
 }
 
+// KoL's workshed visit scheduler (#123): a scheduled visitor is held from the
+// automatic refuels, drives and consults only while it is the installed workshed.
+void testScheduledWorkshedVisitor() {
+	item asdon=$item[Asdon Martin keyfob (on ring)];
+	item cabinet=$item[cold medicine cabinet];
+	check(smmWorkshedVisitorHeldFrom(asdon.to_int().to_string(),asdon,asdon),"the installed scheduled Asdon is held");
+	check(smmWorkshedVisitorHeldFrom(cabinet.to_int().to_string(),cabinet,cabinet),"the installed scheduled cabinet is held");
+	check(!smmWorkshedVisitorHeldFrom("",asdon,asdon),"no scheduled visitor: nothing is held");
+	check(!smmWorkshedVisitorHeldFrom(asdon.to_int().to_string(),$item[model train set],asdon),"a scheduled visitor that is no longer installed is not held");
+	check(!smmWorkshedVisitorHeldFrom(cabinet.to_int().to_string(),asdon,asdon),"another scheduled visitor does not hold the installed Asdon");
+	check(!smmWorkshedVisitorHeldFrom("x",asdon,asdon) && !smmWorkshedVisitorHeldFrom("99999999999999999999",asdon,asdon)
+		&& !smmWorkshedVisitorHeldFrom("0",$item[none],$item[none]),"a malformed setting holds nothing");
+	// Logged out no workshed is installed, so the live guards hold nothing.
+	string saved=get_property("smm.workshed.scheduledVisitor");
+	set_property("smm.workshed.scheduledVisitor",asdon.to_int().to_string());
+	check(!asdonAutomationHeld() && !smmWorkshedVisitorHeld(cabinet),"logged out (no workshed) the guards hold nothing");
+	set_property("smm.workshed.scheduledVisitor",saved);
+	string src=file_to_buffer("scripts/smmUtils.ash").to_string();
+	matcher ensure=create_matcher("boolean ensureAsdonMartinFuel\\(int fuelLevel\\) \\{\\s*assert\\(isAsdonWorkshed\\(\\)[^;]*;\\s*if \\(asdonAutomationHeld\\(\\)\\) \\{",src);
+	check(ensure.find(),"the shared fuel function returns before buying or fuelling a held Asdon");
+	check(create_matcher("nextColdMedicineConsult <= total_turns_played\\(\\)\\s+&& !smmWorkshedVisitorHeld\\(\\$item\\[cold medicine cabinet\\]\\);",src).find(),"the consult function refuses a held cabinet");
+	foreach fn in $strings[unfueled_asdonmartin, fueled_asdonmartin]
+		check(create_matcher("boolean "+fn+"\\(string style, int [A-Za-z]+\\) \\{\\s*assert[^;]*;\\s*if \\(asdonAutomationHeld\\(\\)\\) return false;",src).find(),fn+" drives nothing for a held Asdon");
+}
+
 void main() {
  check(is_headless(), "confirmation tests require a headless JVM");
  if (is_headless()) {
@@ -2318,6 +2343,7 @@ void main() {
 	testOverdrunkWineglass();
 	testBanishImmuneTargets();
 	testRufusQuestForGarbo();
+	testScheduledWorkshedVisitor();
 	check(smmMuseumScarceTarget(111,100)==152 && smmMuseumScarceTarget(13,2)==13 && smmMuseumScarceTarget(11,0)==11 && smmMuseumScarceTarget(-1,50)==-1
 		&& smmMuseumScarceTarget(1001,1000)==1502,"an untradeable, uncraftable item is kept until first place plus 50% (never below the usual #1 target)");
 	check(smmMuseumScarce($item[Arr, M80]) && !smmMuseumScarce($item[gas can]) && !smmMuseumScarce($item[none]),"scarce means untradeable with no recipe");

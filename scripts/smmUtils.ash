@@ -3193,6 +3193,21 @@ boolean isAsdonWorkshed() {
 	return get_workshed() == $item[Asdon Martin keyfob (on ring)];
 }
 
+// KoL's workshed visit scheduler (sachamm/KoL#611, #123 here) names the
+// visitor it installed in smm.workshed.scheduledVisitor (an item id) and
+// clears it around its own harvest and at the return. While that visitor is
+// installed, the automatic Asdon refuels and drives and the automatic cabinet
+// consult leave it alone: they would buy fuel, abort on a failed refuel or
+// take the scheduler's consult, and hide a missed return.
+boolean smmWorkshedVisitorHeldFrom(string scheduled, item installed, item wanted) {
+	return wanted != $item[none] && installed == wanted && is_integer(scheduled) && length(scheduled) < 10
+		&& scheduled.to_int() == wanted.to_int();
+}
+boolean smmWorkshedVisitorHeld(item wanted) {
+	return smmWorkshedVisitorHeldFrom(get_property("smm.workshed.scheduledVisitor"), get_workshed(), wanted);
+}
+boolean asdonAutomationHeld() { return smmWorkshedVisitorHeld($item[Asdon Martin keyfob (on ring)]); }
+
 boolean isColdMedicineWorkshed() {
 	return get_workshed() == $item[cold medicine cabinet];
 }
@@ -8410,18 +8425,26 @@ int costOfAsdonMartinBuff() {
 
 
 // ensure the Asdon Martin is fueled up to fuelLevel
-void ensureAsdonMartinFuel(int fuelLevel) {
+// False, with nothing bought, fuelled or aborted, while the Asdon is a scheduled
+// workshed visitor (the one guard for every automatic refuel, #123).
+boolean ensureAsdonMartinFuel(int fuelLevel) {
 	assert(isAsdonWorkshed(), "ensureAsdonMartinFuel: no Asdon Martin in your workshed!");
 
+	if (asdonAutomationHeld()) {
+		print("ensureAsdonMartinFuel: the Asdon is a scheduled workshed visitor; no automatic fuel.", "orange");
+		return false;
+	}
 	int moreFuel = fuelLevel - get_fuel();
 	if (moreFuel > 0)
 		fuelAsdonMartin(moreFuel);
+	return true;
 }
 
 
 // use the asdonmartin, fueling enough for the buff if we're not in ronin
 boolean unfueled_asdonmartin(string style, int times) {
 	assert(isAsdonWorkshed(), "unfueled_asdonmartin: no Asdon Martin in your workshed!");
+	if (asdonAutomationHeld()) return false; // a scheduled workshed visitor is not driven (#123)
 
 	print("buffing asdon martin " + style + ", " + times + " times", "blue");
 	for i from 1 to times {
@@ -8435,6 +8458,7 @@ boolean unfueled_asdonmartin(string style, int times) {
 
 boolean multi_asdonmartin(string style, int times) {
 	assert(isAsdonWorkshed(), "fueled_asdonmartin: no Asdon Martin in your workshed!");
+	if (asdonAutomationHeld()) return false; // a scheduled workshed visitor is not driven (#123)
 	ensureAsdonMartinFuel(times * 37);
 	return unfueled_asdonmartin(style, times);
 }
@@ -8443,6 +8467,7 @@ boolean multi_asdonmartin(string style, int times) {
 // use the asdonmartin, fueling enough for the buff if we're not in ronin
 boolean fueled_asdonmartin(string style, int minimumNumberOfTurns) {
 	assert(isAsdonWorkshed(), "fueled_asdonmartin: no Asdon Martin in your workshed!");
+	if (asdonAutomationHeld()) return false; // a scheduled workshed visitor is not driven (#123)
 
 	// inv elven hardtack; inv elven squeeze; inv unidentified jerky; inv white lightning; inv handful of nuts and berries;
 	// fill up enough to handle the uses we're about to do
@@ -8461,6 +8486,7 @@ boolean fueled_asdonmartin(string style, int minimumNumberOfTurns) {
 // does a fueledAsdonMartin() only if we aren't already driving some other buff
 void safeFueledAsdonMartin(effect desiredEffect, int minTurns) {
 	assert(isAsdonWorkshed(), "safeFueledAsdonMartin: no Asdon Martin in your workshed!");
+	if (asdonAutomationHeld()) return; // a scheduled workshed visitor is not driven (#123)
 
 	foreach idx, aDriveEffect in kDrivingStyles {
 		if (aDriveEffect != desiredEffect && have_effect(aDriveEffect) > 0)
@@ -9092,7 +9118,8 @@ monster [] timespinnerRecentFightEconomics() {
 boolean canConsultColdMedicineCabinet() {
 	int consultsRemaining = 5 - get_property("_coldMedicineConsults").to_int();
 	int nextColdMedicineConsult = get_property("_nextColdMedicineConsult").to_int();
-	return isColdMedicineWorkshed() && consultsRemaining > 0 && nextColdMedicineConsult <= total_turns_played();
+	return isColdMedicineWorkshed() && consultsRemaining > 0 && nextColdMedicineConsult <= total_turns_played()
+		&& !smmWorkshedVisitorHeld($item[cold medicine cabinet]); // the scheduler's own consult only (#123)
 }
 
 
@@ -10709,7 +10736,7 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	costIsGood = maxPerTurnCost >= (tempBSR.meatCost / banishedTurnsPerCast($skill[Asdon Martin: Spring-Loaded Front Bumper]));
 	tempBSR.priority = (costIsGood ? lowCostPriority : highCostPriority) + 0.1;
 	tempBSR.usesAvailable = kUnlimitedUses;
-	tempBSR.isAvailableNow = costIsGood && isAsdonWorkshed() && turnsRemainingInBanish($skill[Asdon Martin: Spring-Loaded Front Bumper], aLocation) == -1 && get_fuel() >= 50 && !isGingerbreadCityLoc;
+	tempBSR.isAvailableNow = costIsGood && isAsdonWorkshed() && !asdonAutomationHeld() && turnsRemainingInBanish($skill[Asdon Martin: Spring-Loaded Front Bumper], aLocation) == -1 && get_fuel() >= 50 && !isGingerbreadCityLoc;
 	bsrArray[i++] = tempBSR;
 
 	// Batter Up!
@@ -11248,7 +11275,7 @@ PrioritySkillRecord [int] yellowRaySkillData() {
 	tempPSR.meatCost = 2800;
 	tempPSR.priority = basePriority;
 	tempPSR.usesAvailable = to_boolean(get_property("_missileLauncherUsed")) ? 0 : 1;
-	tempPSR.isAvailableNow = isAsdonWorkshed() && get_fuel() >= 100;
+	tempPSR.isAvailableNow = isAsdonWorkshed() && !asdonAutomationHeld() && get_fuel() >= 100;
 	psrArray[i++] = tempPSR;
 
 	// Disintegrate -- yellow rocket is better
