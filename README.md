@@ -133,6 +133,20 @@ caller must not subtract the wineglass's off-hand again.
 - `smm.BeachCombTurnValue` (default 1,000) and `smm.TrickOrTreatTurnValue`
   (default `smm.TurnValue`): the other sinks' values.
 
+## Rufus quests and garbo
+
+`getRufusQuest(choice)` takes the boss (1), artifact (2) or items (3) quest and
+checks Rufus's own answer for each. An items quest is already finished when the
+three items are held.
+
+garbo cannot beat a Rufus boss, and Rufus has no way to drop a quest once it is
+taken. Call `readyRufusQuestForGarbo()` before starting garbo, at the point where
+the next quest would be taken. It takes an artifact quest if none is active, and
+`postAdventure` then takes artifact quests instead of boss quests until rollover
+(`_smm.rufusQuestChoice`). It returns false when an unbeaten boss quest is already
+active: garbo would meet that boss, so beat it first. Without this call
+`postAdventure` takes the boss quest, as before.
+
 ## Scoped state restoration
 
 `saveState()` / `restoreState()` form a nested stack within one ASH interpreter.
