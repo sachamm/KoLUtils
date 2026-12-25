@@ -4125,13 +4125,16 @@ boolean contains_monster(location aLocation, monster a_monster) {
 
 // returns the number of the step or stage of the quest represented by questPropertyName #quest tracking preferences
 // "unstarted" state returns -1, "started" returns 0, "finished" returns kMaxInt
-int questStage(string questPropertyName) {
-	string stage = get_property(questPropertyName);
+int questStage(string questPropertyName, string stage) {
 	if (stage == "unstarted") return -1;
 	if (stage == "started") return 0;
 	if (stage == "finished") return kMaxInt;
 	if (stage == "") abort("questStage: no stage for " + questPropertyName);
 	return stage.substring(4).to_int();
+}
+
+int questStage(string questPropertyName) {
+	return questStage(questPropertyName, get_property(questPropertyName));
 }
 
 
@@ -10237,16 +10240,90 @@ int cinchCurrentlyAvailable() {
 
 
 
+// Tests only. rufusCallTestAction names a string fn(int choice) that stands in for the pay phone;
+// while it is set, the map stands in for the Rufus properties and the items (by name) we have,
+// since KoLmafia keeps no character properties while logged out.
+string rufusCallTestAction;
+string [string] rufusTestState;
+
+string rufusProperty(string name) {
+	return rufusCallTestAction == "" ? get_property(name) : rufusTestState[name];
+}
+
+int rufusQuestStage() {
+	return questStage("questRufus", rufusProperty("questRufus"));
+}
+
+boolean rufusHave(item it) {
+	return rufusCallTestAction == "" ? have_item(it) : rufusTestState contains it.to_string();
+}
+
+// calls Rufus and picks the given quest, returns the response page
+string rufusCall(int choice) {
+	if (rufusCallTestAction != "") {
+		string action = rufusCallTestAction;
+		return call string action(choice);
+	}
+	visit_url("/inv_use.php?pwd&which=3&whichitem=11169", true, false);
+	return run_choice(choice);
+}
+
+// what Rufus's page says once the quest for that choice is taken, "" for a choice that is no quest
+string rufusQuestResponse(int choice) {
+	if (choice == 1) return "You tell Rufus you'll defeat the shadow entity for him";
+	if (choice == 2) return "You tell Rufus you'll retrieve the artifact for him";
+	if (choice == 3) return "You tell Rufus you'll bring him the items he wants";
+	return "";
+}
+
 // choice: 1 = fight entity; 2 = get shadow quest item; 3 = get regular shadow items
 void getRufusQuest(int choice) {
-	assert(questStage("questRufus") < 0, "rufus quest already started?");
+	string expected = rufusQuestResponse(choice);
+	assert(expected != "", "getRufusQuest: no Rufus quest for choice " + choice);
+	assert(rufusQuestStage() < 0, "rufus quest already started?");
 
 	// we don't have a quest, and the quest is ready to pick up, so pick it up
-	visit_url("/inv_use.php?pwd&which=3&whichitem=11169", true, false);
-	string pageString = run_choice(choice);
-	assert(pageString.contains_text("You tell Rufus you'll defeat the shadow entity for him"), "we didn't get the right response, we expect 'You tell Rufus you'll defeat the shadow entity for him' from page " + pageString);
+	string pageString = rufusCall(choice);
+	assert(pageString.contains_text(expected), "we didn't get the right response, we expect '" + expected + "' from page " + pageString);
 
-	assert(questStage("questRufus") == 0, "tried to start the Rufus quest, but it isn't started");
+	// an items quest is finished (step1) as soon as it is taken if we already hold the 3 items
+	int stage = rufusQuestStage();
+	assert(stage == 0 || (choice == 3 && stage == 1), "tried to start the Rufus quest, but it isn't started");
+}
+
+// The quest postAdventure takes when none is active: the boss (1), or the artifact (2) once
+// readyRufusQuestForGarbo has been called today. KoLmafia clears the property at rollover.
+string kRufusQuestChoiceKey = "_smm.rufusQuestChoice";
+int rufusQuestChoice() {
+	return rufusProperty(kRufusQuestChoiceKey) == "2" ? 2 : 1;
+}
+
+// takes a new Rufus quest if none is active. Not while we hold the lodestone: a bug in
+// kolmafia resets the quest progress when we use it.
+void takeRufusQuestIfNone() {
+	if (rufusQuestStage() < 0 && !rufusHave($item[Rufus's shadow lodestone]))
+		getRufusQuest(rufusQuestChoice());
+}
+
+// true if a Rufus boss is still to be fought. A started quest of unknown type counts as a boss.
+boolean rufusBossActive() {
+	string type = rufusProperty("rufusQuestType");
+	return rufusQuestStage() == 0 && type != "artifact" && type != "items";
+}
+
+// Call before garbo starts (#118). garbo can't beat a Rufus boss, but finishes an artifact quest by
+// itself, in the Labyrinth of Shadows that then replaces the boss. Takes an artifact quest if none is
+// active, and makes postAdventure take artifact quests for the rest of the day.
+// Returns true if garbo won't meet a boss. Returns false if a boss quest is already active: Rufus
+// has no way to drop one, so the caller has to beat the boss first, or not take that quest at all.
+boolean readyRufusQuestForGarbo() {
+	if (rufusCallTestAction == "") set_property(kRufusQuestChoiceKey, "2");
+	else rufusTestState[kRufusQuestChoiceKey] = "2";
+	if (rufusHave($item[closed-circuit pay phone]))
+		takeRufusQuestIfNone();
+	if (!rufusBossActive()) return true;
+	print("readyRufusQuestForGarbo: the Rufus boss quest (" + rufusProperty("rufusQuestTarget") + ") is still active and can't be dropped", "orange");
+	return false;
 }
 
 
@@ -11655,9 +11732,7 @@ boolean postAdventure() {
 			assert(pageString.contains_text("Rufus's shadow lodestone"), "we didn't get the right response, we expect 'Rufus's shadow lodestone' from page " + pageString);
 			assert(questStage("questRufus") == -1, "tried to finish the Rufus quest and we got the right result page, but it still isn't completed");
 		}
-		if (questStage("questRufus") < 0 && !have_item($item[Rufus's shadow lodestone])) { // bug in kolmafia resets the quest progress when we use the lodestone
-			getRufusQuest(1);
-		}
+		takeRufusQuestIfNone();
 
 		// JUNE'S CLEAVER -- reset choice adventures when we run out of skips
 		if ("_juneCleaverSkips".get_property().to_int() == 5) {

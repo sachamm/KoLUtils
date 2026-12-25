@@ -199,6 +199,68 @@ void testHeldSneaks() {
  held=sneakSkillData(true,"quest",pools,holds);
  check(held[1].isAvailableNow && held[2].usesAvailable==spleenRoom(),"an owner's own spleen hold does not block its sneaks");
 }
+int rufusCalls;
+int rufusChoiceSeen;
+int rufusItemsHeld;
+// Stands in for the pay phone: KoLmafia's own page text (r29508 fixtures) and property changes.
+string rufusFixture(int choice) {
+	rufusCalls+=1; rufusChoiceSeen=choice;
+	string type=choice==1 ? "entity" : choice==2 ? "artifact" : "items";
+	rufusTestState["rufusQuestType"]=type;
+	rufusTestState["rufusQuestTarget"]=choice==1 ? "shadow spire" : choice==2 ? "shadow bucket" : "shadow brick";
+	rufusTestState["questRufus"]=choice==3 && rufusItemsHeld>=3 ? "step1" : "started";
+	if (choice==1) return "You tell Rufus you'll defeat the shadow entity for him.<p>\"Okay, good, thanks.\"";
+	if (choice==2) return "You tell Rufus you'll retrieve the artifact for him.<p>\"Okay, good, thanks.\"";
+	return "You tell Rufus you'll bring him the items he wants.<p>\"Okay, thanks.  Be careful.\"";
+}
+void freshRufus(string stage,string type) {
+	rufusTestState["questRufus"]=stage; rufusTestState["rufusQuestType"]=type;
+	rufusTestState["rufusQuestTarget"]=""; rufusTestState["_smm.rufusQuestChoice"]="";
+	rufusTestState["closed-circuit pay phone"]="1"; remove rufusTestState["Rufus's shadow lodestone"];
+	rufusCalls=0; rufusChoiceSeen=0; rufusItemsHeld=0;
+}
+void testRufusQuestForGarbo() {
+	try {
+		rufusCallTestAction="rufusFixture";
+		foreach choice in $ints[1,2,3] {
+			freshRufus("unstarted",""); getRufusQuest(choice);
+			check(rufusCalls==1 && rufusChoiceSeen==choice && rufusQuestStage()==0,"Rufus quest choice "+choice+" is accepted on its own response text");
+		}
+		freshRufus("unstarted",""); rufusItemsHeld=3; getRufusQuest(3);
+		check(rufusQuestStage()==1,"an items quest we can already fill is accepted as finished");
+		check(rufusQuestResponse(0)=="" && rufusQuestResponse(6)=="","hanging up on Rufus is no quest");
+
+		// what postAdventure runs after every aftercore adventure
+		freshRufus("unstarted",""); takeRufusQuestIfNone();
+		check(rufusChoiceSeen==1 && rufusBossActive(),"without a hand-off postAdventure still takes the boss quest");
+		takeRufusQuestIfNone();
+		check(rufusCalls==1,"an active Rufus quest is left alone");
+
+		freshRufus("unstarted","");
+		check(readyRufusQuestForGarbo() && rufusCalls==1 && rufusChoiceSeen==2,"the hand-off takes an artifact quest when none is active");
+		check(!rufusBossActive() && rufusQuestStage()==0,"garbo starts with an active quest that is no boss");
+		check(readyRufusQuestForGarbo() && rufusCalls==1,"a second hand-off keeps the artifact quest");
+		// garbo hands the artifact in, then our own turns run before garbo.final
+		rufusTestState["questRufus"]="unstarted"; rufusTestState["rufusQuestType"]=""; takeRufusQuestIfNone();
+		check(rufusChoiceSeen==2 && !rufusBossActive(),"after a hand-off postAdventure takes no boss quest for the rest of the day");
+		rufusTestState["questRufus"]="unstarted"; rufusTestState["rufusQuestType"]=""; rufusTestState["_smm.rufusQuestChoice"]=""; takeRufusQuestIfNone();
+		check(rufusChoiceSeen==1,"the next day starts with the boss quest again");
+
+		freshRufus("started","entity");
+		check(!readyRufusQuestForGarbo() && rufusCalls==0,"an unbeaten boss is reported, not hidden, and Rufus is not called");
+		check(rufusQuestChoice()==2,"the quest after that boss is an artifact quest");
+		freshRufus("started","");
+		check(!readyRufusQuestForGarbo(),"a started quest of unknown type counts as a boss");
+		freshRufus("step1","entity");
+		check(readyRufusQuestForGarbo() && rufusCalls==0,"a beaten boss is left for garbo to hand in");
+		freshRufus("started","items");
+		check(readyRufusQuestForGarbo() && rufusCalls==0,"an active items quest is no boss");
+		freshRufus("unstarted",""); rufusTestState["Rufus's shadow lodestone"]="1"; takeRufusQuestIfNone();
+		check(readyRufusQuestForGarbo() && rufusCalls==0,"no quest is taken while we hold the lodestone");
+		freshRufus("unstarted",""); remove rufusTestState["closed-circuit pay phone"];
+		check(readyRufusQuestForGarbo() && rufusQuestStage()<0,"without the pay phone nothing is taken");
+	} finally { rufusCallTestAction=""; clear(rufusTestState); }
+}
 void testRecoveryPolicy() {
  smmRPCastAdapter="castRefusal";
  check(!smmRPUseSkill(2,$skill[Cannelloni Cocoon]) && castPreparations==1,"a cooperative preparation refusal stops before any native batch cast or MP sourcing");
@@ -2255,6 +2317,7 @@ void main() {
 	testNativePropertyPoolParsing();
 	testOverdrunkWineglass();
 	testBanishImmuneTargets();
+	testRufusQuestForGarbo();
 	check(smmMuseumScarceTarget(111,100)==152 && smmMuseumScarceTarget(13,2)==13 && smmMuseumScarceTarget(11,0)==11 && smmMuseumScarceTarget(-1,50)==-1
 		&& smmMuseumScarceTarget(1001,1000)==1502,"an untradeable, uncraftable item is kept until first place plus 50% (never below the usual #1 target)");
 	check(smmMuseumScarce($item[Arr, M80]) && !smmMuseumScarce($item[gas can]) && !smmMuseumScarce($item[none]),"scarce means untradeable with no recipe");
