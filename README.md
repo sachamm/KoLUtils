@@ -410,6 +410,14 @@ The guarded December 3 live check confirmed all five native balances and
 temporary MP/adventure holds, including a blocked affordable buff. It
 restored the ledger and owner without spending any gameplay resources.
 
+Holds on `latte.refills`, `camera.copies`, `cinch.points` and `organ.spleen`
+also reach the helpers that spend them. `refillLatteIfRequired` leaves held
+refills alone and the latte banish then counts only what remains. A macro with
+Back-Up to your Last Enemy is refused when it would use a held camera copy.
+`sneakSkillData`, `chooseSneakSkill` and `canSneak` treat held Cinch and
+spleen as spent, but still offer the free daily pill. An owner's own holds never
+block it. Skills with no duration are compared by their whole cost.
+
 Shared consumption helpers (`museumSafeEat`, `museumSafeDrink`,
 `museumSafeOverdrink`, `museumSafeChew` and `consume`) check the full quantity
 against other owners' stomach, liver and spleen holds before consumption or

@@ -301,6 +301,14 @@ int smmListedSkillMPCost(string macro) {
 	return result;
 }
 
+// The live pools, read only when another owner holds something: without a hold
+// callers never look at them, and reading them can cost server requests.
+SmmRPResource [string] smmRPResourcesForHolds(string owner,SmmRPReservation [int] holds) {
+	SmmRPResource [string] none;
+	foreach i, hold in holds if (hold.owner!=owner && hold.units>0) return smmRPLiveResources();
+	return none;
+}
+
 string smmRPGuardMacro(string macro,string owner,SmmRPResource [string] resources,SmmRPReservation [int] holds) {
 	boolean relevant;
 	foreach i, hold in holds if (hold.owner!=owner && hold.units>0 && !hold.resource.starts_with("organ.")) relevant=true;
@@ -3823,12 +3831,14 @@ PriorityRecord skillToUse(PriorityRecord [] skillData, location aLocation, int m
 	// choose one of the remaining
 	int i = 0;
 	while (i < count(setOfSkillsLowestPriority)) {
-		psr = setOfSkillsSameUses[i];
-        if (psr.meatCost / psr.duration <= maxPerTurnCost) {
+		psr = setOfSkillsLowestPriority[i];
+		// one-off actions such as sneaks have no duration: compare their whole cost
+        if (psr.meatCost / max(1, psr.duration) <= maxPerTurnCost) {
             print("choosing number " + i);
             printPR(setOfSkillsLowestPriority[i]);
             return setOfSkillsLowestPriority[i];
         }
+		i++;
 	}
 
 	// if all the recommended are invalid (mostly because we can't equip the item for
@@ -8502,14 +8512,45 @@ boolean isLatteLocationUnlocked(location aLocation) {
 }
 
 
+record SmmLatteState {
+	int left;            // refills KoL still allows today
+	int free;            // those not held by another planner owner
+	boolean banishReady; // Throw Latte on Opponent is unused since the last refill
+};
+boolean smmLatteTestMode;
+SmmLatteState smmLatteTestState;
+string smmLatteTestAction;
+
+// Another owner's hold is the only thing that makes free differ from left.
+SmmLatteState smmLatteState(int left, boolean banishReady, string owner, SmmRPResource [string] resources, SmmRPReservation [int] holds) {
+	SmmLatteState state = new SmmLatteState(left, left, banishReady);
+	if (smmRPReservedForOthers("latte.refills", owner, holds) > 0)
+		state.free = min(left, smmRPSpendable("latte.refills", owner, resources, holds));
+	return state;
+}
+
+SmmLatteState smmLatteState() {
+	if (smmLatteTestMode) return smmLatteTestState;
+	string owner = smmRPOwner();
+	SmmRPReservation [int] holds = smmRPReservations();
+	return smmLatteState(3 - to_int(get_property("_latteRefillsUsed")), !to_boolean(get_property("_latteBanishUsed")),
+		owner, smmRPResourcesForHolds(owner, holds), holds);
+}
+
+boolean smmLatteRefill(string command) {
+	if (!smmLatteTestMode) return cli_execute(command);
+	if (smmLatteTestAction == "") abort("Latte refill fixture requires an action callback");
+	string action = smmLatteTestAction;
+	return call boolean action(command);
+}
+
 // ease-of-use helper function for refilling latte lovers member's mug automatically
+// never spends a refill another planner owner holds
 boolean refillLatteIfRequired(string ing1, string ing2, string ing3) {
-	int latteRefillsAvailable = 3 - to_int(get_property("_latteRefillsUsed"));
-	boolean latteBanishAvailable = !to_boolean(get_property("_latteBanishUsed"));
-	if (!latteBanishAvailable && latteRefillsAvailable > 0) {
-		return cli_execute("latte refill " + ing1 + " " + ing2 + " " + ing3);
-	}
-	return latteBanishAvailable;
+	SmmLatteState latte = smmLatteState();
+	if (!latte.banishReady && latte.free > 0)
+		return smmLatteRefill("latte refill " + ing1 + " " + ing2 + " " + ing3);
+	return latte.banishReady;
 }
 
 // refills the latte lovers member's mug if required with priority ingredients (+item, +meat, +fam OR +adv)
@@ -8521,17 +8562,16 @@ boolean refillLatteIfRequired() {
 	boolean rawhideUnlocked = isLatteIngredientUnlocked("rawhide");
 	boolean guarnaUnlocked = isLatteIngredientUnlocked("guarna");
 
-	int latteRefillsAvailable = 3 - to_int(get_property("_latteRefillsUsed"));
-	boolean latteBanishAvailable = !to_boolean(get_property("_latteBanishUsed"));
-	if (!latteBanishAvailable && latteRefillsAvailable > 0) {
+	SmmLatteState latte = smmLatteState();
+	if (!latte.banishReady && latte.free > 0) {
 		string ing1 = cajunUnlocked ? "cajun" : "cinnamon"; // +meat or mox
 		string ing2 = carrotUnlocked ? "carrot" : "pumpkin"; // +item or mys
 		string ing3 = rawhideUnlocked ? "rawhide" : "vanilla"; // +fam or mus
-		if (latteRefillsAvailable == 1)
+		if (latte.left == 1)
 			ing3 = guarnaUnlocked ? "guarna" : "vanilla"; // +adv or mus
 		return refillLatteIfRequired(ing1, ing2, ing3);
 	}
-	return latteBanishAvailable;
+	return latte.banishReady;
 }
 
 
@@ -10641,11 +10681,8 @@ PrioritySkillRecord [int] banishSkillData(boolean availableWhenInUse, location a
 	// Throw Latte on Opponent
 	tempBSR = new PrioritySkillRecord($skill[Throw Latte on Opponent], $item[Latte lovers member's mug]);
 	tempBSR.priority = basePriority + 0.2;
-	int latteRefillsAvailable = 3 - to_int(get_property("_latteRefillsUsed"));
-	boolean latteBanishAvailable = !to_boolean(get_property("_latteBanishUsed"));
-	int latteBanishesAvailable = latteRefillsAvailable;
-	if (latteBanishAvailable) latteBanishesAvailable++;
-	tempBSR.usesAvailable = latteBanishesAvailable;
+	SmmLatteState latte = smmLatteState();
+	tempBSR.usesAvailable = latte.free + (latte.banishReady ? 1 : 0);
 	tempBSR.isAvailableNow = ((equipped_amount($item[Latte lovers member's mug]) > 0
 		 || (!isInCombat && canEquipWithExistingAutomatedDressup($item[Latte lovers member's mug])))
 		&& (availableWhenInUse || !using_banish($skill[Throw Latte on Opponent], aLocation)))
@@ -11248,9 +11285,17 @@ boolean canDisintegrate() {
 // -------------------------------------
 
 // returns the status of all sneak skills in an array
-PriorityRecord [int] sneakSkillData() {
+// cinch and spleen held by another planner owner count as already spent
+PriorityRecord [int] sneakSkillData(boolean freePillUsed, string owner, SmmRPResource [string] resources, SmmRPReservation [int] holds) {
 	PriorityRecord [int] prArray;
 	PriorityRecord tempPR;
+
+	int heldCinch = smmRPReservedForOthers("cinch.points", owner, holds);
+	int cinchPossible = cinchPossibleWithFreeRests();
+	if (heldCinch > 0) cinchPossible = max(0, cinchPossible - heldCinch);
+	boolean cinchFree = heldCinch == 0 || smmRPSpendable("cinch.points", owner, resources, holds) >= smmRPSkillCost($skill[Cincho: Fiesta Exit]);
+	int spleenFree = smmRPReservedForOthers("organ.spleen", owner, holds) > 0
+		? smmRPSpendable("organ.spleen", owner, resources, holds) : spleenRoom();
 
 	boolean isInCombat = inCombat();
 	int basePriority = 3;
@@ -11262,18 +11307,18 @@ PriorityRecord [int] sneakSkillData() {
 	tempPR.meatCost = 0;
 	tempPR.duration = 0;
 	tempPR.priority = basePriority;
-	tempPR.usesAvailable = cinchPossibleWithFreeRests() / 60;
-	tempPR.isAvailableNow = "_cinchUsed".get_property().to_int() < 40 && !isInCombat; // it's a buff (i.e. noncombat) skill
+	tempPR.usesAvailable = cinchPossible / 60;
+	tempPR.isAvailableNow = "_cinchUsed".get_property().to_int() < 40 && cinchFree && !isInCombat; // it's a buff (i.e. noncombat) skill
 	prArray[i++] = tempPR;
 
 	// Sneakisol -- Eight Days a Week Pill Keeper
 	tempPR = new PriorityRecord("pillkeeper noncombat", "", "");
 	tempPR.mpCost = 0;
-	tempPR.meatCost = freePillKeeperUsed() ? spleenValue() * 3 : 0;
+	tempPR.meatCost = freePillUsed ? spleenValue() * 3 : 0;
 	tempPR.duration = 0;
-	tempPR.priority = basePriority + (freePillKeeperUsed() ? 2 : 0);
-	tempPR.usesAvailable = spleenRoom() / 3 + (freePillKeeperUsed() ? 0 : 1);
-	tempPR.isAvailableNow = (!freePillKeeperUsed() || spleenRoom() >= 3) && !isInCombat; // it's a buff (i.e. noncombat) skill
+	tempPR.priority = basePriority + (freePillUsed ? 2 : 0);
+	tempPR.usesAvailable = spleenFree / 3 + (freePillUsed ? 0 : 1);
+	tempPR.isAvailableNow = (!freePillUsed || spleenFree >= 3) && !isInCombat; // it's a buff (i.e. noncombat) skill
 	prArray[i++] = tempPR;
 
 	// stench jelly
@@ -11282,8 +11327,8 @@ PriorityRecord [int] sneakSkillData() {
 	tempPR.meatCost = acquireCost($item[stench jelly]) + spleenValue();
 	tempPR.duration = 0;
 	tempPR.priority = basePriority + 2;
-	tempPR.usesAvailable = spleenRoom();
-	tempPR.isAvailableNow = spleenRoom() >= 1 && !isInCombat; // it's a buff (i.e. noncombat) skill
+	tempPR.usesAvailable = spleenFree;
+	tempPR.isAvailableNow = spleenFree >= 1 && !isInCombat; // it's a buff (i.e. noncombat) skill
 	prArray[i++] = tempPR;
 
 	// Apriling band tuba
@@ -11317,6 +11362,13 @@ PriorityRecord [int] sneakSkillData() {
 	prArray[i++] = tempPR;
 
 	return prArray;
+}
+
+
+PriorityRecord [int] sneakSkillData() {
+	string owner = smmRPOwner();
+	SmmRPReservation [int] holds = smmRPReservations();
+	return sneakSkillData(freePillKeeperUsed(), owner, smmRPResourcesForHolds(owner, holds), holds);
 }
 
 

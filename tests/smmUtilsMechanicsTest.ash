@@ -110,6 +110,95 @@ void testCinchRecovery() {
  check(smmRPAllowedUses(5,costs,"cincho",pools,holds)==1,"the shared free-rest pool leaves only the unreserved rest available");
  smmCinchRecoveryTestMode=false;
 }
+string [int] latteRefills;
+boolean latteRefillFixture(string command) {
+ latteRefills[count(latteRefills)]=command;
+ smmLatteTestState.left-=1; smmLatteTestState.free-=1; smmLatteTestState.banishReady=true;
+ return true;
+}
+int latteBanishUses() {
+ foreach i, source in banishSkillData(true,$location[none],10000) if (source.theSkill==$skill[Throw Latte on Opponent]) return source.usesAvailable;
+ return -1;
+}
+// Another owner's hold on latte refills, camera copies, cinch or spleen (#115).
+void testHeldLatteRefills() {
+ SmmRPResource [string] pools; pools["latte.refills"]=new SmmRPResource("Latte refills",2,true,"");
+ SmmRPReservation [int] holds;
+ smmLatteTestMode=true; smmLatteTestAction="latteRefillFixture";
+ smmLatteTestState=smmLatteState(2,false,"banisher",pools,holds);
+ check(latteBanishUses()==2,"without a hold both refills count as latte banishes");
+ check(refillLatteIfRequired() && count(latteRefills)==1 && latteRefills[0]=="latte refill cinnamon pumpkin vanilla","without a hold a spent latte is refilled once");
+ check(refillLatteIfRequired() && count(latteRefills)==1 && latteBanishUses()==2,"a ready latte banish needs no refill");
+ clear(latteRefills); holds[0]=new SmmRPReservation("latte.refills","quest",2);
+ smmLatteTestState=smmLatteState(2,false,"banisher",pools,holds);
+ check(!refillLatteIfRequired() && !refillLatteIfRequired("cajun","carrot","rawhide") && count(latteRefills)==0,"refills held for another owner are never spent");
+ check(latteBanishUses()==0,"with every refill held and the banish spent, the latte banish is unavailable");
+ smmLatteTestState=smmLatteState(2,true,"banisher",pools,holds);
+ check(refillLatteIfRequired() && count(latteRefills)==0 && latteBanishUses()==1,"held refills leave the banish already in the mug usable");
+ smmLatteTestState=smmLatteState(2,false,"quest",pools,holds);
+ check(latteBanishUses()==2 && refillLatteIfRequired() && count(latteRefills)==1,"an owner's own hold never blocks its refill");
+ clear(latteRefills); holds[0].units=1;
+ smmLatteTestState=smmLatteState(2,false,"banisher",pools,holds);
+ check(latteBanishUses()==1 && refillLatteIfRequired() && count(latteRefills)==1,"a partial hold leaves the other refill usable");
+ pools["latte.refills"].known=false;
+ check(smmLatteState(2,false,"banisher",pools,holds).free==0,"a held pool that cannot be read is not spent");
+ smmLatteTestMode=false; clear(latteRefills);
+ SmmLatteState live=smmLatteState();
+ check(live.left==3 && live.free==3 && live.banishReady,"the native latte counters are unchanged without a hold");
+}
+void testHeldCameraCopies() {
+ SmmRPResource [string] pools; pools["camera.copies"]=new SmmRPResource("Camera replacements",11,true,"");
+ SmmRPReservation [int] holds;
+ string macro="pickpocket;if !monstername \"goblin\";skill back-up to your last enemy;endif;";
+ check(smmRPSkillResource($skill[Back-Up to your Last Enemy])=="camera.copies" && smmRPSkillCosts($skill[Back-Up to your Last Enemy])["camera.copies"]==1,"the backup skill spends one camera copy");
+ check(smmRPGuardMacro(macro,"farm",pools,holds)==macro,"without a hold the backup macro is unchanged");
+ holds[0]=new SmmRPReservation("camera.copies","quest",11);
+ check(smmRPGuardMacro(macro,"farm",pools,holds)=="abort Resource planner: macro would spend held camera.copies;","a backup macro is refused while another owner holds every camera copy");
+ check(smmRPGuardMacro(macro,"quest",pools,holds)==macro,"the owner of the camera hold may still back up");
+ check(smmRPAllowedSkillUses($skill[Back-Up to your Last Enemy],11,"farm",pools,holds)==0,"the shared skill limit honors the camera hold");
+ holds[0].units=10;
+ check(!smmRPGuardMacro(macro,"farm",pools,holds).starts_with("abort Resource planner:"),"one unheld camera copy may still be used");
+ check(smmRPGuardMacro(macro+macro,"farm",pools,holds).starts_with("abort Resource planner:"),"two backups cannot share one unheld copy");
+}
+PriorityRecord sneakFrom(PriorityRecord [int] data,boolean [string] wanted) {
+ PriorityRecord [int] excluded;
+ foreach i, sneak in data if (!(wanted contains (sneak.cliExecuteString+sneak.customCombatString))) excluded[count(excluded)]=sneak;
+ return skillToUse(data,$location[none],kMaxInt,excluded);
+}
+void testHeldSneaks() {
+ string fiesta="cast Cincho: Fiesta Exit"; string pill="pillkeeper noncombat"; string jelly="chew stench jelly"; string tuba="aprilband play tuba";
+ SmmRPResource [string] pools; SmmRPReservation [int] holds;
+ pools["cinch.points"]=new SmmRPResource("Cinch",100,true,""); pools["organ.spleen"]=new SmmRPResource("Spleen",spleenRoom(),true,"");
+ PriorityRecord [int] free=sneakSkillData(true,"farm",pools,holds);
+ check(free[0].cliExecuteString==fiesta && free[0].isAvailableNow && free[0].usesAvailable==cinchPossibleWithFreeRests()/60,"without a hold Fiesta Exit keeps its native count");
+ check(free[1].cliExecuteString==pill && free[1].isAvailableNow && free[1].usesAvailable==spleenRoom()/3
+  && free[2].cliExecuteString==jelly && free[2].isAvailableNow && free[2].usesAvailable==spleenRoom(),"without a hold the spleen sneaks keep their native counts");
+ check(sneakFrom(free,$strings[cast Cincho: Fiesta Exit]).cliExecuteString==fiesta && sneakFrom(free,$strings[pillkeeper noncombat]).cliExecuteString==pill,"a sneak with no duration can be chosen");
+ check(chooseSneakSkill(kMaxInt).usesAvailable>0 && canSneak(),"the public chooser returns a sneak instead of dividing by its zero duration");
+ PriorityRecord [int] none; PriorityRecord [int] costly;
+ costly[0]=new PriorityRecord(tuba,"",""); costly[0].priority=3; costly[0].usesAvailable=5; costly[0].isAvailableNow=true; costly[0].meatCost=5000;
+ costly[1]=new PriorityRecord(fiesta,"",""); costly[1].priority=3; costly[1].usesAvailable=1; costly[1].isAvailableNow=true;
+ check(skillToUse(costly,$location[none],100,none).cliExecuteString==fiesta,"a sneak over the cost limit is passed over for an affordable one");
+ holds[0]=new SmmRPReservation("cinch.points","quest",41);
+ PriorityRecord [int] held=sneakSkillData(true,"farm",pools,holds);
+ check(!held[0].isAvailableNow && held[1].isAvailableNow && held[2].isAvailableNow,"held Cinch rules out Fiesta Exit only");
+ check(sneakFrom(held,$strings[cast Cincho: Fiesta Exit,aprilband play tuba]).cliExecuteString==tuba,"a held Fiesta Exit is skipped for an unheld sneak");
+ check(sneakFrom(held,$strings[cast Cincho: Fiesta Exit]).cliExecuteString=="","a held Fiesta Exit is never offered as the last choice");
+ check(sneakSkillData(true,"quest",pools,holds)[0].isAvailableNow,"an owner's own Cinch hold does not block its Fiesta Exit");
+ holds[0].units=40;
+ check(sneakSkillData(true,"farm",pools,holds)[0].isAvailableNow,"a Cinch hold that leaves 60 still allows Fiesta Exit");
+ holds[0]=new SmmRPReservation("organ.spleen","quest",spleenRoom());
+ held=sneakSkillData(true,"farm",pools,holds);
+ check(held[0].isAvailableNow && !held[1].isAvailableNow && held[1].usesAvailable==0 && !held[2].isAvailableNow && held[2].usesAvailable==0,"held spleen rules out a paid pill and stench jelly");
+ check(sneakFrom(held,$strings[pillkeeper noncombat,chew stench jelly,cast Cincho: Fiesta Exit]).cliExecuteString==fiesta,"held spleen sneaks are skipped for an unheld sneak");
+ held=sneakSkillData(false,"farm",pools,holds);
+ check(held[1].isAvailableNow && held[1].usesAvailable==1,"the day's free pill spends no spleen, so a spleen hold leaves it");
+ holds[0].units=spleenRoom()-2;
+ held=sneakSkillData(true,"farm",pools,holds);
+ check(!held[1].isAvailableNow && held[2].isAvailableNow && held[2].usesAvailable==2,"two unheld spleen fit stench jelly but not a pill");
+ held=sneakSkillData(true,"quest",pools,holds);
+ check(held[1].isAvailableNow && held[2].usesAvailable==spleenRoom(),"an owner's own spleen hold does not block its sneaks");
+}
 void testRecoveryPolicy() {
  smmRPCastAdapter="castRefusal";
  check(!smmRPUseSkill(2,$skill[Cannelloni Cocoon]) && castPreparations==1,"a cooperative preparation refusal stops before any native batch cast or MP sourcing");
@@ -2072,6 +2161,9 @@ void main() {
 	set_property("retryFailedNetworkRequests",retry);
 	smmExternalSave(""); smmExternalFileOverride="";
 	check(isHalloweenOn("","20261031") && isHalloweenOn("Halloween","20261030") && !isHalloweenOn("","20261030") && !isHalloweenOn("","20310310"),"Halloween is the KoL day's October 31 or KoL's own holiday, and no other date");
+	testHeldLatteRefills();
+	testHeldCameraCopies();
+	testHeldSneaks();
 	testNativePropertyPoolParsing();
 	testOverdrunkWineglass();
 	check(smmMuseumScarceTarget(111,100)==152 && smmMuseumScarceTarget(13,2)==13 && smmMuseumScarceTarget(11,0)==11 && smmMuseumScarceTarget(-1,50)==-1
