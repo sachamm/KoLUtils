@@ -31,6 +31,8 @@ record SmmRPAction {
     // Do not use this for a familiar that can change between encounters.
     string choice_group;
     string choice;
+    // Why the target itself can never be used, naming it; "" for an ordinary action.
+    string refused;
 };
 
 record SmmRPContext {
@@ -102,6 +104,7 @@ SmmRPAction smmRPCloneAction(SmmRPAction source) {
     a.input_cost=source.input_cost; a.displaced_value=source.displaced_value;
     a.future_cost=source.future_cost; a.goal=source.goal; a.missing=source.missing;
     a.collection_value=source.collection_value; a.choice_group=source.choice_group; a.choice=source.choice;
+    a.refused=source.refused;
     foreach resource, cost in source.costs a.costs[resource]=cost;
     return a;
 }
@@ -129,11 +132,16 @@ string smmRPEpoch() {
     return smmGameDate() + ":" + my_ascensions();
 }
 
+// Test seam: logged out, KoLmafia keeps no user preferences, so fixtures hold
+// the ledger here instead.
+boolean smmRPLedgerTestMode;
+string smmRPLedgerTestText;
+
 // Explicit epoch avoids depending on Mafia's handling of unknown _ properties.
 SmmRPReservation [int] smmRPReservations() {
     SmmRPReservation [int] result;
-    if (get_property("smmPlanner.reservationEpoch") != smmRPEpoch()) return result;
-    string text = get_property("smmPlanner.reservations");
+    if (!smmRPLedgerTestMode && get_property("smmPlanner.reservationEpoch") != smmRPEpoch()) return result;
+    string text = smmRPLedgerTestMode ? smmRPLedgerTestText : get_property("smmPlanner.reservations");
     if (text == "") return result;
     foreach i, line in split_string(text, ";") {
         string [int] fields = split_string(line, ",");
@@ -154,6 +162,7 @@ void smmRPSaveReservations(SmmRPReservation [int] entries) {
         if (text != "") text += ";";
         text += entry.resource + "," + entry.owner + "," + entry.units;
     }
+    if (smmRPLedgerTestMode) { smmRPLedgerTestText = text; return; }
     set_property("smmPlanner.reservations", text);
     set_property("smmPlanner.reservationEpoch", smmRPEpoch());
 }
@@ -672,6 +681,23 @@ boolean smmRPPlanIsCurrent(SmmRPPlan plan, SmmRPAction [string] actions, SmmRPRe
     return plan.valid && plan.fingerprint == smmRPFingerprint(resources, reservations, context) + smmRPModelFingerprint(actions);
 }
 
+// A refused target must never cost its owner a hold: with one in the model, a
+// reservation may only add to or keep what the owner already has, and an
+// emptied plan is not written at all. A model without refusals is unaffected,
+// so an empty plan still releases the owner's holds on purpose. "Emptied" means
+// nothing was selected: a selected action may charge no ledger pool.
+boolean smmRPRefusalBlocksReserve(SmmRPAction [string] actions,int [string] quantity,int [string] demand,
+                                  SmmRPReservation [int] entries,string owner) {
+    boolean refused;
+    foreach id, action in actions if (action.refused != "") refused=true;
+    if (!refused) return false;
+    int [string] held;
+    foreach i, e in entries if (e.owner == owner && e.units > 0) held[smmRPResourceKey(e.resource)] += e.units;
+    foreach pool, units in held if (demand[pool] < units) return true;
+    foreach id, q in quantity if (q > 0) return false;
+    return true;
+}
+
 // Reserve a reviewed plan in one ledger write, after a fresh local snapshot.
 // Forecast carrier and collection budgets remain local to this block.
 boolean smmRPReservePlan(SmmRPPlan plan, SmmRPAction [string] actions,
@@ -693,6 +719,7 @@ boolean smmRPReservePlan(SmmRPPlan plan, SmmRPAction [string] actions,
         if (pool == "carrier.free" || pool == "budget.collection") continue;
         demand[smmRPResourceKey(pool)] += q*cost;
     }
+    if (smmRPRefusalBlocksReserve(actions,plan.quantity,demand,entries,context.owner)) return false;
     SmmRPReservation [int] updated;
     foreach i, e in entries if (e.owner != context.owner) updated[count(updated)]=e;
     foreach pool, units in demand {
@@ -1035,10 +1062,58 @@ int smmRPBanishCasts(int horizon,int duration) {
     return duration== -1 ? 1 : 1+(horizon-1)/duration;
 }
 
+// KoLmafia flags no immunity on the ordinary Shadow Rift monsters, yet banishes
+// do not hold there, so they come from its location data (loaded once).
+boolean [monster] smmRPShadowRiftFoes;
+boolean smmRPShadowRiftFoe(monster foe) {
+    if (count(smmRPShadowRiftFoes)==0)
+        foreach place in $locations[] if (place.zone=="Shadow Rift")
+            foreach i, native in get_monsters(place) smmRPShadowRiftFoes[native]=true;
+    return smmRPShadowRiftFoes contains foe;
+}
+
+// Why a banish cannot hold on this monster, or "" when it can. Shared by the
+// horizon planner and the timeline solver.
+string smmRPBanishImmunity(monster foe) {
+    if (foe==$monster[none]) return "";
+    if (foe.boss) return "boss";
+    if (foe.attributes.contains_text("NOBANISH")) return "NOBANISH";
+    if (smmRPShadowRiftFoe(foe)) return "Shadow Rift";
+    return "";
+}
+
+// The requested targets no banish can hold on, each with its reason. A target
+// is listed even when its need has no value or an unusable ID.
+string [monster] smmRPBanishRefusals(SmmRPBanishNeed [string] needs) {
+    string [monster] refused;
+    foreach id, need in needs {
+        string why=smmRPBanishImmunity(need.target);
+        if (why!="") refused[need.target]=why;
+    }
+    return refused;
+}
+
+string smmRPBanishRefusalText(string [monster] refused) {
+    string text;
+    foreach foe, why in refused text+=(text=="" ? "" : ", ")+foe+" ("+why+")";
+    return text;
+}
+
+// A refused target stays in the result as one ineligible action that names it:
+// a report shows why, and a reservation cannot mistake it for an empty request.
 SmmRPAction [string] smmRPBanishCandidates(SmmRPBanishNeed [string] needs,SmmRPBanishSource [string] sources) {
     SmmRPAction [string] actions;
+    string [monster] refused=smmRPBanishRefusals(needs);
+    foreach foe, why in refused {
+        SmmRPAction action=smmRPNewAction("Banish "+foe,0,0);
+        action.eligible=false;
+        action.refused="refused target: "+foe+" ("+why+")";
+        action.unavailable_reason=action.refused;
+        // Keyed by name: some monsters (Ed's phases) share an ID.
+        actions["banish.refused."+create_matcher("[^a-zA-Z0-9]+",foe.to_string()).replace_all("_")]=action;
+    }
     foreach id, need in needs {
-        if (!smmRPIdentifier(id) || !need.valued || need.target==$monster[none] || need.target.boss || need.value<0 || need.value>1000000000.0) continue;
+        if (!smmRPIdentifier(id) || !need.valued || need.target==$monster[none] || refused contains need.target || need.value<0 || need.value>1000000000.0) continue;
         foreach sourceId, source in sources {
             if (!smmRPIdentifier(sourceId) || !source.available || source.phylum || source.cast==$skill[none]
                 || source.per_cast<0 || source.displaced<0) continue;

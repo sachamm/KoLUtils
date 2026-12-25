@@ -510,6 +510,18 @@ per source for a bounded block; it does not optimize arbitrary future FIFO
 replacement schedules. The utility fixture passes 238 checks on current r29502
 and pinned r29462, including the duration-assignment greedy trap.
 
+Neither banish solver accepts a target a banish cannot hold on
+([#119](https://github.com/sachamm/KoLUtils/issues/119)).
+`smmRPBanishImmunity(monster)` is the one check: `boss`, `NOBANISH`, or
+`Shadow Rift` for any monster of a Shadow Rift location, taken from KoLmafia's
+location data because it flags no immunity on them. `smmRPBanishCandidates`
+keeps each refused target as one ineligible action, so reports name it;
+`smmRPBanishRefusals(needs)` lists them so a caller can stop before solving.
+`smmRPReservePlan` returns false when a refused target is in the model and the
+plan is empty or would drop or reduce one of the owner's holds. An empty plan
+without refusals still releases them. `smmBTSolve` returns an invalid plan whose
+error and appended `refused` map name every refused target.
+
 The underwater helper now exposes `familiarBreatheWaterTurns(familiar)` so a
 planner can distinguish an intrinsically aquatic familiar from a short-lived
 breathing effect. The legacy boolean helper keeps the same semantics. The
