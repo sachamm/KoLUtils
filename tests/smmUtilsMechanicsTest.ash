@@ -1576,7 +1576,7 @@ void testScheduledWorkshedVisitor() {
 	string src=file_to_buffer("scripts/smmUtils.ash").to_string();
 	matcher ensure=create_matcher("boolean ensureAsdonMartinFuel\\(int fuelLevel\\) \\{\\s*assert\\(isAsdonWorkshed\\(\\)[^;]*;\\s*if \\(asdonAutomationHeld\\(\\)\\) \\{",src);
 	check(ensure.find(),"the shared fuel function returns before buying or fuelling a held Asdon");
-	check(src.contains_text("nextColdMedicineConsult <= total_turns_played()\n\t\t&& !smmWorkshedVisitorHeld($item[cold medicine cabinet]);"),"the consult function refuses a held cabinet");
+	check(create_matcher("nextColdMedicineConsult <= total_turns_played\\(\\)\\s+&& !smmWorkshedVisitorHeld\\(\\$item\\[cold medicine cabinet\\]\\);",src).find(),"the consult function refuses a held cabinet");
 	foreach fn in $strings[unfueled_asdonmartin, fueled_asdonmartin]
 		check(create_matcher("boolean "+fn+"\\(string style, int [A-Za-z]+\\) \\{\\s*assert[^;]*;\\s*if \\(asdonAutomationHeld\\(\\)\\) return false;",src).find(),fn+" drives nothing for a held Asdon");
 }
