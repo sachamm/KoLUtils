@@ -2359,6 +2359,7 @@ void main() {
 	check(smmMuseumKeepToReserve("ten",50,false,1,0)==50,"and every copy without a ranking");
 	check(smmMuseumSaleReserve("ten",50,30,11,4)==7 && smmMuseumSaleReserve("ten",50,30,11,12)==0,"a kept top ten sells past an older, larger hold");
 	check(smmMuseumSaleReserve("",50,30,11,4)==30 && smmMuseumSaleReserve("",20,30,11,4)==20 && smmMuseumSaleReserve("",50,3,11,4)==7,"without an answer the larger of hold and top ten is kept");
+	check(smmMuseumMacroHold("",3)==3 && smmMuseumMacroHold("",-1)==0 && smmMuseumMacroHold("ten",3)==0 && smmMuseumMacroHold("none",3)==0,"a combat macro keeps a recorded hold only without an answer");
 	check(smmMuseumScarce($item[Arr, M80]) && !smmMuseumScarce($item[gas can]) && !smmMuseumScarce($item[none]),"scarce means untradeable with no recipe");
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);

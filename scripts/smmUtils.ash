@@ -5177,6 +5177,7 @@ int smmMuseumReservedCopies(item it, boolean allowLookup) {
 	int owned = smmMuseumOwnedCopies(it);
 	if (owned <= 0) return 0;
 	string keepTo = smmMuseumKeepTo(it);
+	if (keepTo == "none") return 0;
 	if (keepTo != "") {
 		int [int,string] ranks = smmMuseumCachedCollection(it);
 		boolean ranked = isValidTop10List(ranks);
@@ -5191,6 +5192,12 @@ int smmMuseumReservedCopies(item it) {
 	return smmMuseumReservedCopies(it, true);
 }
 
+// The recorded hold a combat macro may not spend. An item with a keep-or-sell
+// answer has only that answer's reserve: its hold may have been for first place.
+int smmMuseumMacroHold(string keepTo, int recorded) {
+ return keepTo=="" ? max(0,recorded) : 0;
+}
+
 string smmMuseumGuardMacro(string macro) {
  if (get_property("smm.IR.museum")=="false") return macro;
  SmmMuseumMacroUse use=smmMuseumMacroUses(macro);
@@ -5199,7 +5206,7 @@ string smmMuseumGuardMacro(string macro) {
   physical[it]=item_amount(it); reusable[it]=smmMuseumMacroToolReusable(it);
   int reserve=smmMuseumReservedCopies(it,false); // never ask the Museum during combat
   spare[it]=max(0,min(physical[it],smmMuseumOwnedCopies(it)-reserve));
-  spare[it]=min(spare[it],max(0,physical[it]-get_property("smm.IR.museumHold."+it.to_int()).to_int()));
+  spare[it]=min(spare[it],max(0,physical[it]-smmMuseumMacroHold(smmMuseumKeepTo(it),get_property("smm.IR.museumHold."+it.to_int()).to_int())));
  }
  return smmMuseumMacroReady(use,physical,spare,reusable) ? macro
   : "abort Museum: combat macro needs unreserved owned items and bounded uses;";
