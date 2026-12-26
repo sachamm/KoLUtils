@@ -1581,12 +1581,64 @@ void testScheduledWorkshedVisitor() {
 		check(create_matcher("boolean "+fn+"\\(string style, int [A-Za-z]+\\) \\{\\s*assert[^;]*;\\s*if \\(asdonAutomationHeld\\(\\)\\) return false;",src).find(),fn+" drives nothing for a held Asdon");
 }
 
+int valueConversions(string kind) {
+	int n;
+	foreach id, conv in smmVConversions if (conv.kind==kind) n+=1;
+	return n;
+}
+// What a fresh script prints when it builds the conversion graph twice with these files empty.
+string valueGraphOutput(boolean [string] empty) {
+	string script="import <smmValue.ash>;";
+	foreach file in empty script+=" smmVTestEmptyFiles[\""+file+"\"]=true;";
+	return cli_execute_output("ash "+script+" smmVBuildGraph(); smmVBuildGraph(); print(\"graph done\");");
+}
+int occurrences(string text,string part) { return count(split_string(text,part))-1; }
+void testValueEmptyDataFiles() {
+	boolean [string] files=$strings[data/coinmasters.txt, data/concoctions.txt, data/shops.txt, data/shoprows.txt, data/npcstores.txt];
+	boolean [string] noFiles;
+	try {
+		smmVResetGraph(); smmVBuildGraph();
+		check(smmVGraphBuilt && smmVGraphProblem()=="","all five built-in data files load on a normal run");
+		foreach kind in $strings[coinmaster, shop row, craft, npc]
+			check(valueConversions(kind)>0,"the normal graph has "+kind+" conversions");
+		int allConversions=count(smmVConversions); int allShopRows=valueConversions("shop row");
+		string output=valueGraphOutput(noFiles);
+		check(output.contains_text("graph done") && !output.contains_text("smmValue:"),"a normal graph prints no warning");
+
+		foreach empty in files {
+			smmVResetGraph(); clear(smmVTestEmptyFiles); smmVTestEmptyFiles[empty]=true;
+			smmVBuildGraph();
+			foreach file in files
+				check(smmVGraphProblem().contains_text(file)==(file==empty),"with only "+empty+" empty, "+file+" is "+(file==empty ? "" : "not ")+"reported");
+			check(count(smmVConversions)>0,"the other files still load when "+empty+" is empty");
+			if (empty=="data/coinmasters.txt") check(valueConversions("coinmaster")==0,"an empty coinmasters.txt gives no coinmaster conversions");
+			if (empty=="data/concoctions.txt") check(valueConversions("craft")==0,"an empty concoctions.txt gives no crafts");
+			if (empty=="data/npcstores.txt") check(valueConversions("npc")==0,"an empty npcstores.txt gives no NPC purchases");
+			if (empty=="data/shoprows.txt") check(valueConversions("shop row")<allShopRows,"an empty shoprows.txt loses its shop rows");
+			if (empty=="data/shops.txt") check(count(smmVConversions)==allConversions && valueConversions("shop row")==allShopRows,"shoprows.txt still loads, by shop id, without shops.txt");
+			output=valueGraphOutput(smmVTestEmptyFiles);
+			check(output.contains_text("graph done") && occurrences(output,"smmValue:")==1 && output.contains_text(empty),"an empty "+empty+" is warned about once");
+		}
+
+		smmVResetGraph();
+		foreach file in files smmVTestEmptyFiles[file]=true;
+		smmVBuildGraph();
+		check(count(smmVConversions)==0,"five empty files give an empty graph");
+		output=valueGraphOutput(files);
+		check(output.contains_text("graph done") && occurrences(output,"smmValue:")==1,"five empty files give one warning");
+		foreach file in files
+			check(smmVGraphProblem().contains_text(file) && output.contains_text(file),"that warning names "+file);
+	} finally { clear(smmVTestEmptyFiles); smmVResetGraph(); }
+	smmVBuildGraph();
+	check(smmVGraphProblem()=="" && count(smmVConversions)>0,"the real graph is back after the empty-file tests");
+}
 void main() {
  check(is_headless(), "confirmation tests require a headless JVM");
  if (is_headless()) {
   check(smmUtilsConfirm("Do not prompt for yes", true), "headless confirmation defaults to yes");
   check(!smmUtilsConfirm("Do not prompt for no", false), "headless confirmation defaults to no");
  }
+ testValueEmptyDataFiles();
  testBanishAliasReview();
  testBanishAliasAllocation();
  testNativeMPPreparationPrices();
