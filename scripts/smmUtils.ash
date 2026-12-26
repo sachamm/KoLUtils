@@ -5055,20 +5055,44 @@ int [int,string] smmMuseumCachedCollection(item it) {
     return smmMuseumStoredList(it);
 }
 
+// The Museum step sachamm/KoL's keep-or-sell test keeps for an item (KoL#599),
+// written by its spending step to smm.IR.museumKeepTo.<item ID>: "ten" (copies
+// past the top ten are for sale) or "none" (every copy is). "" for every other
+// item, for any other value, and while the test (smm.IR.keepOrSell) is off:
+// the guards below then follow their own rule.
+string smmMuseumKeepToFrom(string enabled, string stored) {
+    return enabled=="true" && (stored=="ten" || stored=="none") ? stored : "";
+}
+string smmMuseumKeepTo(item it) {
+    return smmMuseumKeepToFrom(get_property("smm.IR.keepOrSell"),get_property("smm.IR.museumKeepTo."+it.to_int()));
+}
+
+// Copies that beat tenth place among the other collectors; 1 with fewer than ten.
+int smmMuseumTenthTarget(int [int,string] ranks) {
+    int [int] others;
+    foreach rank, name, amount in ranks if (!isMe(name)) others[count(others)]=amount;
+    sort others by value;
+    return count(others)>=10 ? others[count(others)-10]+1 : 1;
+}
+
+// Copies the sale guard keeps back: the larger of the recorded hold and what the
+// top ten still needs. Under the answer "ten" the hold, which may have been made
+// for first place, does not count.
+int smmMuseumSaleReserve(string keepTo, int inventory, int hold, int tenth, int displayed) {
+    int needed=max(0,tenth-displayed);
+    return keepTo=="ten" ? needed : max(needed,min(inventory,max(0,hold)));
+}
+
 // Do not sell copies already earmarked by the route, or the stock needed to
 // reach the acceptable top-ten milestone. A specific liquidation override is
 // explicit; no ranking request is hidden inside a store-heartbeat operation.
 int smmMuseumSaleQuantity(item it, int requested) {
-    if (requested<=0 || get_property("smm.IR.museum")=="false" || !is_displayable(it) || get_property("smm.IR.museumSell."+it.to_int())=="true") return requested;
+    if (requested<=0 || get_property("smm.IR.museum")=="false" || !is_displayable(it) || get_property("smm.IR.museumSell."+it.to_int())=="true"
+        || smmMuseumKeepTo(it)=="none") return requested;
     int available=available_amount(it);
-    int protected=min(item_amount(it),max(0,get_property("smm.IR.museumHold."+it.to_int()).to_int()));
     int [int,string] ranks=smmMuseumCachedCollection(it);
     if (!isValidTop10List(ranks)) return 0;
-    int [int] others;
-    foreach rank, name, amount in ranks if (!isMe(name)) others[count(others)]=amount;
-    sort others by value;
-    int acceptable=count(others)>=10 ? others[count(others)-10]+1 : 1;
-    protected=max(protected,max(0,acceptable-display_amount(it)));
+    int protected=smmMuseumSaleReserve(smmMuseumKeepTo(it),item_amount(it),get_property("smm.IR.museumHold."+it.to_int()).to_int(),smmMuseumTenthTarget(ranks),display_amount(it));
     return min(requested,max(0,available-protected));
 }
 
@@ -5139,12 +5163,26 @@ int smmMuseumKeepTarget(item it, boolean allowLookup) {
 	return smmMuseumScarceTarget(target, smmMuseumStrongestOther(smmMuseumCachedCollection(it)));
 }
 
+// Copies kept back under a keep-or-sell answer: none, or what the top ten needs
+// (every owned copy without a ranking).
+int smmMuseumKeepToReserve(string keepTo, int owned, boolean known, int tenth, int displayed) {
+	if (keepTo == "none") return 0;
+	return known ? max(0, min(owned, tenth - displayed)) : owned;
+}
+
 // Copies the Museum still needs for #1 (all owned copies when there is no ranking).
 int smmMuseumReservedCopies(item it, boolean allowLookup) {
 	if (it == $item[none] || get_property("smm.IR.museum") == "false" || !is_displayable(it)) return 0;
 	if (get_property("smm.IR.museumSpend." + it.to_int()) == "true") return 0;
 	int owned = smmMuseumOwnedCopies(it);
 	if (owned <= 0) return 0;
+	string keepTo = smmMuseumKeepTo(it);
+	if (keepTo == "none") return 0;
+	if (keepTo != "") {
+		int [int,string] ranks = smmMuseumCachedCollection(it);
+		boolean ranked = isValidTop10List(ranks);
+		return smmMuseumKeepToReserve(keepTo, owned, ranked || smmMuseumNobodyHas(it), ranked ? smmMuseumTenthTarget(ranks) : 1, display_amount(it));
+	}
 	int target = smmMuseumKeepTarget(it, allowLookup);
 	if (target < 0) return owned;
 	return max(0, min(owned, target - display_amount(it)));
@@ -5152,6 +5190,12 @@ int smmMuseumReservedCopies(item it, boolean allowLookup) {
 
 int smmMuseumReservedCopies(item it) {
 	return smmMuseumReservedCopies(it, true);
+}
+
+// The recorded hold a combat macro may not spend. An item with a keep-or-sell
+// answer has only that answer's reserve: its hold may have been for first place.
+int smmMuseumMacroHold(string keepTo, int recorded) {
+ return keepTo=="" ? max(0,recorded) : 0;
 }
 
 string smmMuseumGuardMacro(string macro) {
@@ -5162,7 +5206,7 @@ string smmMuseumGuardMacro(string macro) {
   physical[it]=item_amount(it); reusable[it]=smmMuseumMacroToolReusable(it);
   int reserve=smmMuseumReservedCopies(it,false); // never ask the Museum during combat
   spare[it]=max(0,min(physical[it],smmMuseumOwnedCopies(it)-reserve));
-  spare[it]=min(spare[it],max(0,physical[it]-get_property("smm.IR.museumHold."+it.to_int()).to_int()));
+  spare[it]=min(spare[it],max(0,physical[it]-smmMuseumMacroHold(smmMuseumKeepTo(it),get_property("smm.IR.museumHold."+it.to_int()).to_int())));
  }
  return smmMuseumMacroReady(use,physical,spare,reusable) ? macro
   : "abort Museum: combat macro needs unreserved owned items and bounded uses;";
