@@ -61,3 +61,35 @@ jobs:
           # The game date undoes the local zone offset: check it away from UTC too.
           ./tests/run-tests.ps1 -MafiaJar $jar -TimeZone 'Pacific/Auckland'
           ./tests/run-tests.ps1 -MafiaJar $jar -TimeZone 'Asia/Kathmandu'
+  # Ask sachamm/KoL's "KoLUtils tip" workflow (kolutils-tip.yml) to run its offline
+  # suite against KoLUtils main after each merge here (sachamm/KoL#462, #100).
+  #
+  # A job here, not a `workflow_run` workflow: Auto-merge dispatches this CI with
+  # GITHUB_TOKEN, and those runs never triggered one. Auto-merge also reads this run's
+  # conclusion, so a failed notification must not fail it.
+  #
+  # Needs the KOL_DISPATCH_TOKEN secret: a fine-grained token with Contents: read and
+  # write on sachamm/KoL only.
+  notify-kol:
+    name: Notify sachamm/KoL
+    needs: mechanics
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    permissions: {}
+    steps:
+      - name: Ask sachamm/KoL to test against KoLUtils main
+        env:
+          GH_TOKEN: ${{ secrets.KOL_DISPATCH_TOKEN }}
+        run: |
+          manual='Run it by hand: gh workflow run kolutils-tip.yml -R sachamm/KoL'
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::notice title=KoL dispatch skipped::KOL_DISPATCH_TOKEN is not set. $manual"
+            exit 0
+          fi
+          if timeout 30 gh api --method POST repos/sachamm/KoL/dispatches -f event_type=kolutils-merged; then
+            echo 'Sent kolutils-merged to sachamm/KoL.'
+          else
+            echo "::warning title=KoL dispatch failed::sachamm/KoL did not accept the kolutils-merged dispatch. $manual"
+          fi
