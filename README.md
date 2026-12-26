@@ -371,6 +371,9 @@ and an item that turns into nothing priced is worth what it costs to get (Fantas
 Placeholder listings (100M+ Meat) and an exit over 3x the next-best exit is ignored.
 Settings are listed at the top of the file.
 
+If any of the five built-in data files it uses reads as empty, `smmValue.ash` prints a warning naming it.
+This happens when KoLmafia is started through a Windows junction (#128): start it from its real folder.
+
 Local development
 -----------------
 Edit scripts in this repository. On the development Mac, individual files in

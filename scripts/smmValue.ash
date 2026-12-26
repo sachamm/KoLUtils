@@ -4,7 +4,8 @@ script "smmValue.ash";
 //
 // Items sold in the mall are worth their mall price. Every other item is
 // valued through the conversions KoLmafia knows about, read from its bundled
-// data files (coinmasters.txt, concoctions.txt, npcstores.txt) plus fold groups:
+// data files (coinmasters.txt, concoctions.txt, shops.txt, shoprows.txt,
+// npcstores.txt) plus fold groups:
 //
 //   EXIT  what the item can be turned into. A currency (Rubee, FDKOL
 //         commendation, ...) or an ingredient is worth the best
@@ -65,6 +66,8 @@ boolean [item, int] smmVProducedBy;  // item -> conversions that output it
 boolean [item, int] smmVConsumedBy;  // item -> conversions that take it as input
 boolean smmVGraphBuilt = false;
 boolean [string] smmVRowsSeen; // shop rows already read from coinmasters.txt
+boolean [string] smmVEmptyFiles; // data files that read as 0 lines
+boolean [string] smmVTestEmptyFiles; // tests only: data files to read as empty
 
 // Two caches: [true] may use COST, [false] may not (used when valuing an exit's products).
 SmmValue [boolean, item] smmVCache;
@@ -78,6 +81,33 @@ int kSmmVMaxDepth = 6;
 
 
 // ---------------------------------------------------------------- data files
+
+// KoLmafia returns 0 lines, not an error, for a file it cannot read. All of its bundled
+// data files read that way when it was started through a Windows junction (#128).
+string [int] smmVReadDataFile(string file) {
+	string [int] lines;
+	if (!(smmVTestEmptyFiles contains file)) lines = file_to_array(file);
+	if (count(lines) == 0) smmVEmptyFiles[file] = true;
+	return lines;
+}
+
+// Names the data files that read as empty, or "" when all of them loaded.
+string smmVGraphProblem() {
+	string files;
+	foreach file in smmVEmptyFiles files += (files == "" ? "" : ", ") + file;
+	if (files == "") return "";
+	return "smmValue: KoLmafia read nothing from " + files + ", so shop and crafting values will be missing or wrong."
+		+ " Start KoLmafia from its real folder, not through a junction.";
+}
+
+void smmVResetGraph() {
+	clear(smmVConversions);
+	clear(smmVProducedBy);
+	clear(smmVConsumedBy);
+	clear(smmVRowsSeen);
+	clear(smmVEmptyFiles);
+	smmVGraphBuilt = false;
+}
 
 string smmVFormat(float f) {
 	if (f >= 100 || f == 0) return to_string(round(f), "%,d");
@@ -128,7 +158,7 @@ coinmaster smmVCoinmaster(string name) {
 }
 
 void smmVLoadCoinmasters() {
-	foreach lineNum, line in file_to_array("data/coinmasters.txt") {
+	foreach lineNum, line in smmVReadDataFile("data/coinmasters.txt") {
 		if (line.starts_with("#")) continue;
 		string [int] f = split_string(line, "\t");
 		if (count(f) < 3) continue;
@@ -174,7 +204,7 @@ void smmVLoadCoinmasters() {
 }
 
 void smmVLoadConcoctions() {
-	foreach lineNum, line in file_to_array("data/concoctions.txt") {
+	foreach lineNum, line in smmVReadDataFile("data/concoctions.txt") {
 		if (line.starts_with("#")) continue;
 		string [int] f = split_string(line, "\t");
 		if (count(f) < 3) continue;
@@ -200,11 +230,11 @@ void smmVLoadConcoctions() {
 // shoprows.txt: row number, shop id, product, costs... (NPC shops paid in items, not in coinmasters.txt)
 void smmVLoadShopRows() {
 	string [string] shopNames;
-	foreach lineNum, line in file_to_array("data/shops.txt") {
+	foreach lineNum, line in smmVReadDataFile("data/shops.txt") {
 		string [int] f = split_string(line, "\t");
 		if (!line.starts_with("#") && count(f) >= 2) shopNames[f[0]] = f[1];
 	}
-	foreach lineNum, line in file_to_array("data/shoprows.txt") {
+	foreach lineNum, line in smmVReadDataFile("data/shoprows.txt") {
 		if (line.starts_with("#")) continue;
 		string [int] f = split_string(line, "\t");
 		if (count(f) < 4 || (smmVRowsSeen contains ("ROW" + f[0].smmVTrim()))) continue;
@@ -226,7 +256,7 @@ void smmVLoadShopRows() {
 }
 
 void smmVLoadNpcStores() {
-	foreach lineNum, line in file_to_array("data/npcstores.txt") {
+	foreach lineNum, line in smmVReadDataFile("data/npcstores.txt") {
 		if (line.starts_with("#")) continue;
 		string [int] f = split_string(line, "\t");
 		if (count(f) < 4) continue;
@@ -249,6 +279,8 @@ void smmVBuildGraph() {
 	smmVLoadConcoctions();
 	smmVLoadNpcStores();
 	smmVGraphBuilt = true;
+	string problem = smmVGraphProblem();
+	if (problem != "") print(problem, "orange");
 }
 
 
