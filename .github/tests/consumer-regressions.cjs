@@ -106,6 +106,19 @@ test('coalesced events still evaluate a ready PR when the priority PR cannot mer
   assert.deepEqual(result.merged, [1]);
 });
 
+test('a merge GitHub refuses for one PR does not stop the rest of the queue', async () => {
+  const message = 'Merging stacked PRs via this endpoint is not supported. Use the asynchronous merge endpoint instead.';
+  const result = await evaluateDetailed(undefined, { prNumbers: [1, 2], mergeErrors: { 1: { status: 403, message } } });
+  assert.deepEqual(result.merged, [2]);
+  assert.equal(result.ciDispatches.length, 1);
+  const notices = result.createdComments.filter(comment => comment.body.includes('agent-merge-refused-notice:v1'));
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].issue_number, 1);
+  assert.match(notices[0].body, /Merging stacked PRs via this endpoint is not supported/);
+  // A server error is not a refusal: the run fails rather than guess whether the merge landed.
+  await assert.rejects(evaluateDetailed(undefined, { prNumbers: [1, 2], mergeErrors: { 1: { status: 500, message: 'Server error' } } }), /Server error/);
+});
+
 test('stale live PR base metadata does not hide authoritative current-base evidence', async () => {
   const result = await evaluateDetailed(undefined, { pr: { base: { ref: base, sha: 'old-base' } } });
   assert.equal(result.merged.length, 1);

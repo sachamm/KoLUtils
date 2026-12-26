@@ -25,6 +25,7 @@ permissions:
   pull-requests: write
   issues: write
   actions: write # Explicitly dispatch CI on the merged integration commit.
+  checks: read # Read the PR CI attestation check runs.
   statuses: write # Record cryptographic tree-SHA attestations.
 
 jobs:
@@ -326,7 +327,58 @@ jobs:
               }
               return pr;
             }
+            function isStackedMergeRefusal(error) {
+              return Number(error?.status) === 403 && /stacked/i.test(error?.message || '');
+            }
             const lastActiveStagingReviewScanByRepo = new Map();
+            const stagingChainCache = new Map();
+            const CI_ATTESTATION_JOB = 'pr-ci-attestation';
+            const CI_ATTESTATION_CHECK = 'PR CI attestation';
+            const CI_ATTESTATION_AUDIENCE = 'sachamm-auto-merge-ci-attestation';
+            const GITHUB_OIDC_ISSUER = 'https://token.actions.githubusercontent.com';
+            const GITHUB_OIDC_JWKS_TTL_MS = 60 * 60 * 1000;
+            const githubOidcJwks = { keys: null, fetchedAt: 0 };
+            function decodeJwtPart(part) {
+              return JSON.parse(Buffer.from(String(part), 'base64url').toString('utf8'));
+            }
+            function verifyGithubOidcToken(token, jwks, { audience = CI_ATTESTATION_AUDIENCE, issuer = GITHUB_OIDC_ISSUER } = {}) {
+              const parts = String(token || '').trim().split('.');
+              if (parts.length !== 3 || parts.some(part => !/^[A-Za-z0-9_-]+$/.test(part))) return null;
+              let header;
+              let claims;
+              try {
+                header = decodeJwtPart(parts[0]);
+                claims = decodeJwtPart(parts[1]);
+              } catch { return null; }
+              if (header?.alg !== 'RS256' || !header.kid) return null;
+              const jwk = (jwks || []).find(key => key && key.kid === header.kid && key.kty === 'RSA' &&
+                (!key.use || key.use === 'sig') && (!key.alg || key.alg === 'RS256'));
+              if (!jwk) return null;
+              try {
+                const crypto = require('node:crypto');
+                const key = crypto.createPublicKey({ key: { kty: 'RSA', n: jwk.n, e: jwk.e }, format: 'jwk' });
+                const signed = crypto.verify('RSA-SHA256', Buffer.from(`${parts[0]}.${parts[1]}`), key, Buffer.from(parts[2], 'base64url'));
+                if (!signed) return null;
+              } catch { return null; }
+              const audiences = Array.isArray(claims?.aud) ? claims.aud : [claims?.aud];
+              if (claims?.iss !== issuer || !audiences.includes(audience)) return null;
+              return claims;
+            }
+            function ciAttestationMatches(claims, { owner, repo, prNumber, targetBase, ciWorkflowFile, runId }) {
+              if (!claims) return false;
+              const repoFull = `${owner}/${repo}`.toLowerCase();
+              const mergeRef = `refs/pull/${prNumber}/merge`;
+              const workflowRef = String(claims.workflow_ref || '');
+              const pathAt = workflowRef.indexOf('/.github/workflows/');
+              return String(claims.repository || '').toLowerCase() === repoFull &&
+                String(claims.run_id) === String(runId) &&
+                claims.event_name === 'pull_request' &&
+                claims.base_ref === targetBase &&
+                claims.ref === mergeRef &&
+                pathAt > 0 &&
+                workflowRef.slice(0, pathAt).toLowerCase() === repoFull &&
+                workflowRef.slice(pathAt) === `/.github/workflows/${ciWorkflowFile}@${mergeRef}`;
+            }
             async function runAutoMerge({
               github,
               context,
@@ -348,6 +400,7 @@ jobs:
               scheduleNextWakeupImpl = null,
               fetchImpl = (typeof fetch === 'function' ? fetch : undefined),
               sleepImpl = (ms) => new Promise(resolve => (typeof setTimeout === 'function' ? setTimeout(resolve, ms) : resolve())),
+              chainCache = stagingChainCache,
             }) {
               let batchModule = (typeof processBorsBatch === 'function')
                 ? {
@@ -619,24 +672,154 @@ jobs:
                 }
                 return unresolved;
               }
+              let ciAttestationRequired = null;
+              let ciAttestationRuleUnavailable = false;
+              async function isCiAttestationRequired() {
+                if (ciAttestationRequired !== null) return ciAttestationRequired;
+                if (!github.rest.repos?.getContent) return (ciAttestationRequired = false);
+                try {
+                  const { data } = await github.rest.repos.getContent({ owner, repo, path: `.github/workflows/${ciWorkflowFile}`, ref: baseSha });
+                  const text = Buffer.from(String(data?.content || ''), data?.encoding === 'base64' ? 'base64' : 'utf8').toString('utf8');
+                  ciAttestationRequired = new RegExp(`^[ ]+${CI_ATTESTATION_JOB}:[ ]*$`, 'm').test(text.replace(/\r\n/g, '\n'));
+                } catch (error) {
+                  if (error?.status === 404) {
+                    ciAttestationRequired = false;
+                  } else {
+                    core.warning(`Could not read ${ciWorkflowFile} on ${targetBase} (${error.message}); requiring the PR CI attestation.`);
+                    ciAttestationRequired = true;
+                    ciAttestationRuleUnavailable = true;
+                  }
+                }
+                if (ciAttestationRequired) core.info(`PR CI must carry a verified '${CI_ATTESTATION_CHECK}' for each run.`);
+                return ciAttestationRequired;
+              }
+              let oidcJwksRefreshedThisRun = false;
+              let oidcJwksError = null;
+              async function getGithubOidcJwks(kid) {
+                const known = githubOidcJwks.keys && (Date.now() - githubOidcJwks.fetchedAt) < GITHUB_OIDC_JWKS_TTL_MS;
+                const hasKid = known && githubOidcJwks.keys.some(key => key?.kid === kid);
+                if (hasKid || (known && oidcJwksRefreshedThisRun)) return githubOidcJwks.keys;
+                if (oidcJwksError) throw oidcJwksError;
+                try {
+                  if (typeof fetchImpl !== 'function') throw new Error('fetch is unavailable');
+                  const res = await fetchImpl(`${GITHUB_OIDC_ISSUER}/.well-known/jwks`, {
+                    headers: { Accept: 'application/json' },
+                    ...(typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? { signal: AbortSignal.timeout(15000) } : {}),
+                  });
+                  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                  const body = await res.json();
+                  if (!Array.isArray(body?.keys)) throw new Error('no keys in the response');
+                  githubOidcJwks.keys = body.keys;
+                  githubOidcJwks.fetchedAt = Date.now();
+                  oidcJwksRefreshedThisRun = true;
+                  return githubOidcJwks.keys;
+                } catch (error) {
+                  oidcJwksError = new Error(`GitHub OIDC keys are unavailable: ${error.message}`);
+                  throw oidcJwksError;
+                }
+              }
+              async function getAttestedRunIds(pr, completedRuns) {
+                const attested = new Set();
+                if (!completedRuns.length) return { attested, unavailable: false };
+                let unavailable = false;
+                const wanted = new Set(completedRuns.map(run => String(run.id)));
+                let checkRuns = [];
+                try {
+                  checkRuns = await github.paginate(github.rest.checks.listForRef, {
+                    owner, repo, ref: pr.head.sha, check_name: CI_ATTESTATION_CHECK, filter: 'all', per_page: 100,
+                  });
+                } catch (error) {
+                  core.warning(`Could not list '${CI_ATTESTATION_CHECK}' check runs for ${pr.head.sha}: ${error.message}`);
+                  return { attested, unavailable: true };
+                }
+                for (const checkRun of checkRuns || []) {
+                  const token = String(checkRun?.output?.text || '').trim();
+                  if (!token || checkRun.head_sha !== pr.head.sha) continue;
+                  let claims = null;
+                  let jwks = null;
+                  try {
+                    const kid = decodeJwtPart(token.split('.')[0])?.kid;
+                    if (typeof kid !== 'string' || !kid) throw new Error('the token names no key id');
+                    try {
+                      jwks = await getGithubOidcJwks(kid);
+                    } catch (error) {
+                      unavailable = true;
+                      throw error;
+                    }
+                    claims = verifyGithubOidcToken(token, jwks);
+                  } catch (error) {
+                    core.warning(`Could not verify a '${CI_ATTESTATION_CHECK}' for ${pr.head.sha}: ${error.message}`);
+                    continue;
+                  }
+                  const runId = String(claims?.run_id ?? '');
+                  if (wanted.has(runId) && ciAttestationMatches(claims, { owner, repo, prNumber: pr.number, targetBase, ciWorkflowFile, runId })) {
+                    attested.add(runId);
+                  }
+                }
+                return { attested, unavailable };
+              }
               async function getLatestPassingCiRun(pr) {
                 const runs = (await listRuns(pr.head.sha, 'pull_request')).filter(run =>
                   isCiWorkflow(run) && run.head_sha === pr.head.sha && run.event === 'pull_request'
                 );
-                const matchingRuns = runs.filter(run => isPrCiTitleFor(run.display_title, pr.number, pr.head.sha));
+                const titledRuns = runs.filter(run => isPrCiTitleFor(run.display_title, pr.number, pr.head.sha));
+                let matchingRuns = titledRuns;
+                let unattested = [];
+                let attestationUnavailable = false;
+                if (await isCiAttestationRequired()) {
+                  const passed = titledRuns.filter(run => run.status === 'completed' && run.conclusion === 'success');
+                  const { attested, unavailable } = await getAttestedRunIds(pr, passed);
+                  matchingRuns = titledRuns.filter(run => !passed.includes(run) || attested.has(String(run.id)));
+                  unattested = passed.filter(run => !attested.has(String(run.id)));
+                  attestationUnavailable = unavailable || ciAttestationRuleUnavailable;
+                }
                 const latest = latestRun(matchingRuns);
                 const latestCompleted = latestRun(matchingRuns.filter(run => run.status === 'completed'));
                 const otherTargets = runs.filter(run => (run.display_title || '').startsWith(`PR #${pr.number} ${pr.head.sha} -> `));
-                if (!latest) return { run: null, failed: false, unmatched: otherTargets.map(run => run.display_title) };
+                const latestPassed = latest?.status === 'completed' && latest.conclusion === 'success';
+                if (!latest || (!latestPassed && unattested.includes(latestRun(titledRuns)))) {
+                  return {
+                    run: null, failed: false,
+                    unmatched: unattested.length ? [] : otherTargets.map(run => run.display_title),
+                    unattested: unattested.map(run => run.html_url || String(run.id)),
+                    attestationUnavailable,
+                  };
+                }
                 const failed = Boolean(
                   (latestCompleted && latestCompleted.conclusion !== 'success') ||
                   (latest.status !== 'completed' && Number(latest.run_attempt || 1) > 1)
                 );
-                return { run: latest.status === 'completed' && latest.conclusion === 'success' ? latest : null, failed, unmatched: [] };
+                return { run: latestPassed ? latest : null, failed, unmatched: [], unattested: [], attestationUnavailable: false };
               }
               function isPrCiTitleFor(title, number, headSha) {
                 const escapedBase = targetBase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
                 return new RegExp(`^PR #${number} ${headSha} -> ${escapedBase}@[^@\\s]+(?: merge:[0-9a-f]{40})?$`).test(title || '');
+              }
+              async function notifyUnattestedCi(pullNumber, headSha, getComments) {
+                try {
+                  const comments = getComments ? await getComments() : [];
+                  const pattern = /<!--\s*agent-ci-attestation-notice:v1\s+(\{[\s\S]*?\})\s*-->/;
+                  const alreadyNotified = comments.some(comment => {
+                    if (!trustedGateActors.has(comment.user?.login)) return false;
+                    const marker = comment.body?.match(pattern);
+                    if (!marker) return false;
+                    try {
+                      const state = JSON.parse(marker[1]);
+                      return state.commit_sha === headSha && state.base_ref === targetBase;
+                    } catch { return false; }
+                  });
+                  if (alreadyNotified) return;
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pullNumber,
+                    body: `<!-- agent-ci-attestation-notice:v1 ${JSON.stringify({ commit_sha: headSha, base_ref: targetBase })} -->\n` +
+                      `\`${ciWorkflowName}\` finished for this head, but no run has a verified \`${CI_ATTESTATION_CHECK}\` check, which the auto-merge gate requires. ` +
+                      `Push a commit, or close and reopen the PR, to start a run from \`${targetBase}\`'s workflow that records one (re-running an older run reuses its original workflow).`,
+                  });
+                } catch (error) {
+                  core.warning(`Could not record the CI attestation notice for PR #${pullNumber}: ${error.message}`);
+                }
               }
               async function notifyUnboundCi(pullNumber, headSha, getComments) {
                 try {
@@ -700,6 +883,31 @@ jobs:
                   });
                 } catch (error) {
                   core.warning(`Could not record the merge-conflict notice for PR #${pullNumber}: ${error.message}`);
+                }
+              }
+              async function notifyMergeRefused(pullNumber, headSha, error, getComments) {
+                try {
+                  const comments = getComments ? await getComments() : [];
+                  const pattern = /<!--\s*agent-merge-refused-notice:v1\s+(\{[\s\S]*?\})\s*-->/;
+                  const alreadyNotified = comments.some(comment => {
+                    if (!trustedGateActors.has(comment.user?.login)) return false;
+                    const marker = comment.body?.match(pattern);
+                    if (!marker) return false;
+                    try { return JSON.parse(marker[1]).commit_sha === headSha; } catch { return false; }
+                  });
+                  if (alreadyNotified) return;
+                  const detail = String(error?.message || 'no message').replace(/[\r\n`<>]+/g, ' ').trim().slice(0, 300);
+                  await github.rest.issues.createComment({
+                    owner,
+                    repo,
+                    issue_number: pullNumber,
+                    body: `<!-- agent-merge-refused-notice:v1 ${JSON.stringify({ commit_sha: headSha, status: Number(error?.status) })} -->\n` +
+                      `Every auto-merge gate passed for this head, but GitHub refused the merge request (HTTP ${Number(error?.status)}: ${detail}). ` +
+                      `GitHub does not merge a PR in a stack through that endpoint, so the auto-merge gate leaves this PR open: ` +
+                      `merge it through its stack, or reopen it as a PR outside the stack.`,
+                  });
+                } catch (noticeError) {
+                  core.warning(`Could not record the merge-refused notice for PR #${pullNumber}: ${noticeError.message}`);
                 }
               }
               const BRANCH_UPDATE_SLOT_MS = 30 * 60 * 1000;
@@ -985,7 +1193,7 @@ jobs:
               }
               if (effectiveBatchMerge && batchModule?.checkActiveStagingWait) {
                 const activeWait = await batchModule.checkActiveStagingWait({
-                  github, owner, repo, baseSha, stagingBranch, agentReviewer, trustedActors, isCiWorkflow, listRuns, latestRun, core,
+                  github, owner, repo, baseSha, stagingBranch, agentReviewer, trustedActors, isCiWorkflow, listRuns, latestRun, chainCache, core,
                 });
                 if (activeWait?.waiting) {
                   const repoKey = `${owner}/${repo}:${targetBase}`;
@@ -1055,6 +1263,7 @@ jobs:
                   isCiWorkflow,
                   listRuns,
                   latestRun,
+                  chainCache,
                   scheduleNextWakeup: typeof scheduleNextWakeupImpl === 'function'
                     ? scheduleNextWakeupImpl
                     : async (newTipSha) => {
@@ -1215,6 +1424,10 @@ jobs:
                       await notifyUnboundCi(pr.number, headSha, getComments);
                     } else {
                       core.info(`Skipping PR #${pr.number}: newest '${ciWorkflowName}' workflow has not completed with success for ${headSha}.`);
+                      if (ciResult.unattested?.length) {
+                        core.warning(`PR #${pr.number}: '${ciWorkflowName}' finished for ${headSha} without a verified '${CI_ATTESTATION_CHECK}' (${ciResult.unattested.join('; ')}).`);
+                        if (!ciResult.attestationUnavailable) await notifyUnattestedCi(pr.number, headSha, getComments);
+                      }
                       const pendingUpdate = currentBaseUpdateRequest(comments);
                       if (!ciResult.failed && (!pendingUpdate || pendingUpdate.commit_sha !== headSha)) {
                         if (!pr.mergeable_state || pr.mergeable_state === 'unknown') {
@@ -1415,6 +1628,11 @@ jobs:
                   } catch (error) {
                     if (error.status === 405 || error.status === 409) {
                       core.warning(`Could not merge PR #${pr.number} (status ${error.status}): ${error.message}`);
+                      continue;
+                    }
+                    if (isStackedMergeRefusal(error)) {
+                      core.warning(`GitHub refused to merge PR #${pr.number} (status ${error.status}): ${error.message}`);
+                      await notifyMergeRefused(pr.number, headSha, error, async () => finalComments);
                       continue;
                     }
                     throw error;
