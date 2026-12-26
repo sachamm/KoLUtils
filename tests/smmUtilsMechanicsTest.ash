@@ -2346,6 +2346,17 @@ void main() {
 	testScheduledWorkshedVisitor();
 	check(smmMuseumScarceTarget(111,100)==152 && smmMuseumScarceTarget(13,2)==13 && smmMuseumScarceTarget(11,0)==11 && smmMuseumScarceTarget(-1,50)==-1
 		&& smmMuseumScarceTarget(1001,1000)==1502,"an untradeable, uncraftable item is kept until first place plus 50% (never below the usual #1 target)");
+	// KoL's keep-or-sell answers (KoL#599).
+	check(smmMuseumKeepToFrom("true","ten")=="ten" && smmMuseumKeepToFrom("true","none")=="none","a keep-or-sell answer counts while the test is on");
+	check(smmMuseumKeepToFrom("","none")=="" && smmMuseumKeepToFrom("false","ten")=="" && smmMuseumKeepToFrom("true","")=="" && smmMuseumKeepToFrom("true","first")=="","off, blank or any other value leaves the usual rule");
+	int [int,string] tenOthers;
+	for place from 1 to 10 tenOthers[place,"collector "+place]=110-10*place;
+	check(smmMuseumTenthTarget(tenOthers)==11,"one more than tenth place's 10 copies beats it");
+	remove tenOthers[10,"collector 10"];
+	check(smmMuseumTenthTarget(tenOthers)==1,"one copy is enough with fewer than ten collectors");
+	check(smmMuseumKeepToReserve("none",50,true,11,0)==0 && smmMuseumKeepToReserve("none",50,false,1,0)==0,"nothing is reserved of an item that is for sale");
+	check(smmMuseumKeepToReserve("ten",50,true,11,4)==7 && smmMuseumKeepToReserve("ten",3,true,11,4)==3 && smmMuseumKeepToReserve("ten",50,true,11,12)==0,"a kept top ten reserves only the copies it still needs");
+	check(smmMuseumKeepToReserve("ten",50,false,1,0)==50,"and every copy without a ranking");
 	check(smmMuseumScarce($item[Arr, M80]) && !smmMuseumScarce($item[gas can]) && !smmMuseumScarce($item[none]),"scarce means untradeable with no recipe");
 	if (failures==0) print("PASS smmUtilsMechanicsTest: "+checks+" checks");
 	else print("FAILED smmUtilsMechanicsTest: "+failures+" of "+checks);

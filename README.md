@@ -432,6 +432,12 @@ Back-Up to your Last Enemy is refused when it would use a held camera copy.
 spleen as spent, but still offer the free daily pill. An owner's own holds never
 block it. Skills with no duration are compared by their whole cost.
 
+The Museum guards follow the keep-or-sell answers of sachamm/KoL (KoL#599) for
+the few items that have one. While `smm.IR.keepOrSell` is `true`,
+`smm.IR.museumKeepTo.<item ID>` set to `none` lets every copy be sold or used,
+and `ten` reserves only the copies the top ten still needs. KoL's spending step
+writes the setting. Without it both guards keep their own rule.
+
 Shared consumption helpers (`museumSafeEat`, `museumSafeDrink`,
 `museumSafeOverdrink`, `museumSafeChew` and `consume`) check the full quantity
 against other owners' stomach, liver and spleen holds before consumption or
