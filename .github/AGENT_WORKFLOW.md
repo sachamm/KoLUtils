@@ -127,10 +127,10 @@ manual, source-conformance and live-acceptance gates explicitly.
 
 ## Notify sachamm/KoL after merges
 
-The `Notify sachamm/KoL` workflow runs after each integration CI run on `main`.
+The `Notify sachamm/KoL` job in `ci.yml` runs on `main` after `Repository CI` passes.
 It sends a `kolutils-merged` dispatch to sachamm/KoL, which starts that repository's
 non-gating `KoLUtils tip` workflow against KoLUtils `main`. It needs the
 `KOL_DISPATCH_TOKEN` repository secret: a fine-grained token with Contents: read
 and write on sachamm/KoL only. Only Sacha adds or rotates the secret. When the
-secret is missing or the dispatch fails, the job notes it and still succeeds; run
+secret is missing or the dispatch fails, the job notes it without failing CI; run
 `gh workflow run kolutils-tip.yml -R sachamm/KoL` by hand instead.
