@@ -64,9 +64,14 @@ The suite uses a separate, logged-out `tests/.runtime` and never logs in. It
 checks hatchling classification against Mafia data, positive combat-page
 recognition, and skill selection when the highest-priority enabling gear cannot
 be used, plus acquisition limits, scoped restoration, daily counters,
-FantasyRealm progress, banishes, outfit constraints and loot estimates. The
-2026-12-04 integrated suite passes 354 checks against r29462 and r29502. Test output and runtime files
-are ignored by Git. These checks do not establish live daily acceptance.
+FantasyRealm progress, banishes, outfit constraints and loot estimates. Each test
+script prints a `PASS` line with its current check count. Add
+`-TimeZone <IANA name>`, for example `-TimeZone Pacific/Auckland`, to repeat the
+game-date checks away from your local time zone (this needs PowerShell 7; Windows
+PowerShell 5.1 does not accept these names). CI runs the suite against the
+KoLmafia release pinned in `.github/workflows/ci.yml`, in the runner's time zone
+and in two others. Test output and runtime files are ignored by Git. These
+checks do not establish live daily acceptance.
 
 `isFightPage` requires a combat form or continuation link; ordinary noncombats
 and access errors are false. `is_hatchling` rejects `none` and uses the current
@@ -628,13 +633,11 @@ Mumming uses native costume IDs and exact per-familiar modifier expressions.
 It skips unavailable familiars/trunks and costumes already used elsewhere,
 checks native costume/familiar receipts and unchanged turns, adventures, cash
 and MP, and refuses unexpected encounter boundaries. The main breakfast
-wrapper restores its original familiar on every exit. The mechanics fixture
-passes 292 offline checks.
+wrapper restores its original familiar on every exit.
 The integrated planner accepts named banish hold pools as aliases of the native
 `banish.slot.<skill id>` overwrite permission. A hold through either API protects
 the entire source from another owner; native FIFO queue positions are not
 independent reservable objects. Skill costs use the canonical permission once.
-The integrated mechanics fixture passes 354 checks on both supported revisions.
 Allocation also treats named banish pools and their native slot names as one
 capacity. Competing actions cannot allocate it twice through different spellings;
 duplicate spellings within one action are refused. Supplied alias snapshots use
