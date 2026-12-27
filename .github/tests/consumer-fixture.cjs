@@ -61,6 +61,8 @@ async function evaluateDetailed(comments = [cleanComment()], options = {}) {
         list() {},
         merge: async args => {
           assert.equal(args.sha, HEAD);
+          const refusal = options.mergeErrors?.[args.pull_number];
+          if (refusal) throw Object.assign(new Error(refusal.message), { status: refusal.status });
           const prevBase = currentBase;
           const sha = merged.length === 0 ? MERGED : `${MERGED}-${merged.length + 1}`;
           merged.push(args.pull_number);
